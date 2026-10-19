@@ -98,6 +98,9 @@ func TestDiscoverMarksCRDsAndSorts(t *testing.T) {
 		kinds = append(kinds, r.Kind)
 	}
 	want := []string{"Pod", "ConfigMap", "Node", "Widget"}
+	if len(kinds) != len(want) {
+		t.Fatalf("kinds %v, want %v", kinds, want)
+	}
 	for i := range want {
 		if kinds[i] != want[i] {
 			t.Fatalf("order %v, want %v", kinds, want)
@@ -136,5 +139,42 @@ func TestGVRSchemaRoundTrip(t *testing.T) {
 	g := GVR{Group: "apps", Version: "v1", Resource: "deployments"}
 	if FromSchema(g.ToSchema()) != g {
 		t.Fatal("round trip mismatch")
+	}
+}
+
+func TestDiscoverAttachesColumns(t *testing.T) {
+	d := &stubDiscovery{FakeDiscovery: &fakedisc.FakeDiscovery{}, lists: []*metav1.APIResourceList{
+		{GroupVersion: "v1", APIResources: []metav1.APIResource{
+			res("pods", "Pod", true, lw...),
+			res("secrets", "Secret", true, lw...),
+		}},
+	}}
+	got, err := Discover(d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %+v", got)
+	}
+	var pod, secret ResourceType
+	for _, r := range got {
+		switch r.Kind {
+		case "Pod":
+			pod = r
+		case "Secret":
+			secret = r
+		}
+	}
+	want := []string{"Ready", "Status", "Restarts", "Node"}
+	if len(pod.Columns) != len(want) {
+		t.Fatalf("pod columns %+v", pod.Columns)
+	}
+	for i, w := range want {
+		if pod.Columns[i].Name != w {
+			t.Fatalf("pod columns %+v", pod.Columns)
+		}
+	}
+	if secret.Columns == nil || len(secret.Columns) != 0 {
+		t.Fatalf("secret columns must be empty non-nil, got %#v", secret.Columns)
 	}
 }

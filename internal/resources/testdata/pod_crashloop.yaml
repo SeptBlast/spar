@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: web, namespace: default}
+spec: {nodeName: node-1, containers: [{name: app}]}
+status:
+  phase: Running
+  containerStatuses:
+  - name: app
+    ready: false
+    restartCount: 7
+    state:
+      waiting: {reason: CrashLoopBackOff}

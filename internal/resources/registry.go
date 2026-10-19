@@ -95,18 +95,19 @@ func Category(_ /*group*/, kind string, isCRD bool) string {
 }
 
 // Discover lists the preferred, listable and watchable resource types of the
-// cluster. crds only marks which (group, kind) pairs are custom resources.
+// cluster. crds marks which (group, kind) pairs are custom resources and supplies
+// their printer columns.
 func Discover(d discovery.DiscoveryInterface, crds []*unstructured.Unstructured) ([]ResourceType, error) {
 	lists, err := d.ServerPreferredResources()
 	if err != nil && !discovery.IsGroupDiscoveryFailedError(err) {
 		return nil, apierr.FromK8s(err)
 	}
 
-	crdSet := map[[2]string]bool{}
+	crdByKind := map[schema.GroupKind]*unstructured.Unstructured{}
 	for _, c := range crds {
 		g, _, _ := unstructured.NestedString(c.Object, "spec", "group")
 		k, _, _ := unstructured.NestedString(c.Object, "spec", "names", "kind")
-		crdSet[[2]string{g, k}] = true
+		crdByKind[schema.GroupKind{Group: g, Kind: k}] = c
 	}
 
 	var out []ResourceType
@@ -122,12 +123,23 @@ func Discover(d discovery.DiscoveryInterface, crds []*unstructured.Unstructured)
 			if strings.Contains(r.Name, "/") || !hasVerbs(r, "list", "watch") {
 				continue
 			}
+			gk := schema.GroupKind{Group: gv.Group, Kind: r.Kind}
+			crd := crdByKind[gk]
+			headers := []ColumnHeader{}
+			for _, d := range ColumnsFor(gk, crd) {
+				headers = append(headers, d.Header)
+			}
+			verbs := r.Verbs
+			if verbs == nil {
+				verbs = []string{}
+			}
 			out = append(out, ResourceType{
 				GVR:        GVR{Group: gv.Group, Version: gv.Version, Resource: r.Name},
 				Kind:       r.Kind,
 				Namespaced: r.Namespaced,
-				Verbs:      r.Verbs,
-				Category:   Category(gv.Group, r.Kind, crdSet[[2]string{gv.Group, r.Kind}]),
+				Verbs:      verbs,
+				Category:   Category(gv.Group, r.Kind, crd != nil),
+				Columns:    headers,
 			})
 		}
 	}
@@ -137,7 +149,13 @@ func Discover(d discovery.DiscoveryInterface, crds []*unstructured.Unstructured)
 		if ri, rj := rank(out[i].Category), rank(out[j].Category); ri != rj {
 			return ri < rj
 		}
-		return out[i].Kind < out[j].Kind
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		if out[i].GVR.Group != out[j].GVR.Group {
+			return out[i].GVR.Group < out[j].GVR.Group
+		}
+		return out[i].GVR.Version < out[j].GVR.Version
 	})
 	return out, nil
 }
