@@ -2,16 +2,19 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/url"
 	"strings"
 	"sync/atomic"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
+	utilexec "k8s.io/client-go/util/exec"
 	"k8s.io/streaming/pkg/httpstream"
 
 	"github.com/SeptBlast/spar/internal/apierr"
@@ -73,20 +76,12 @@ func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, 
 		factory = defaultExecutorFactory
 	}
 
-	stdinR, stdinW := io.Pipe()
-	defer func() { _ = stdinR.Close() }()
-	defer func() { _ = stdinW.Close() }()
+	// A child context lets every attempt's resize goroutine end when
+	// ExecWith returns, independent of the caller's cancellation.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
-	sizes := &sizeQueue{ctx: ctx, ch: make(chan remotecommand.TerminalSize, 1)}
-	s.SetInput(func(b []byte) error {
-		_, err := stdinW.Write(b)
-		return err
-	})
-	s.SetResize(func(cols, rows uint16) error {
-		sizes.push(remotecommand.TerminalSize{Width: cols, Height: rows})
-		return nil
-	})
-
+	var lastSize atomic.Uint32 // cols<<16 | rows; 0 means none yet
 	stdout := &chunkWriter{out: out}
 	command := req.Command
 	canFallback := len(command) == 0
@@ -94,14 +89,45 @@ func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, 
 		command = []string{defaultShell}
 	}
 
-	err := execOnce(ctx, cfg, kube, req, command, factory, stdinR, stdout, sizes)
-	if err != nil && ctx.Err() == nil && canFallback && stdout.n.Load() == 0 && shellMissing(err) {
-		err = execOnce(ctx, cfg, kube, req, []string{fallbackShell}, factory, stdinR, stdout, sizes)
+	run := func(cmd []string) error {
+		// Each attempt owns its stdin pipe and size queue so goroutines
+		// left behind by a failed attempt cannot steal input or resizes.
+		actx, acancel := context.WithCancel(ctx)
+		stdinR, stdinW := io.Pipe()
+		defer func() {
+			acancel()
+			_ = stdinR.Close()
+			_ = stdinW.Close()
+		}()
+		sizes := &sizeQueue{ctx: actx, ch: make(chan remotecommand.TerminalSize, 1)}
+		if v := lastSize.Load(); v != 0 {
+			sizes.push(remotecommand.TerminalSize{Width: uint16(v >> 16), Height: uint16(v)})
+		}
+		s.SetInput(func(b []byte) error {
+			_, err := stdinW.Write(b)
+			return err
+		})
+		s.SetResize(func(cols, rows uint16) error {
+			lastSize.Store(uint32(cols)<<16 | uint32(rows))
+			sizes.push(remotecommand.TerminalSize{Width: cols, Height: rows})
+			return nil
+		})
+		return execOnce(actx, cfg, kube, req, cmd, factory, stdinR, stdout, sizes)
+	}
+
+	err := run(command)
+	if err != nil && ctx.Err() == nil && canFallback && stdout.n.Load() == 0 &&
+		!apierrors.IsNotFound(err) && shellMissing(err) {
+		err = run([]string{fallbackShell})
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
+		var ce utilexec.CodeExitError
+		if errors.As(err, &ce) {
+			return nil // the shell ran and exited non-zero: a normal end
+		}
 		return apierr.FromK8s(err)
 	}
 	return nil

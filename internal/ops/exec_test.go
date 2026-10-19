@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
+	utilexec "k8s.io/client-go/util/exec"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 )
@@ -211,5 +214,99 @@ func TestExecRequiresPod(t *testing.T) {
 	err := ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{}, &Session{}, func([]byte) {}, fakeFactory(nil))
 	if ae := apierr.As(err); ae == nil || ae.Code != apierr.Invalid {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestExecFallbackIsolatesAttempts(t *testing.T) {
+	s := &Session{}
+	var attempt int
+	var mu sync.Mutex
+	dead := make(chan string, 8)
+	res := make(chan string, 1)
+	opts := fakeFactory(func(ctx context.Context, _ *url.URL, o remotecommand.StreamOptions) error {
+		mu.Lock()
+		attempt++
+		n := attempt
+		mu.Unlock()
+		if n == 1 {
+			// Mimic client-go: goroutines that outlive the failed stream.
+			go func() {
+				b := make([]byte, 16)
+				if k, err := o.Stdin.Read(b); err == nil {
+					dead <- "stdin:" + string(b[:k])
+				}
+			}()
+			go func() {
+				for sz := o.TerminalSizeQueue.Next(); sz != nil; sz = o.TerminalSizeQueue.Next() {
+					_ = sz // attempt 1's own queue; consuming it is fine
+				}
+			}()
+			if err := s.resizeFn()(50, 20); err != nil {
+				return err
+			}
+			time.Sleep(20 * time.Millisecond) // let the dead goroutine drain
+			return errors.New(`exec: "/bin/bash": no such file or directory`)
+		}
+		first := o.TerminalSizeQueue.Next()
+		if first == nil || first.Width != 50 || first.Height != 20 {
+			res <- "bad remembered size"
+			return nil
+		}
+		in := s.inputFn()
+		resz := s.resizeFn()
+		go func() { _ = in([]byte("x")) }()
+		buf := make([]byte, 1)
+		if _, err := io.ReadFull(o.Stdin, buf); err != nil {
+			return err
+		}
+		_ = resz(90, 30)
+		sz := o.TerminalSizeQueue.Next()
+		if string(buf) != "x" || sz == nil || sz.Width != 90 || sz.Height != 30 {
+			res <- "bad input/resize"
+			return nil
+		}
+		res <- "ok"
+		return nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, s, func([]byte) {}, opts)
+	}()
+	// The second attempt's writer must not block on the dead stdin copier.
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if r := <-res; r != "ok" {
+		t.Fatal(r)
+	}
+	select {
+	case d := <-dead:
+		t.Fatalf("dead attempt stole %s", d)
+	default:
+	}
+}
+
+func TestExecNonZeroExitIsNormalEnd(t *testing.T) {
+	opts := fakeFactory(func(context.Context, *url.URL, remotecommand.StreamOptions) error {
+		return utilexec.CodeExitError{Err: errors.New("command terminated with exit code 130"), Code: 130}
+	})
+	err := ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, &Session{}, func([]byte) {}, opts)
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestExecNotFoundNotRetried(t *testing.T) {
+	calls := 0
+	opts := fakeFactory(func(context.Context, *url.URL, remotecommand.StreamOptions) error {
+		calls++
+		return apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, "p")
+	})
+	err := ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, &Session{}, func([]byte) {}, opts)
+	if err == nil || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+	if ae := apierr.As(err); ae.Code != apierr.NotFound {
+		t.Fatalf("code=%v", ae.Code)
 	}
 }
