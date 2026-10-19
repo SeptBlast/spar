@@ -2,7 +2,10 @@ module github.com/SeptBlast/spar
 
 go 1.27
 
-require k8s.io/apimachinery v0.37.1
+require (
+	k8s.io/apimachinery v0.37.1
+	sigs.k8s.io/yaml v1.6.0
+)
 
 require (
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
