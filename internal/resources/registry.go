@@ -1,0 +1,152 @@
+// Package resources turns API discovery into the resource types shown in the
+// UI sidebar.
+package resources
+
+import (
+	"slices"
+	"sort"
+	"strings"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
+
+	"github.com/SeptBlast/spar/internal/apierr"
+)
+
+// GVR identifies a resource type.
+type GVR struct {
+	Group    string `json:"group"`
+	Version  string `json:"version"`
+	Resource string `json:"resource"`
+}
+
+// ToSchema converts to the apimachinery type.
+func (g GVR) ToSchema() schema.GroupVersionResource {
+	return schema.GroupVersionResource{Group: g.Group, Version: g.Version, Resource: g.Resource}
+}
+
+// FromSchema converts from the apimachinery type.
+func FromSchema(g schema.GroupVersionResource) GVR {
+	return GVR{Group: g.Group, Version: g.Version, Resource: g.Resource}
+}
+
+// ColumnHeader describes one table column.
+type ColumnHeader struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+// ResourceType is a discovered, listable and watchable resource type.
+type ResourceType struct {
+	GVR        GVR            `json:"gvr"`
+	Kind       string         `json:"kind"`
+	Namespaced bool           `json:"namespaced"`
+	Verbs      []string       `json:"verbs"`
+	Category   string         `json:"category"`
+	Columns    []ColumnHeader `json:"columns"`
+}
+
+// Category names, in sidebar display order.
+const (
+	CatWorkloads = "Workloads"
+	CatConfig    = "Config"
+	CatNetwork   = "Network"
+	CatStorage   = "Storage"
+	CatAccess    = "Access Control"
+	CatCluster   = "Cluster"
+	CatCustom    = "Custom Resources"
+	CatOther     = "Other"
+)
+
+var categoryOrder = []string{CatWorkloads, CatConfig, CatNetwork, CatStorage, CatAccess, CatCluster, CatCustom, CatOther}
+
+// kindCategory is the single source of truth for built-in kind categories.
+var kindCategory = func() map[string]string {
+	groups := map[string][]string{
+		CatWorkloads: {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "ReplicationController"},
+		CatConfig: {"ConfigMap", "Secret", "ResourceQuota", "LimitRange", "HorizontalPodAutoscaler", "PodDisruptionBudget",
+			"PriorityClass", "RuntimeClass", "Lease", "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration"},
+		CatNetwork: {"Service", "Endpoints", "EndpointSlice", "Ingress", "IngressClass", "NetworkPolicy"},
+		CatStorage: {"PersistentVolumeClaim", "PersistentVolume", "StorageClass", "VolumeAttachment", "CSIDriver", "CSINode"},
+		CatAccess:  {"ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"},
+		CatCluster: {"Node", "Namespace", "Event", "CustomResourceDefinition", "APIService"},
+	}
+	m := map[string]string{}
+	for cat, kinds := range groups {
+		for _, k := range kinds {
+			m[k] = cat
+		}
+	}
+	return m
+}()
+
+// Category returns the sidebar category for a kind. CRDs are always
+// Custom Resources. group is currently unused but kept for disambiguation.
+func Category(_ /*group*/, kind string, isCRD bool) string {
+	if isCRD {
+		return CatCustom
+	}
+	if c, ok := kindCategory[kind]; ok {
+		return c
+	}
+	return CatOther
+}
+
+// Discover lists the preferred, listable and watchable resource types of the
+// cluster. crds only marks which (group, kind) pairs are custom resources.
+func Discover(d discovery.DiscoveryInterface, crds []*unstructured.Unstructured) ([]ResourceType, error) {
+	lists, err := d.ServerPreferredResources()
+	if err != nil && !discovery.IsGroupDiscoveryFailedError(err) {
+		return nil, apierr.FromK8s(err)
+	}
+
+	crdSet := map[[2]string]bool{}
+	for _, c := range crds {
+		g, _, _ := unstructured.NestedString(c.Object, "spec", "group")
+		k, _, _ := unstructured.NestedString(c.Object, "spec", "names", "kind")
+		crdSet[[2]string{g, k}] = true
+	}
+
+	var out []ResourceType
+	for _, l := range lists {
+		if l == nil {
+			continue
+		}
+		gv, perr := schema.ParseGroupVersion(l.GroupVersion)
+		if perr != nil {
+			continue
+		}
+		for _, r := range l.APIResources {
+			if strings.Contains(r.Name, "/") || !hasVerbs(r, "list", "watch") {
+				continue
+			}
+			out = append(out, ResourceType{
+				GVR:        GVR{Group: gv.Group, Version: gv.Version, Resource: r.Name},
+				Kind:       r.Kind,
+				Namespaced: r.Namespaced,
+				Verbs:      r.Verbs,
+				Category:   Category(gv.Group, r.Kind, crdSet[[2]string{gv.Group, r.Kind}]),
+			})
+		}
+	}
+
+	rank := func(c string) int { return slices.Index(categoryOrder, c) }
+	sort.SliceStable(out, func(i, j int) bool {
+		if ri, rj := rank(out[i].Category), rank(out[j].Category); ri != rj {
+			return ri < rj
+		}
+		return out[i].Kind < out[j].Kind
+	})
+	return out, nil
+}
+
+func hasVerbs(r metav1.APIResource, want ...string) bool {
+	for _, w := range want {
+		if !slices.Contains(r.Verbs, w) {
+			return false
+		}
+	}
+	return true
+}
