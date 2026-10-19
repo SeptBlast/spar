@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -166,12 +167,91 @@ func TestClusterSummaryGPUInventoryByFamily(t *testing.T) {
 			l = r
 		}
 	}
-	require.Equal(t, GPUInventoryRow{Vendor: "nvidia", Family: "Hopper", Product: "NVIDIA-H100-80GB-HBM3",
+	require.Equal(t, GPUInventoryRow{Vendor: "nvidia", Family: "Hopper", Product: "NVIDIA-H100-80GB-HBM3", Unit: "gpu",
 		Nodes: 3, GPUs: 24, Allocatable: 24, Requested: 5, Free: 6, NotReady: 1, Cordoned: 1}, h)
-	require.Equal(t, GPUInventoryRow{Vendor: "nvidia", Family: "Ada Lovelace", Product: "NVIDIA-L40S",
+	require.Equal(t, GPUInventoryRow{Vendor: "nvidia", Family: "Ada Lovelace", Product: "NVIDIA-L40S", Unit: "gpu",
 		Nodes: 1, GPUs: 4, Allocatable: 4, Requested: 1, Free: 3}, l)
 	require.Equal(t, "cpu", cs.Totals[0].Name)
 	require.Equal(t, "nvidia.com/gpu", cs.Totals[4].Name)
 	require.Equal(t, "28", cs.Totals[4].Capacity)
 	require.Equal(t, "6", cs.Totals[4].Requested)
+}
+
+func migNode(name, gpus, slices string) *corev1.Node {
+	n := gpuNode(name, "NVIDIA-H100-80GB-HBM3", "0", false, corev1.ConditionTrue)
+	delete(n.Status.Capacity, "nvidia.com/gpu")
+	delete(n.Status.Allocatable, "nvidia.com/gpu")
+	n.Status.Capacity["nvidia.com/mig-1g.10gb"] = resource.MustParse(slices)
+	n.Status.Allocatable["nvidia.com/mig-1g.10gb"] = resource.MustParse(slices)
+	n.Labels["nvidia.com/gpu.count"] = gpus
+	return n
+}
+
+func TestClusterSummarySeparatesMIGFromWholeGPU(t *testing.T) {
+	f := newFixture(t)
+	mp := gpuPod("m", "mig1", corev1.PodRunning, "1", "0")
+	mp.Spec.Containers[0].Resources.Requests = rl("nvidia.com/mig-1g.10gb", "5")
+	mp.Spec.Containers[0].Resources.Limits = rl("nvidia.com/mig-1g.10gb", "5")
+	seed(t, f.clusters["dev"],
+		[]*corev1.Node{
+			gpuNode("h1", "NVIDIA-H100-80GB-HBM3", "8", false, corev1.ConditionTrue),
+			migNode("mig1", "8", "56"),
+		},
+		[]*corev1.Pod{gpuPod("a", "h1", corev1.PodRunning, "1", "2"), mp})
+	cs, err := f.core.ClusterSummary(context.Background(), "dev")
+	require.NoError(t, err)
+	require.Len(t, cs.GPUs, 2)
+	var whole, mig GPUInventoryRow
+	for _, r := range cs.GPUs {
+		if r.MIG {
+			mig = r
+		} else {
+			whole = r
+		}
+	}
+	require.Equal(t, GPUInventoryRow{Vendor: "nvidia", Family: "Hopper", Product: "NVIDIA-H100-80GB-HBM3", Unit: "gpu",
+		Nodes: 1, GPUs: 8, Allocatable: 8, Requested: 2, Free: 6}, whole)
+	require.Equal(t, GPUInventoryRow{Vendor: "nvidia", Family: "Hopper", Product: "NVIDIA-H100-80GB-HBM3", MIG: true, Unit: "mig-slice",
+		Nodes: 1, GPUs: 8, Allocatable: 56, Requested: 5, Free: 51}, mig)
+}
+
+func TestClusterSummaryPagesPodList(t *testing.T) {
+	f := newFixture(t)
+	seed(t, f.clusters["dev"],
+		[]*corev1.Node{gpuNode("h1", "NVIDIA-H100-80GB-HBM3", "8", false, corev1.ConditionTrue)}, nil)
+	var mu sync.Mutex
+	var limits []int64
+	var conts []string
+	f.clusters["dev"].kube.PrependReactor("list", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		la := a.(k8stesting.ListActionImpl)
+		mu.Lock()
+		defer mu.Unlock()
+		limits = append(limits, la.ListOptions.Limit)
+		conts = append(conts, la.ListOptions.Continue)
+		if la.ListOptions.Continue == "" {
+			l := &corev1.PodList{Items: []corev1.Pod{*gpuPod("a", "h1", corev1.PodRunning, "1", "2")}}
+			l.Continue = "next"
+			return true, l, nil
+		}
+		return true, &corev1.PodList{Items: []corev1.Pod{*gpuPod("b", "h1", corev1.PodRunning, "1", "1")}}, nil
+	})
+	cs, err := f.core.ClusterSummary(context.Background(), "dev")
+	require.NoError(t, err)
+	require.Equal(t, []int64{500, 500}, limits)
+	require.Equal(t, []string{"", "next"}, conts)
+	require.EqualValues(t, 3, cs.GPUs[0].Requested)
+}
+
+func TestNodeResourcesNativeSidecarSumsWithContainers(t *testing.T) {
+	f := newFixture(t)
+	p := gpuPod("a", "h1", corev1.PodRunning, "1", "2")
+	always := corev1.ContainerRestartPolicyAlways
+	p.Spec.InitContainers = []corev1.Container{
+		{Name: "sc", RestartPolicy: &always, Resources: corev1.ResourceRequirements{Requests: rl("nvidia.com/gpu", "2")}},
+		{Name: "i", Resources: corev1.ResourceRequirements{Requests: rl("nvidia.com/gpu", "3")}},
+	}
+	seed(t, f.clusters["dev"], []*corev1.Node{gpuNode("h1", "NVIDIA-H100-80GB-HBM3", "8", false, corev1.ConditionTrue)}, []*corev1.Pod{p})
+	sum, err := f.core.NodeResources(context.Background(), stream.ObjectRef{Cluster: "dev", GVR: nodeGVR, Name: "h1"})
+	require.NoError(t, err)
+	require.Equal(t, "4", sum.Lines[4].Requested) // 2 + 2 sidecar beats init 3
 }

@@ -75,6 +75,10 @@ func TestFamilyForProduct(t *testing.T) {
 		"NVIDIA-RTX-6000-Ada-Generation": "Ada Lovelace",
 		"Tesla-T4":                       "Turing", "nvidia-tesla-v100": "Volta",
 		"AMD Instinct MI250X": "CDNA", "MI210": "CDNA",
+		"NVIDIA-A800-80GB": "Ampere", "NVIDIA-A2": "Ampere", "NVIDIA-H20": "Hopper",
+		"NVIDIA-B300": "Blackwell", "NVIDIA-GB300": "Blackwell", "NVIDIA RTX PRO 6000 Blackwell": "Blackwell",
+		"AMD_Instinct_MI300X_OAM": "CDNA", "AMD Instinct MI325X": "CDNA", "AMD-MI355X": "CDNA",
+		"nvidia-h100-80gb": "Hopper", "nvidia-l4": "Ada Lovelace", "nvidia-tesla-a100": "Ampere",
 		"NVIDIA-Mystery": "",
 	} {
 		require.Equal(t, want, FamilyForProduct(in), in)
@@ -133,4 +137,29 @@ func TestPodGPUsColumnSumsRequests(t *testing.T) {
 
 	u2 := &unstructured.Unstructured{Object: map[string]any{"kind": "Pod", "spec": map[string]any{"containers": []any{map[string]any{"name": "c"}}}}}
 	require.Equal(t, "", cells(t, gk, nil, u2)["GPUs"])
+}
+
+func TestNodeAcceleratorUntrustedFamilyLabel(t *testing.T) {
+	u := load(t, "node_amd_mi300.yaml")
+	u.SetLabels(map[string]string{"amd.com/gpu.product-name": "AMD_Instinct_MI300X_OAM", "amd.com/gpu.family": "AI"})
+	require.Equal(t, "CDNA", NodeAccelerator(u).Family)
+
+	v := load(t, "node_vendor_only.yaml")
+	v.SetLabels(map[string]string{"nvidia.com/gpu.family": "pascal"})
+	require.Equal(t, "Pascal", NodeAccelerator(v).Family)
+}
+
+func TestNodeGPUsColumnMIGSuffix(t *testing.T) {
+	c := cells(t, schema.GroupKind{Kind: "Node"}, nil, load(t, "node_mig_mixed.yaml"))
+	require.Equal(t, "56/56 MIG", c["GPUs"])
+}
+
+func TestPodGPUsNativeSidecarsSum(t *testing.T) {
+	u := load(t, "pod_gpu.yaml")
+	require.NoError(t, unstructured.SetNestedSlice(u.Object, []any{
+		map[string]any{"name": "sc", "restartPolicy": "Always", "resources": map[string]any{"requests": map[string]any{"nvidia.com/gpu": "2"}}},
+		map[string]any{"name": "init", "resources": map[string]any{"requests": map[string]any{"nvidia.com/gpu": "4"}}},
+	}, "spec", "initContainers"))
+	// containers 3 + sidecar 2 = 5 beats plain init 4
+	require.Equal(t, "5", cells(t, schema.GroupKind{Kind: "Pod"}, nil, u)["GPUs"])
 }

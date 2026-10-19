@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/pager"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/resources"
@@ -36,12 +37,14 @@ type ResourceSummary struct {
 }
 
 // GPUInventoryRow groups accelerator nodes by vendor, family and product.
-// For MIG nodes GPUs counts physical GPUs while Allocatable, Requested and
-// Free count MIG slices. Free ignores NotReady and cordoned nodes.
+// MIG nodes form their own rows: GPUs counts physical GPUs while Allocatable,
+// Requested and Free are in Unit ("gpu" or "mig-slice"). Free ignores NotReady and cordoned nodes.
 type GPUInventoryRow struct {
 	Vendor      string `json:"vendor"`
 	Family      string `json:"family"`
 	Product     string `json:"product"`
+	MIG         bool   `json:"mig"`
+	Unit        string `json:"unit"`
 	Nodes       int64  `json:"nodes"`
 	GPUs        int64  `json:"gpus"`
 	Allocatable int64  `json:"allocatable"`
@@ -56,6 +59,9 @@ type ClusterSummary struct {
 	Totals []ResourceLine    `json:"totals"`
 	GPUs   []GPUInventoryRow `json:"gpus"`
 }
+
+// podPageSize is the page size for the cluster-wide pod list.
+const podPageSize = 500
 
 var baseResources = []corev1.ResourceName{
 	corev1.ResourceCPU, corev1.ResourceMemory, corev1.ResourceEphemeralStorage, corev1.ResourcePods,
@@ -82,6 +88,10 @@ func effective(p *corev1.Pod, pick func(corev1.ResourceRequirements) corev1.Reso
 		addList(out, pick(c.Resources))
 	}
 	for _, c := range p.Spec.InitContainers {
+		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			addList(out, pick(c.Resources)) // native sidecar
+			continue
+		}
 		for k, v := range pick(c.Resources) {
 			if cur, ok := out[k]; !ok || v.Cmp(cur) > 0 {
 				out[k] = v.DeepCopy()
@@ -216,23 +226,33 @@ func (c *Core) ClusterSummary(ctx context.Context, clusterID string) (ClusterSum
 	if err != nil {
 		return ClusterSummary{}, apierr.FromK8s(err)
 	}
-	pods, err := conn.Kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return ClusterSummary{}, apierr.FromK8s(err)
-	}
 	perNode := map[string]*usage{}
 	for i := range nodes.Items {
 		perNode[nodes.Items[i].Name] = newUsage()
 	}
-	for i := range pods.Items {
-		p := &pods.Items[i]
+	pg := pager.New(func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
+		return conn.Kube.CoreV1().Pods("").List(ctx, opts)
+	})
+	pg.PageSize = podPageSize
+	err = pg.EachListItem(ctx, metav1.ListOptions{}, func(o runtime.Object) error {
+		p, ok := o.(*corev1.Pod)
+		if !ok {
+			return nil
+		}
 		if u, ok := perNode[p.Spec.NodeName]; ok && !terminal(p) {
 			u.addPod(p)
 		}
+		return nil
+	})
+	if err != nil {
+		return ClusterSummary{}, apierr.FromK8s(err)
 	}
 
 	capTotal, allocTotal, all := corev1.ResourceList{}, corev1.ResourceList{}, newUsage()
-	type key struct{ vendor, family, product string }
+	type key struct {
+		vendor, family, product string
+		mig                     bool
+	}
 	inv := map[key]*GPUInventoryRow{}
 	for i := range nodes.Items {
 		n := &nodes.Items[i]
@@ -250,10 +270,13 @@ func (c *Core) ClusterSummary(ctx context.Context, clusterID string) (ClusterSum
 		if a == nil {
 			continue
 		}
-		k := key{a.Vendor, a.Family, a.Product}
+		k := key{a.Vendor, a.Family, a.Product, a.MIG}
 		row := inv[k]
 		if row == nil {
-			row = &GPUInventoryRow{Vendor: a.Vendor, Family: a.Family, Product: a.Product}
+			row = &GPUInventoryRow{Vendor: a.Vendor, Family: a.Family, Product: a.Product, MIG: a.MIG, Unit: "gpu"}
+			if a.MIG {
+				row.Unit = "mig-slice"
+			}
 			inv[k] = row
 		}
 		requested := acceleratorRequested(a, u)

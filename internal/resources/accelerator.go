@@ -71,19 +71,55 @@ var familyDisplay = map[string]string{
 	"cdna":         "CDNA",
 }
 
-// familyTable maps product substrings (lower case, spaces and underscores as
-// hyphens) to a display family. First match wins.
+// familyTable maps product needles to a display family. A needle is one or
+// more whitespace-separated tokens matched against whole tokens of the
+// product (split on non-alphanumerics); one trailing letter on a token is
+// tolerated (A10G, MI300X). First match wins.
 var familyTable = []struct {
 	Family  string
 	Needles []string
 }{
-	{"Hopper", []string{"h100", "h200", "h800", "gh200"}},
-	{"Blackwell", []string{"b100", "b200", "gb200"}},
-	{"Ampere", []string{"a100", "a30", "a10", "a40", "a16"}},
-	{"Ada Lovelace", []string{"l40s", "l40", "l4", "rtx-6000-ada"}},
+	{"Hopper", []string{"h100", "h200", "h800", "h20", "gh200"}},
+	{"Blackwell", []string{"b100", "b200", "b300", "gb200", "gb300", "rtx pro 6000"}},
+	{"Ampere", []string{"a100", "a800", "a30", "a10", "a40", "a16", "a2"}},
+	{"Ada Lovelace", []string{"l40s", "l40", "l4", "rtx 6000 ada"}},
 	{"Turing", []string{"t4"}},
 	{"Volta", []string{"v100"}},
-	{"CDNA", []string{"mi300", "mi250", "mi210"}},
+	{"CDNA", []string{"mi300", "mi325", "mi355", "mi250", "mi210"}},
+}
+
+func productTokens(product string) []string {
+	return strings.FieldsFunc(strings.ToLower(product), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	})
+}
+
+func tokenMatches(tok, needle string) bool {
+	if tok == needle {
+		return true
+	}
+	if len(tok) == len(needle)+1 && strings.HasPrefix(tok, needle) {
+		c := tok[len(tok)-1]
+		return c >= 'a' && c <= 'z'
+	}
+	return false
+}
+
+func containsNeedle(tokens []string, needle string) bool {
+	parts := strings.Fields(needle)
+	for i := 0; i+len(parts) <= len(tokens); i++ {
+		ok := true
+		for j, p := range parts {
+			if !tokenMatches(tokens[i+j], p) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
 }
 
 // IsAccelerator reports whether name is an accelerator resource, including
@@ -105,13 +141,14 @@ func vendorOf(name string) (string, bool) {
 	return "", false
 }
 
-// FamilyForProduct maps a product string to its family by case-insensitive
-// substring match against the family table. It returns "" when none matches.
+// FamilyForProduct maps a product string to its family by whole-token,
+// case-insensitive match against the family table. It returns "" when none
+// matches.
 func FamilyForProduct(product string) string {
-	p := strings.NewReplacer(" ", "-", "_", "-").Replace(strings.ToLower(product))
+	toks := productTokens(product)
 	for _, f := range familyTable {
 		for _, n := range f.Needles {
-			if strings.Contains(p, n) {
+			if containsNeedle(toks, n) {
 				return f.Family
 			}
 		}
@@ -197,13 +234,18 @@ func NodeAccelerator(u *unstructured.Unstructured) *Accelerator {
 			break
 		}
 	}
+	raw := lbl[labelGFDFamilyNvidia]
+	if raw == "" {
+		raw = lbl[labelGFDFamilyAMD]
+	}
+	known, trusted := familyDisplay[strings.ToLower(raw)]
 	switch {
-	case lbl[labelGFDFamilyNvidia] != "":
-		a.Family = displayFamily(lbl[labelGFDFamilyNvidia])
-	case lbl[labelGFDFamilyAMD] != "":
-		a.Family = displayFamily(lbl[labelGFDFamilyAMD])
+	case trusted:
+		a.Family = known
 	case a.Product != "" && FamilyForProduct(a.Product) != "":
 		a.Family = FamilyForProduct(a.Product)
+	case raw != "":
+		a.Family = titleCase(raw)
 	default:
 		a.Family = "Unknown (" + vendor + ")"
 	}
@@ -239,11 +281,13 @@ func dedupe(s []string) []string {
 	return out
 }
 
-func displayFamily(label string) string {
-	if d, ok := familyDisplay[strings.ToLower(label)]; ok {
-		return d
+// titleCase is the last resort for an unrecognised family label.
+func titleCase(label string) string {
+	words := strings.FieldsFunc(label, func(r rune) bool { return r == '-' || r == '_' || r == ' ' })
+	for i, w := range words {
+		words[i] = strings.ToUpper(w[:1]) + w[1:]
 	}
-	return label
+	return strings.Join(words, " ")
 }
 
 // nodeAcceleratorText is the Accelerator column: "<short product> · <family>".
@@ -277,29 +321,35 @@ func nodeGPUsText(u *unstructured.Unstructured) string {
 	} else {
 		total, allocatable = a.Count, a.Allocatable
 	}
-	return fmt.Sprintf("%d/%d", allocatable, total)
+	out := fmt.Sprintf("%d/%d", allocatable, total)
+	if a.MIG {
+		out += " MIG"
+	}
+	return out
 }
 
 // podGPUsText is the Pod GPUs column: accelerator requests summed over
 // containers, or the largest single init container if that is more (the
 // scheduler's rule). A missing request falls back to the limit.
 func podGPUsText(u *unstructured.Unstructured) string {
-	sum := func(raw []any) int64 {
-		var n int64
-		for _, c := range raw {
-			cm, _ := c.(map[string]any)
-			n += containerAccelerators(cm)
-		}
-		return n
-	}
 	containers, _, _ := unstructured.NestedSlice(u.Object, "spec", "containers")
-	total := sum(containers)
 	inits, _, _ := unstructured.NestedSlice(u.Object, "spec", "initContainers")
+	var total, maxInit int64
+	for _, c := range containers {
+		cm, _ := c.(map[string]any)
+		total += containerAccelerators(cm)
+	}
 	for _, c := range inits {
 		cm, _ := c.(map[string]any)
-		if n := containerAccelerators(cm); n > total {
-			total = n
+		n := containerAccelerators(cm)
+		if rp, _ := cm["restartPolicy"].(string); rp == "Always" {
+			total += n // native sidecar: keeps running alongside the containers
+		} else if n > maxInit {
+			maxInit = n
 		}
+	}
+	if maxInit > total {
+		total = maxInit
 	}
 	if total == 0 {
 		return ""
