@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -97,7 +98,11 @@ func jsonPathValue(path string) func(*unstructured.Unstructured) string {
 	if err := jp.Parse("{" + path + "}"); err != nil {
 		return empty
 	}
+	// FindResults mutates jp's internal state, so evaluation is serialised.
+	var mu sync.Mutex
 	return func(u *unstructured.Unstructured) (out string) {
+		mu.Lock()
+		defer mu.Unlock()
 		defer func() {
 			if recover() != nil {
 				out = ""

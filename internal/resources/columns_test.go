@@ -2,6 +2,8 @@ package resources
 
 import (
 	"os"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -175,5 +177,37 @@ func TestServicePortsAndCronJob(t *testing.T) {
 func TestSecretHasNoColumns(t *testing.T) {
 	if n := len(ColumnsFor(schema.GroupKind{Kind: "Secret"}, nil)); n != 0 {
 		t.Fatalf("%d", n)
+	}
+}
+
+func TestCRDColumnValueConcurrentSafe(t *testing.T) {
+	crd := load(t, "crd_widget.yaml")
+	defs := ColumnsFor(schema.GroupKind{Group: "example.com", Kind: "Widget"}, crd)
+	var size ColumnDef
+	for _, d := range defs {
+		if d.Header.Name == "Size" {
+			size = d
+		}
+	}
+	var wg sync.WaitGroup
+	errs := make(chan string, 16)
+	for g := 0; g < 16; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				n := g*1000 + i
+				u := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"size": int64(n)}}}
+				if got, want := size.Value(u), strconv.Itoa(n); got != want {
+					errs <- got + " != " + want
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Fatal(e)
 	}
 }
