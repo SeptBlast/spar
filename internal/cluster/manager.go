@@ -1,0 +1,403 @@
+package cluster
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
+	"k8s.io/client-go/rest"
+	"k8s.io/utils/clock"
+
+	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/config"
+	"github.com/SeptBlast/spar/internal/event"
+)
+
+// State is the connection state of a cluster.
+type State string
+
+// Cluster connection states.
+const (
+	Connecting   State = "connecting"
+	Ready        State = "ready"
+	Degraded     State = "degraded"
+	Unreachable  State = "unreachable"
+	AuthExpired  State = "auth_expired"
+	Disconnected State = "disconnected"
+)
+
+// Info is the UI-facing description of a cluster.
+type Info struct {
+	ID               string             `json:"id"`
+	Name             string             `json:"name"`
+	Server           string             `json:"server"`
+	DefaultNamespace string             `json:"defaultNamespace"`
+	File             string             `json:"file"`
+	State            State              `json:"state"`
+	Message          string             `json:"message,omitempty"`
+	Tags             config.ClusterTags `json:"tags"`
+	Invalid          bool               `json:"invalid,omitempty"`
+}
+
+// Conn holds the clients for one connected cluster.
+type Conn struct {
+	ID       string
+	REST     *rest.Config
+	Dynamic  dynamic.Interface
+	Kube     kubernetes.Interface
+	Metadata metadata.Interface
+}
+
+// ManagerOptions tunes a Manager. Zero values select defaults.
+type ManagerOptions struct {
+	ProbeTimeout time.Duration // default 5s
+	BackoffMin   time.Duration // default 1s
+	BackoffMax   time.Duration // default 60s
+	Clock        clock.Clock   // default real clock
+	// Connector builds a Conn for a context. When nil the manager builds real
+	// clients and probes /version; when set the probe is skipped.
+	Connector func(Context) (*Conn, error)
+}
+
+type flight struct {
+	done chan struct{}
+	conn *Conn
+	err  error
+}
+
+type entry struct {
+	ctx         Context
+	state       State
+	message     string
+	invalid     bool
+	conn        *Conn
+	flight      *flight
+	cancelRetry func()
+	backoff     time.Duration
+	delays      []time.Duration // scheduled retry delays, for tests
+}
+
+// Manager owns connections to every configured cluster.
+type Manager struct {
+	cfg     *config.Config
+	sources []string
+	emit    event.Emitter
+	opts    ManagerOptions
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu      sync.Mutex
+	entries map[string]*entry
+	order   []string
+	closed  bool
+}
+
+// NewManager loads contexts from sources and returns a Manager with every
+// cluster Disconnected.
+func NewManager(cfg *config.Config, sources []string, emit event.Emitter, opts ManagerOptions) *Manager {
+	if opts.ProbeTimeout <= 0 {
+		opts.ProbeTimeout = 5 * time.Second
+	}
+	if opts.BackoffMin <= 0 {
+		opts.BackoffMin = time.Second
+	}
+	if opts.BackoffMax <= 0 {
+		opts.BackoffMax = 60 * time.Second
+	}
+	if opts.Clock == nil {
+		opts.Clock = clock.RealClock{}
+	}
+	if emit == nil {
+		emit = func(event.Event) {}
+	}
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+	m := &Manager{cfg: cfg, sources: sources, emit: emit, opts: opts, entries: map[string]*entry{}}
+	m.ctx, m.cancel = context.WithCancel(context.Background())
+	m.reload(false)
+	return m
+}
+
+// infoLocked snapshots e. Callers hold m.mu.
+func (m *Manager) infoLocked(e *entry) Info {
+	return Info{
+		ID: e.ctx.ID, Name: e.ctx.Name, Server: e.ctx.Server,
+		DefaultNamespace: e.ctx.Namespace, File: e.ctx.File,
+		State: e.state, Message: e.message,
+		Tags: m.cfg.Tags(e.ctx.ID), Invalid: e.invalid,
+	}
+}
+
+func (m *Manager) send(infos ...Info) {
+	for i := range infos {
+		info := infos[i]
+		m.emit(event.Event{Type: "cluster-state", Cluster: &info})
+	}
+}
+
+// List returns every known cluster in source order.
+func (m *Manager) List() []Info {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Info, 0, len(m.order))
+	for _, id := range m.order {
+		out = append(out, m.infoLocked(m.entries[id]))
+	}
+	return out
+}
+
+// Get returns the live connection for id when it is Ready or Degraded.
+func (m *Manager) Get(id string) (*Conn, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.entries[id]
+	if e == nil || e.conn == nil || (e.state != Ready && e.state != Degraded) {
+		return nil, false
+	}
+	return e.conn, true
+}
+
+// MarkDegraded flags a Ready cluster as degraded with msg.
+func (m *Manager) MarkDegraded(id, msg string) {
+	m.mu.Lock()
+	e := m.entries[id]
+	if e == nil || e.state != Ready {
+		m.mu.Unlock()
+		return
+	}
+	e.state, e.message = Degraded, msg
+	info := m.infoLocked(e)
+	m.mu.Unlock()
+	m.send(info)
+}
+
+// Connect establishes (or returns) the connection for id. Concurrent calls
+// for one cluster share a single attempt. Failures are *apierr.Error whose
+// code is "unreachable" or "auth_expired".
+func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
+	m.mu.Lock()
+	e := m.entries[id]
+	switch {
+	case e == nil:
+		m.mu.Unlock()
+		return nil, apierr.New(apierr.NotFound, "cluster %q not found", id)
+	case m.closed:
+		m.mu.Unlock()
+		return nil, apierr.New(apierr.Internal, "manager closed")
+	case e.state == Ready && e.conn != nil:
+		c := e.conn
+		m.mu.Unlock()
+		return c, nil
+	case e.flight != nil:
+		f := e.flight
+		m.mu.Unlock()
+		select {
+		case <-f.done:
+			return f.conn, f.err
+		case <-ctx.Done():
+			return nil, apierr.New(apierr.Unreachable, "%v", ctx.Err())
+		}
+	}
+	f := &flight{done: make(chan struct{})}
+	e.flight = f
+	e.stopRetryLocked()
+	e.state, e.message = Connecting, ""
+	target := e.ctx
+	info := m.infoLocked(e)
+	m.mu.Unlock()
+	m.send(info)
+
+	conn, err := m.dial(ctx, target)
+
+	m.mu.Lock()
+	var out []Info
+	if m.entries[id] == e && e.flight == f {
+		e.flight = nil
+		if err == nil {
+			e.state, e.message, e.conn = Ready, "", conn
+			e.backoff, e.delays = 0, nil
+		} else {
+			st, msg := classify(err)
+			e.state, e.message, e.conn = st, msg, nil
+			f.err = apierr.New(apierr.Code(st), "%s", msg)
+			if st == Unreachable && !m.closed {
+				m.scheduleRetryLocked(e)
+			}
+		}
+		out = append(out, m.infoLocked(e))
+	} else if err != nil {
+		st, msg := classify(err)
+		f.err = apierr.New(apierr.Code(st), "%s", msg)
+	}
+	if err == nil {
+		f.conn = conn
+	}
+	m.mu.Unlock()
+	close(f.done)
+	m.send(out...)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.conn, nil
+}
+
+func (m *Manager) dial(ctx context.Context, c Context) (*Conn, error) {
+	if m.opts.Connector != nil {
+		conn, err := m.opts.Connector(c)
+		if conn != nil && conn.ID == "" {
+			conn.ID = c.ID
+		}
+		return conn, err
+	}
+	rc, err := RESTConfigFor(c)
+	if err != nil {
+		return nil, err
+	}
+	dyn, err := dynamic.NewForConfig(rc)
+	if err != nil {
+		return nil, err
+	}
+	kube, err := kubernetes.NewForConfig(rc)
+	if err != nil {
+		return nil, err
+	}
+	meta, err := metadata.NewForConfig(rc)
+	if err != nil {
+		return nil, err
+	}
+	if err := probe(ctx, rc, m.opts.ProbeTimeout); err != nil {
+		return nil, err
+	}
+	return &Conn{ID: c.ID, REST: rc, Dynamic: dyn, Kube: kube, Metadata: meta}, nil
+}
+
+// scheduleRetryLocked arms the next backoff retry for e. Callers hold m.mu.
+func (m *Manager) scheduleRetryLocked(e *entry) {
+	d := e.backoff
+	if d <= 0 {
+		d = m.opts.BackoffMin
+	}
+	e.delays = append(e.delays, d)
+	e.backoff = min(d*2, m.opts.BackoffMax)
+	id := e.ctx.ID
+	t := m.opts.Clock.NewTimer(d)
+	stop := make(chan struct{})
+	e.cancelRetry = func() { t.Stop(); close(stop) }
+	go func() {
+		select {
+		case <-t.C():
+			_, _ = m.Connect(m.ctx, id)
+		case <-stop:
+		}
+	}()
+}
+
+// stopRetryLocked cancels a pending retry. Callers hold the manager mutex.
+func (e *entry) stopRetryLocked() {
+	if e.cancelRetry != nil {
+		e.cancelRetry()
+		e.cancelRetry = nil
+	}
+}
+
+// retryDelays returns the retry delays scheduled for id since the last
+// successful connect.
+func (m *Manager) retryDelays(id string) []time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.entries[id]; e != nil {
+		return append([]time.Duration(nil), e.delays...)
+	}
+	return nil
+}
+
+// Reload re-reads the sources. Unchanged contexts keep their connections;
+// removed ones are dropped. A context whose source file turned invalid keeps
+// its last-known entry flagged Invalid with the parse error as Message.
+func (m *Manager) Reload() { m.reload(true) }
+
+func (m *Manager) reload(notify bool) {
+	ctxs, errs := LoadContexts(m.sources)
+	bad := map[string]string{}
+	for _, se := range errs {
+		if se.Err != nil && se.Err.Code != apierr.NotFound {
+			bad[se.Path] = se.Err.Message
+		}
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	var changed []Info
+	next := map[string]*entry{}
+	var order []string
+	for _, c := range ctxs {
+		old := m.entries[c.ID]
+		if old != nil && old.ctx == c {
+			if old.invalid {
+				old.invalid, old.message = false, ""
+				changed = append(changed, m.infoLocked(old))
+			}
+			next[c.ID] = old
+		} else {
+			if old != nil {
+				m.dropLocked(old)
+			}
+			e := &entry{ctx: c, state: Disconnected}
+			next[c.ID] = e
+			changed = append(changed, m.infoLocked(e))
+		}
+		order = append(order, c.ID)
+	}
+	for _, id := range m.order {
+		old := m.entries[id]
+		if _, ok := next[id]; ok {
+			continue
+		}
+		if msg, isBad := bad[old.ctx.File]; isBad {
+			if !old.invalid || old.message != msg {
+				old.invalid, old.message = true, msg
+				changed = append(changed, m.infoLocked(old))
+			}
+			next[id] = old
+			order = append(order, id)
+			continue
+		}
+		m.dropLocked(old)
+		gone := m.infoLocked(old)
+		gone.State = Disconnected
+		changed = append(changed, gone)
+	}
+	m.entries, m.order = next, order
+	m.mu.Unlock()
+	if notify {
+		m.send(changed...)
+	}
+}
+
+// dropLocked releases e's timer and connection. Callers hold m.mu.
+func (m *Manager) dropLocked(e *entry) {
+	e.stopRetryLocked()
+	e.conn = nil
+}
+
+// Close stops all retries and drops every connection.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	for _, e := range m.entries {
+		m.dropLocked(e)
+		if e.state != Disconnected {
+			e.state = Disconnected
+		}
+	}
+	m.mu.Unlock()
+	m.cancel()
+}
