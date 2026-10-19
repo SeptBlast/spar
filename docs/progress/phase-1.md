@@ -2,11 +2,11 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-10-20 01:19 IST
+- Last updated: 2026-10-20 01:20 IST
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-12 are done. Task 13 (session registry) is in progress. Tasks 14-23 have not started.
+Progress: Tasks 1-13 are done. Task 14 (log streaming) is in progress. Tasks 15-23 have not started.
 
 ## 1. Status
 
@@ -24,7 +24,7 @@ Progress: Tasks 1-12 are done. Task 13 (session registry) is in progress. Tasks 
 | 10 | Stream query, filter and coalescer | done | 32aef9b | clean |
 | 11 | Subscription hub | done | d6ba26e, b4d5e55 | 1 fix round (sleep-based negative test assertions replaced with flush synchronisation) |
 | 12 | Audit log | done | a245e4b | clean |
-| 13 | Session registry | not started | - | - |
+| 13 | Session registry | done | 78dc338 | clean |
 | 14 | Log streaming | not started | - | - |
 | 15 | Exec | not started | - | - |
 | 16 | Core API | not started | - | - |
