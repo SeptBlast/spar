@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	clocktesting "k8s.io/utils/clock/testing"
@@ -155,3 +156,48 @@ type closeNotifier struct {
 }
 
 func (c closeNotifier) Close() error { c.f(); return c.ReadCloser.Close() }
+
+func streamOne(t *testing.T, in string) []string {
+	t.Helper()
+	sink := &batchSink{}
+	err := StreamLogs(context.Background(), nil, LogsRequest{}, sink.emit, LogOptions{
+		Clock: clocktesting.NewFakeClock(time.Unix(0, 0)),
+		open:  openReader(strings.NewReader(in)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, b := range sink.snapshot() {
+		out = append(out, b...)
+	}
+	return out
+}
+
+func TestLogsTruncationKeepsValidUTF8(t *testing.T) {
+	// Offsets 1 MiB-1 .. 1 MiB-3 put the cut inside a 2-, 3- and 3-byte rune respectively.
+	for _, tc := range []struct{ name, r string }{{"two-byte", "é"}, {"three-byte", "日"}} {
+		for pad := 0; pad < len(tc.r); pad++ {
+			in := strings.Repeat("a", maxLogLine-1-pad) + strings.Repeat(tc.r, 10) + "\n"
+			lines := streamOne(t, in)
+			if len(lines) != 1 {
+				t.Fatalf("%s/%d: got %d lines", tc.name, pad, len(lines))
+			}
+			got := lines[0]
+			if !utf8.ValidString(got) || !strings.HasSuffix(got, truncatedSuffix) {
+				t.Fatalf("%s/%d: valid=%v suffix=%v", tc.name, pad, utf8.ValidString(got), strings.HasSuffix(got, truncatedSuffix))
+			}
+			if n := len(strings.TrimSuffix(got, truncatedSuffix)); n > maxLogLine {
+				t.Fatalf("%s/%d: body %d bytes", tc.name, pad, n)
+			}
+		}
+	}
+}
+
+func TestLogsLineExactly1MiBNotTruncated(t *testing.T) {
+	body := strings.Repeat("y", maxLogLine)
+	lines := streamOne(t, body+"\nnext\n")
+	if len(lines) != 2 || lines[0] != body || lines[1] != "next" {
+		t.Fatalf("got %d lines, first len %d", len(lines), len(lines[0]))
+	}
+}

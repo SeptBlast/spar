@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
@@ -52,6 +53,7 @@ type logItem struct {
 
 // StreamLogs streams pod logs to emitLines in batches until EOF (nil),
 // ctx cancellation (ctx.Err()), or an error. Each emitted slice is fresh.
+// Lines still pending in the current batch are dropped on ctx cancel.
 func StreamLogs(ctx context.Context, kube kubernetes.Interface, req LogsRequest, emitLines func([]string), opts LogOptions) error {
 	if opts.FlushInterval <= 0 {
 		opts.FlushInterval = defaultFlushPeriod
@@ -191,7 +193,20 @@ func readCappedLine(br *bufio.Reader) (*string, error) {
 func finishLine(sb *strings.Builder, truncated bool) string {
 	s := sb.String()
 	if truncated {
-		return s + truncatedSuffix
+		return trimPartialRune(s) + truncatedSuffix
 	}
 	return strings.TrimSuffix(s, "\r")
+}
+
+// trimPartialRune drops an incomplete multi-byte rune left at the end of s by a
+// byte-count cut, so the result stays valid UTF-8.
+func trimPartialRune(s string) string {
+	i := len(s) - 1
+	for back := 0; i > 0 && back < utf8.UTFMax-1 && !utf8.RuneStart(s[i]); back++ {
+		i--
+	}
+	if i >= 0 && !utf8.FullRuneInString(s[i:]) {
+		return s[:i]
+	}
+	return s
 }
