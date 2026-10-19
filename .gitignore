@@ -12,3 +12,6 @@ web/dist/
 .DS_Store
 .idea/
 .vscode/
+
+# SDD scratch
+.superpowers/
