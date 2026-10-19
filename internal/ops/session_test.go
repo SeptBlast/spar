@@ -197,3 +197,30 @@ func TestParentCancelEndsSession(t *testing.T) {
 		t.Fatalf("event = %+v", e)
 	}
 }
+
+func TestStartAfterCloseAllIsClosedImmediately(t *testing.T) {
+	c := newCollector()
+	r := NewRegistry(c.emit)
+	r.CloseAll()
+	ran := make(chan struct{}, 1)
+	id := r.Start(context.Background(), "exec", func(ctx context.Context, s *Session) error {
+		ran <- struct{}{}
+		return nil
+	})
+	if id == "" {
+		t.Fatal("empty id")
+	}
+	e := c.next(t)
+	if e.Type != "session-closed" || e.SessionID != id || e.Error == nil ||
+		e.Error.Code != apierr.Internal || e.Error.Message != "shutting down" {
+		t.Fatalf("event = %+v", e)
+	}
+	select {
+	case <-ran:
+		t.Fatal("run must not be called after CloseAll")
+	default:
+	}
+	if r.Count() != 0 {
+		t.Fatalf("count = %d", r.Count())
+	}
+}

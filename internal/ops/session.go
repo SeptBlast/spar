@@ -58,6 +58,7 @@ type Registry struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
 	wg       sync.WaitGroup
+	closed   bool // set by CloseAll; later Starts end immediately
 }
 
 // NewRegistry returns an empty registry that reports lifecycle events to emit.
@@ -75,6 +76,8 @@ func newID() string {
 
 // Start registers a session, runs run in a goroutine and returns the ID.
 // When run returns, the session is removed and session-closed is emitted.
+// After CloseAll, run is never called: the session is closed at once with an
+// internal "shutting down" error.
 func (r *Registry) Start(parent context.Context, kind string, run func(ctx context.Context, s *Session) error) string {
 	ctx, cancel := context.WithCancel(parent)
 	s := &Session{Kind: kind, cancel: cancel}
@@ -85,6 +88,14 @@ func (r *Registry) Start(parent context.Context, kind string, run func(ctx conte
 		if _, taken := r.sessions[s.ID]; !taken {
 			break
 		}
+	}
+	if r.closed {
+		r.mu.Unlock()
+		cancel()
+		// Emitted asynchronously so the caller learns the ID first.
+		go r.emit(event.Event{Type: "session-closed", SessionID: s.ID,
+			Error: apierr.New(apierr.Internal, "shutting down")})
+		return s.ID
 	}
 	r.sessions[s.ID] = s
 	r.wg.Add(1)
@@ -164,8 +175,10 @@ func (r *Registry) Close(id string) error {
 }
 
 // CloseAll cancels every session and waits for all goroutines to exit.
+// Sessions started afterwards close immediately.
 func (r *Registry) CloseAll() {
 	r.mu.Lock()
+	r.closed = true
 	for _, s := range r.sessions {
 		s.cancel()
 	}

@@ -1,0 +1,73 @@
+// Package core is the facade the UI talks to. It wires the cluster, cache,
+// stream, ops and audit packages together and enforces Spar's safety guards:
+// read-only clusters, production delete confirmation, the audit log and
+// secret masking. Every error it returns is an *apierr.Error.
+package core
+
+import (
+	"context"
+	"time"
+
+	"github.com/SeptBlast/spar/internal/cluster"
+	"github.com/SeptBlast/spar/internal/config"
+	"github.com/SeptBlast/spar/internal/ops"
+	"github.com/SeptBlast/spar/internal/resources"
+	"github.com/SeptBlast/spar/internal/stream"
+)
+
+// API is the backend surface bound by the desktop adapter.
+type API interface {
+	ListClusters(ctx context.Context) ([]cluster.Info, error)
+	ConnectCluster(ctx context.Context, id string) error
+	SetClusterTags(ctx context.Context, id string, tags config.ClusterTags) error
+	ListResourceTypes(ctx context.Context, clusterID string) ([]resources.ResourceType, error)
+	Subscribe(ctx context.Context, q stream.Query) (string, error)
+	SubscribeObject(ctx context.Context, ref stream.ObjectRef) (string, error)
+	Unsubscribe(ctx context.Context, id string) error
+	Get(ctx context.Context, ref stream.ObjectRef, opts GetOptions) (*Object, error)
+	Events(ctx context.Context, ref stream.ObjectRef) ([]EventItem, error)
+	Apply(ctx context.Context, ref stream.ObjectRef, yaml string, resourceVersion string) (*Object, error)
+	Delete(ctx context.Context, ref stream.ObjectRef, opts DeleteOptions) error
+	OpenLogs(ctx context.Context, req ops.LogsRequest) (string, error)
+	OpenExec(ctx context.Context, req ops.ExecRequest) (string, error)
+	SessionInput(ctx context.Context, id string, data string) error
+	SessionResize(ctx context.Context, id string, cols, rows uint16) error
+	CloseSession(ctx context.Context, id string) error
+	Debug(ctx context.Context) (DebugInfo, error)
+}
+
+// GetOptions tunes Get. RevealSecret returns Secret values unmasked.
+type GetOptions struct {
+	RevealSecret bool `json:"revealSecret"`
+}
+
+// DeleteOptions tunes Delete. On a Production cluster Confirm must equal the
+// object name.
+type DeleteOptions struct {
+	Confirm string `json:"confirm"`
+}
+
+// Object is one object rendered for the YAML editor.
+type Object struct {
+	Ref             stream.ObjectRef `json:"ref"`
+	YAML            string           `json:"yaml"`
+	ResourceVersion string           `json:"resourceVersion"`
+	Kind            string           `json:"kind"`
+}
+
+// EventItem is one core/v1 Event about an object.
+type EventItem struct {
+	Type     string    `json:"type"`
+	Reason   string    `json:"reason"`
+	Message  string    `json:"message"`
+	Source   string    `json:"source"`
+	Count    int32     `json:"count"`
+	LastSeen time.Time `json:"lastSeen"`
+}
+
+// DebugInfo reports live backend resource counts.
+type DebugInfo struct {
+	ActiveInformers int `json:"activeInformers"`
+	Subscriptions   int `json:"subscriptions"`
+	Sessions        int `json:"sessions"`
+}
