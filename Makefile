@@ -6,17 +6,20 @@ test:
 lint:
 	golangci-lint run ./...
 
+ENVTEST_PKG := sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.2
+ENVTEST_K8S := 1.37.x
+
 envtest-assets:
-	go run sigs.k8s.io/controller-runtime/tools/setup-envtest@latest use -p path
+	@go run $(ENVTEST_PKG) use $(ENVTEST_K8S) -p path
 
 test-envtest:
-	KUBEBUILDER_ASSETS="$$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@latest use -p path)" go test -tags envtest ./internal/...
+	KUBEBUILDER_ASSETS="$$(go run $(ENVTEST_PKG) use $(ENVTEST_K8S) -p path)" go test -tags envtest -count=1 -timeout 10m ./test/envtest/...
 
 test-e2e:
 	go test -tags e2e ./test/e2e/...
 
 perf:
-	go test -tags perf -run Perf -bench . ./internal/...
+	KUBEBUILDER_ASSETS="$$(go run $(ENVTEST_PKG) use $(ENVTEST_K8S) -p path)" go test -tags "envtest perf" -count=1 -timeout 20m -run Perf -v ./test/envtest/...
 
 web:
 	npm --prefix web ci && npm --prefix web run build

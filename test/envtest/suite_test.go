@@ -1,0 +1,159 @@
+//go:build envtest
+
+// Package envtest runs the real backend (core API, cluster manager, informer
+// cache and hub) against a kube-apiserver and etcd started by envtest.
+package envtest
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/SeptBlast/spar/internal/cache"
+	"github.com/SeptBlast/spar/internal/cluster"
+	"github.com/SeptBlast/spar/internal/config"
+	"github.com/SeptBlast/spar/internal/core"
+	"github.com/SeptBlast/spar/internal/event"
+	"github.com/SeptBlast/spar/internal/resources"
+)
+
+var (
+	testEnv   *envtest.Environment
+	adminCfg  *rest.Config
+	adminKube kubernetes.Interface
+)
+
+var podsGVR = resources.GVR{Version: "v1", Resource: "pods"}
+
+func TestMain(m *testing.M) {
+	// As in core.Bootstrap: must precede any client construction.
+	if _, set := os.LookupEnv("KUBE_FEATURE_WatchListClient"); !set {
+		_ = os.Setenv("KUBE_FEATURE_WatchListClient", "true")
+	}
+	testEnv = &envtest.Environment{}
+	cfg, err := testEnv.Start()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "envtest start:", err)
+		os.Exit(1)
+	}
+	adminCfg = cfg
+	// Quiet client-side throttling for bulk creation; the server is local.
+	adminCfg.QPS, adminCfg.Burst = 1000, 2000
+	adminKube, err = kubernetes.NewForConfig(adminCfg)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "kube client:", err)
+		_ = testEnv.Stop()
+		os.Exit(1)
+	}
+	code := m.Run()
+	if err := testEnv.Stop(); err != nil {
+		fmt.Fprintln(os.Stderr, "envtest stop:", err)
+	}
+	os.Exit(code)
+}
+
+// collector records every event the backend emits.
+type collector struct {
+	mu     sync.Mutex
+	events []event.Event
+}
+
+func (c *collector) emit(e event.Event) {
+	c.mu.Lock()
+	c.events = append(c.events, e)
+	c.mu.Unlock()
+}
+
+// find returns the first event for sub of the given type at or after index
+// from, and the index just past it.
+func (c *collector) find(sub, typ string, from int) (event.Event, int, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := from; i < len(c.events); i++ {
+		if e := c.events[i]; e.SubID == sub && e.Type == typ {
+			return e, i + 1, true
+		}
+	}
+	return event.Event{}, from, false
+}
+
+// kubeconfigFromREST writes cfg out as a kubeconfig with a single context.
+func kubeconfigFromREST(t testing.TB, cfg *rest.Config, name string) string {
+	t.Helper()
+	kc := clientcmdapi.NewConfig()
+	kc.Clusters[name] = &clientcmdapi.Cluster{Server: cfg.Host, CertificateAuthorityData: cfg.CAData}
+	kc.AuthInfos[name] = &clientcmdapi.AuthInfo{
+		ClientCertificateData: cfg.CertData, ClientKeyData: cfg.KeyData, Token: cfg.BearerToken,
+	}
+	kc.Contexts[name] = &clientcmdapi.Context{Cluster: name, AuthInfo: name}
+	kc.CurrentContext = name
+	path := filepath.Join(t.TempDir(), name+".kubeconfig")
+	require.NoError(t, clientcmd.WriteToFile(*kc, path))
+	return path
+}
+
+// backendOpts tunes newBackend.
+type backendOpts struct {
+	grace time.Duration
+	tags  config.ClusterTags
+}
+
+type backend struct {
+	core *core.Core
+	ev   *collector
+	id   string
+}
+
+// newBackend builds a Core over the kubeconfig at path the real way: a
+// cluster.Manager with no Connector, so the real client build and /version
+// probe run.
+func newBackend(t testing.TB, kubeconfig, id string, o backendOpts) *backend {
+	t.Helper()
+	ev := &collector{}
+	cfg := &config.Config{Clusters: map[string]config.ClusterTags{}}
+	if o.tags != (config.ClusterTags{}) {
+		cfg.Clusters[id] = o.tags
+	}
+	clusters := cluster.NewManager(cfg, []string{kubeconfig}, ev.emit, cluster.ManagerOptions{})
+	informers := cache.NewManager(func(cid string) (*cluster.Conn, bool) { return clusters.Get(cid) }, cache.Options{Grace: o.grace})
+	c := core.New(core.Deps{
+		Config: cfg, ConfigDir: t.TempDir(), Clusters: clusters, Cache: informers, Emit: ev.emit,
+	})
+	t.Cleanup(func() { c.Shutdown(5 * time.Second) })
+	require.NoError(t, c.ConnectCluster(context.Background(), id))
+	return &backend{core: c, ev: ev, id: id}
+}
+
+// adminBackend is a backend over the envtest admin credentials.
+func adminBackend(t testing.TB, o backendOpts) *backend {
+	t.Helper()
+	return newBackend(t, kubeconfigFromREST(t, adminCfg, "admin"), "admin", o)
+}
+
+func createNamespace(t testing.TB, name string) {
+	t.Helper()
+	_, err := adminKube.CoreV1().Namespaces().Create(context.Background(),
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+}
+
+func podSpec(name string, labels map[string]string) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "busybox"}}},
+	}
+}
