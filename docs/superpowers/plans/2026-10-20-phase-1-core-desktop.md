@@ -30,6 +30,8 @@
 | Health probe | `GET /version` with a **5s** timeout |
 | Kubeconfig reload debounce | **300ms** |
 | Error transport | Wails rejects with `error.Error()`. Core errors serialise to JSON `{"code":"…","message":"…"}`, which the UI decodes |
+| Added 2026-10-20 (user request) | **GPU-first** (spec §4.9, §6.1) and **multiple live contexts** (spec §4.10, §6.2) are Phase 1 scope. They are delivered as Tasks 24–26. |
+| Execution order | 1–16 → **24** → 17 → 18 → 19 → 20 → **25** → 21 → 22 → **26** → 23. Task 19 builds the workspace as panes from the start, so Task 26 adds splitting without a rewrite. |
 
 ## Global Constraints
 
@@ -720,6 +722,10 @@ type DebugInfo struct{ ActiveInformers, Subscriptions, Sessions int }
     - `snapshot`/`resync` replace the state;
     - `delta` upserts `added`/`updated` and deletes `removed`;
     - order is kept sorted by the current sort key.
+  - **The pane model starts here**, so Task 26 can add splitting without a rewrite:
+    - `state/panes.ts`: `type Pane = { id: string; cluster: string; gvr: GVR | null; namespaces: string[]; labelSelector: string; search: string; selection: ObjectRef | null }`.
+    - A zustand store `usePanes()` with `panes: Pane[]`, `focused: string` and `update(id, patch)`.
+    - Every hook and component in this task takes a `paneId`. Task 19 renders exactly one pane.
   - `useSubscription(q: Query | null): { state: RowState; error: SparError | null }`: subscribes on mount or query change and unsubscribes on cleanup, filtering events by `subId`.
   - `age.ts`: `formatAge(created: Date, now: Date): string`, kubectl style (`45s`, `12m`, `5h`, `3d`, `2y`).
   - `ResourceSidebar` groups `ResourceType` by `Category` in the fixed order Workloads, Config, Network, Storage, Access Control, Cluster, Custom Resources, Other.
@@ -829,7 +835,7 @@ type DebugInfo struct{ ActiveInformers, Subscriptions, Sessions int }
     - Mutating actions are `disabled` with a reason on read-only clusters.
   - `CommandPalette`: cmdk dialog on ⌘K / Ctrl+K, with fuzzy match over title and keywords.
   - `useKeymap`: `j`/`k` move the selection, `enter` opens details, `e` edits, `l` logs, `s` shell, `ctrl+d` deletes, `/` focuses search, `esc` closes the panel. Bindings are ignored while focus is in an input, Monaco or xterm. Every binding also appears in the palette with its shortcut.
-  - `workspace.ts`: persists `{ activeCluster, activeType, filters per type, openDetail, dockTabs (without sessions), theme }` to `localStorage` under the key `spar.workspace.v1` and restores them on launch. Dock tabs reopen as "Reconnect" placeholders, never as automatic sessions.
+  - `workspace.ts`: persists `{ panes (from state/panes.ts), focusedPane, liveClusters, filters per type, openDetail, dockTabs (without sessions), theme }` to `localStorage` under the key `spar.workspace.v1` and restores them on launch. Dock tabs reopen as "Reconnect" placeholders, never as automatic sessions.
   - `theme.ts`: `light | dark | system`, using `matchMedia` and the `.dark` class.
   - `DebugPanel`: toggled with ⌘⇧D; polls `Debug()` every 2s and shows active informers, subscriptions and sessions.
 
@@ -873,8 +879,135 @@ type DebugInfo struct{ ActiveInformers, Subscriptions, Sessions int }
   - `kind create cluster --config test/e2e/kind.yaml && make test-e2e` → PASS.
   - `npx --prefix web playwright test` → PASS.
   - Push the branch; the CI run is green.
-- [ ] **Step 5: Phase 1 acceptance walkthrough** (spec §11.1, criteria 1–8) against your real kubeconfig. Record the result of each criterion in the PR description.
+- [ ] **Step 5: Phase 1 acceptance walkthrough** (spec §11.1, criteria 1–10) against your real kubeconfig. Record the result of each criterion in the PR description.
 - [ ] **Step 6: Commit** `test: kind e2e, playwright smoke and CI; docs: development guide`
+
+---
+
+### Task 24: Accelerator model, GPU columns and resource summaries (backend)
+
+Runs after Task 16. Spec §4.9.
+
+**Files:**
+- Create: `internal/resources/accelerator.go`, `internal/resources/accelerator_test.go`, and fixtures under `internal/resources/testdata/`: `node_h100.yaml`, `node_l40s.yaml`, `node_b200_gfd.yaml`, `node_mig_mixed.yaml`, `node_amd_mi300.yaml`, `node_vendor_only.yaml`, `pod_gpu.yaml`
+- Create: `internal/core/resources_summary.go`, `internal/core/resources_summary_test.go`
+- Modify: `internal/resources/columns_builtin.go` (Node and Pod columns), `internal/stream/query.go` (`Row.Accelerator`), `internal/core/api.go` (two methods)
+
+**Interfaces:**
+- Produces:
+  - `type Accelerator struct{ Vendor, Family, Product string; MemoryMiB int64; MIG bool; Resource string; Count, Allocatable int64 }`, with JSON `vendor, family, product, memoryMiB, mig, resource, count, allocatable`. `Vendor` is one of `nvidia|amd|intel|habana|google|aws`.
+  - `resources.AcceleratorResources` is the single table of accelerator resource names from spec §4.9. `IsAccelerator(name string) bool` covers the `nvidia.com/mig-` prefix.
+  - `resources.NodeAccelerator(u *unstructured.Unstructured) *Accelerator` returns nil for non-accelerator nodes and applies the label precedence of spec §4.9:
+    - explicit family label, then product label mapped through the family table, then `Unknown (<vendor>)`;
+    - family names are display-cased: `Hopper`, `Blackwell`, `Ampere`, `Ada Lovelace`, `Turing`, `Volta`, `CDNA`;
+    - `Count` is the physical GPU count: the capacity of the vendor's main resource, or the `nvidia.com/gpu.count` label for MIG nodes.
+  - `resources.FamilyForProduct(product string) string` does a case-insensitive substring match against the family table.
+  - Node builtin columns become `Status, Roles, Version, Accelerator, GPUs`:
+    - `Accelerator` is `<short product> · <family>`, e.g. `H100 80GB · Hopper`, `L40S · Ada Lovelace`, `B200 · Blackwell`, or empty;
+    - `GPUs` is `allocatable/capacity`, e.g. `8/8`, typed `string`; empty for non-accelerator nodes.
+    - This replaces Task 7's `GPUs` column.
+  - Pod builtin columns become `Ready, Status, Restarts, GPUs, Node`. `GPUs` is the sum of accelerator requests over containers, or the max over init containers if that's larger (the scheduler's rule); empty when 0.
+  - `stream.Row` gains `Accelerator *resources.Accelerator` (`json:"accelerator,omitempty"`), set by `BuildRow` for Node rows only.
+  - `core.API` gains:
+    - `NodeResources(ctx, ref stream.ObjectRef) (ResourceSummary, error)`
+    - `ClusterSummary(ctx, clusterID string) (ClusterSummary, error)`
+  - Types:
+    - `type ResourceLine struct{ Name string; Capacity, Allocatable, Requested, Limits string; RequestedFraction float64 }`
+    - `type ResourceSummary struct{ Lines []ResourceLine; Accelerator *resources.Accelerator }`: lines in order `cpu, memory, ephemeral-storage, pods`, then accelerator resources sorted by name.
+    - `type GPUInventoryRow struct{ Vendor, Family, Product string; Nodes, GPUs, Allocatable, Requested, Free, NotReady, Cordoned int64 }`
+    - `type ClusterSummary struct{ Totals []ResourceLine; GPUs []GPUInventoryRow }`
+  - `Requested` and `Limits` are sums over pods with `spec.nodeName == node` whose phase isn't Succeeded or Failed. Pods are listed with a field selector, not from an informer. Quantities are formatted with `resource.Quantity.String()`.
+
+- [ ] **Step 1: Write failing tests:**
+  - `TestNodeAcceleratorGFDFamilyLabelWins`: B200 fixture, family label `blackwell` → `Blackwell`.
+  - `TestNodeAcceleratorProductMapsFamily`: H100 → `Hopper`; L40S → `Ada Lovelace`.
+  - `TestNodeAcceleratorMIGMixed`: no `nvidia.com/gpu`, has `nvidia.com/mig-1g.10gb: 56` and label `nvidia.com/gpu.count: 8` → `MIG=true`, `Count=8`.
+  - `TestNodeAcceleratorAMD`: MI300 → `CDNA`, vendor `amd`.
+  - `TestNodeAcceleratorVendorOnly`: → `Unknown (nvidia)`.
+  - `TestNodeAcceleratorNoneIsNil`
+  - `TestNodeColumnsAcceleratorAndGPUs`: `H100 80GB · Hopper`, `8/8`.
+  - `TestPodGPUsColumnSumsRequests`: 2 containers requesting 2 and 1 → `3`; init container requesting 4 → `4`.
+  - `TestBuildRowCarriesAcceleratorForNodesOnly`
+  - `TestNodeResourcesIncludesGPUAfterEphemeralStorage`: line order, requested from 2 running pods, a Succeeded pod ignored.
+  - `TestClusterSummaryGPUInventoryByFamily`: 2 H100 nodes (one cordoned) and 1 L40S node → 2 rows, with `Cordoned=1` counted separately.
+- [ ] **Step 2: Run** `go test ./internal/resources/ ./internal/stream/ ./internal/core/` → FAIL.
+- [ ] **Step 3: Implement.** Keep the vendor/resource table and the family table as package-level data in `accelerator.go`.
+- [ ] **Step 4: Run** `go test -race ./internal/...`, `make lint` → PASS.
+- [ ] **Step 5: Commit** `feat(resources): GPU-first accelerator model, node/pod GPU columns and resource summaries`
+
+---
+
+### Task 25: GPU-first UI — accelerator icon, resources card, cluster overview
+
+Runs after Task 20. Spec §6.1.
+
+**Files:**
+- Create: `web/src/features/gpu/AcceleratorIcon.tsx`, `web/src/features/gpu/familyTokens.ts`, `web/src/features/gpu/GpuFilterChips.tsx`, `web/src/features/details/ResourcesCard.tsx`, `web/src/features/overview/ClusterOverview.tsx`
+- Modify: `web/src/features/resources/ResourceTable.tsx` (icon in the Name cell for node rows), `web/src/features/resources/ResourceSidebar.tsx` (Overview entry first), `web/src/features/details/DetailPanel.tsx` (Resources section for nodes and pods), `web/src/transport/types.ts` (`Accelerator`, `ResourceSummary`, `ClusterSummary`)
+- Test: `web/src/features/gpu/AcceleratorIcon.test.tsx`, `web/src/features/gpu/GpuFilterChips.test.tsx`, `web/src/features/details/ResourcesCard.test.tsx`, `web/src/features/overview/ClusterOverview.test.tsx`
+
+**Interfaces:**
+- Consumes: `Row.accelerator`; `NodeResources`; `ClusterSummary` (Task 24).
+- Produces:
+  - `AcceleratorIcon({ accelerator, size })`: an inline SVG chip glyph drawn for Spar (no vendor logos).
+    - Vendor tint comes from `familyTokens.ts`, with light and dark tokens that pass AA contrast.
+    - A short family badge: `Hopper`, `Blackwell`, `Ampere`, `Ada`, `Turing`, `Volta`, `CDNA`, `TPU`, `Neuron`, `Gaudi`, or `?` for unknown.
+    - `aria-label` is `"<product> (<family>) accelerator"`. A MIG node gets a small `MIG` corner mark.
+  - Node rows render the icon before the name. The Accelerator and GPUs columns are visible by default for nodes.
+  - `GpuFilterChips`: *All nodes · GPU nodes · one chip per family present*. It filters client-side on `row.accelerator`, and its state lives in the pane.
+  - `ResourcesCard({ summary })`: a table with columns Resource, Capacity, Allocatable, Requested, Limits, and a usage bar from `requestedFraction`. GPU rows are labelled `GPU (nvidia.com/gpu)`, with MIG profiles shown individually. Pods show per-container requests and limits, including GPUs.
+  - `ClusterOverview({ cluster })`: totals tiles for CPU, Memory, Ephemeral storage and GPUs, plus a GPU inventory table by family and product with nodes, GPUs, allocatable, requested and free. NotReady and cordoned counts are shown as warning pills. It refreshes on demand and every 30s while visible.
+  - The cluster rail tooltip shows the GPU total per family for that cluster (from the last `ClusterSummary`).
+
+- [ ] **Step 1: Write failing tests:**
+  - `AcceleratorIcon renders family badge and aria-label` (H100/Hopper, L40S/Ada, B200/Blackwell, unknown).
+  - `GpuFilterChips shows one chip per family and filters rows`.
+  - `ResourcesCard lists GPU after ephemeral storage and shows MIG profiles`.
+  - `ClusterOverview shows GPU inventory with cordoned and NotReady counts`.
+- [ ] **Step 2: Run** `npm --prefix web test` → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS. Manual check with `make dev` against prod-01: the L40S node pool shows the icon, `L40S · Ada Lovelace` and `4/4`. The node detail Resources card lists GPU, and the overview inventory matches `kubectl get nodes -L nvidia.com/gpu.product`.
+- [ ] **Step 5: Commit** `feat(ui): GPU-first node display, resources card and cluster overview`
+
+---
+
+### Task 26: Multiple live contexts — split panes, compare mode, cross-cluster diff
+
+Runs after Task 22. Spec §4.10, §6.2.
+
+**Files:**
+- Create: `web/src/features/workspace/SplitWorkspace.tsx`, `web/src/features/workspace/PaneHeader.tsx`, `web/src/features/compare/CompareDialog.tsx`, `web/src/features/compare/useCompare.ts`, `web/src/features/compare/ObjectDiff.tsx`, `web/src/features/compare/normalize.ts`
+- Modify: `web/src/state/panes.ts` (split, close, focus, link), `web/src/features/clusters/ClusterRail.tsx` (live set, ⌘-click), `web/src/features/palette/commands.ts` (Split, Compare, Compare with…), `web/src/features/keyboard/useKeymap.ts` (⌘\, ⌘1–⌘4, ⌘W), `web/src/state/workspace.ts`
+- Test: `web/src/state/panes.test.ts`, `web/src/features/compare/normalize.test.ts`, `web/src/features/compare/useCompare.test.ts`, `web/src/features/workspace/SplitWorkspace.test.tsx`
+
+**Interfaces:**
+- Consumes: the `Subscribe` multi-cluster Query, which returns `invalid` when columns differ (Task 16); `Get`; `ClusterSummary` (Task 24).
+- Produces:
+  - `panes.ts`:
+    - `split(paneId, dir: 'h'|'v')`, capped at 4 panes; a 5th split is a no-op that returns `false`;
+    - `close(paneId)`, which keeps at least 1 pane;
+    - `focus(paneId)`;
+    - `linkFilters(groupId, paneIds)`: linked panes share `gvr`, `namespaces` and `search`.
+  - Live set: `liveClusters: string[]` in the workspace store. ⌘-click in the rail toggles membership, and opening a pane on a cluster adds it. A cluster leaves the live set only when the user removes it, after which its pane subscriptions are released.
+  - `SplitWorkspace`: resizable panes with min width 360px. Each pane has a `PaneHeader` showing the cluster name, health dot and production accent, and its own guards (read-only and production apply per pane).
+  - `useCompare({ gvr, clusters })`:
+    - first tries one multi-cluster `Subscribe` and returns `{ mode: 'merged', state }`;
+    - on `invalid` from column mismatch, returns `{ mode: 'side-by-side', paneIds }` after creating linked panes, one per cluster.
+  - `normalize.ts`: `normalizeForDiff(obj): string`. It removes `status`, `metadata.managedFields`, `resourceVersion`, `uid`, `creationTimestamp`, `generation`, `selfLink` and the last-applied annotation, sorts map keys, and emits YAML.
+  - `ObjectDiff({ left: ObjectRef, right: ObjectRef })`: a Monaco diff of the two normalised YAMLs. The title shows `cluster/namespace/name` on each side.
+    - Compare with… defaults to the same namespace and name in the other cluster, with a picker if it isn't found.
+    - Secrets are compared using masked values only, never revealed.
+
+- [ ] **Step 1: Write failing tests:**
+  - `panes split caps at 4 and close keeps one`
+  - `linked panes share gvr namespaces and search`
+  - `useCompare falls back to side-by-side on invalid`
+  - `normalizeForDiff strips volatile fields and sorts keys`
+  - `SplitWorkspace renders independent clusters per pane with production accent`
+- [ ] **Step 2: Run** `npm --prefix web test` → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS. Manual check: make prod-01, ss-inw03 and the EKS UAT clusters live. Split into 3 panes on Nodes, compare Deployments merged, and diff a same-named Deployment across two clusters.
+- [ ] **Step 5: Commit** `feat(ui): multiple live contexts with split panes, compare mode and cross-cluster diff`
 
 ---
 
@@ -901,4 +1034,7 @@ type DebugInfo struct{ ActiveInformers, Subscriptions, Sessions int }
 | §6 UI/UX | 18–22 |
 | §9 error table | 1, 4, 11, 14, 16, 20 |
 | §10 testing | Every task, plus 17 and 23 |
+| §4.9 accelerators (GPU-first) | 24 (backend), 25 (UI) |
+| §4.10 / §6.2 multiple live contexts, compare, cross-cluster diff | 16 (multi-cluster header check), 19 (pane model), 26 |
+| §6.1 GPU-first presentation | 25 |
 | §11.1 acceptance criteria | 23 Step 5 |

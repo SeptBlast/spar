@@ -9,3 +9,4 @@ Short records of decisions that shape Spar. Each one states the context, the dec
 | [0003](0003-backend-informer-cache.md) | Backend-owned dynamic informer cache with pushed row diffs | Accepted |
 | [0004](0004-pluggable-ai-read-only-tools.md) | Pluggable AI providers, read-only tools, redaction by default | Accepted |
 | [0005](0005-server-mode-impersonation.md) | Server mode authorises through Kubernetes impersonation + SubjectAccessReview | Accepted |
+| [0006](0006-gpu-first-and-multi-context.md) | GPU-first display and multiple live contexts are Phase 1 scope | Accepted |

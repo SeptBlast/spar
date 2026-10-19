@@ -261,7 +261,55 @@ UI ◀── snapshot, then delta{added[], updated[], removed[]} ─────
 
 ### 4.8 Cross-cluster queries
 
-A Query with several clusters fans out to an informer per cluster. The hub merges them into one stream, with a `cluster` column prepended.
+A Query with several clusters fans out to an informer per cluster. The hub merges them into one stream, with a `cluster` column prepended. If the clusters disagree on the columns for that resource (for example, different CRD versions), the merged query is rejected with `invalid` and the UI falls back to side-by-side panes (§6.2).
+
+### 4.9 Accelerators (GPU-first)
+
+Spar treats accelerators as a first-class resource, alongside CPU, memory and ephemeral storage. This is a **Phase 1** feature, not part of the Phase 3 metrics work.
+
+**Accelerator resources.** Any extended resource from this list counts as an accelerator:
+
+| Vendor | Resource names |
+|---|---|
+| NVIDIA | `nvidia.com/gpu`, `nvidia.com/mig-<profile>` (e.g. `nvidia.com/mig-1g.10gb`) |
+| AMD | `amd.com/gpu` |
+| Intel | `gpu.intel.com/i915`, `gpu.intel.com/xe`, `habana.ai/gaudi` |
+| Google | `google.com/tpu` |
+| AWS | `aws.amazon.com/neuron`, `aws.amazon.com/neuroncore` |
+
+The list lives in one table in `internal/resources`, so adding a vendor is a one-line change.
+
+**Product and family detection**, per node. The first source that applies wins:
+1. **Explicit family label:** `nvidia.com/gpu.family` (GPU Feature Discovery, e.g. `hopper`, `ada-lovelace`, `blackwell`), or `amd.com/gpu.family`.
+2. **Product label**, mapped to a family through a built-in table:
+   - Product labels: `nvidia.com/gpu.product` (e.g. `NVIDIA-H100-80GB-HBM3`), `amd.com/gpu.product-name`, `cloud.google.com/gke-accelerator`, `cloud.google.com/gke-tpu-accelerator`.
+   - Family table: H100/H200/H800/GH200 → Hopper; B100/B200/GB200 → Blackwell; A100/A30/A10/A40/A16 → Ampere; L40S/L40/L4/RTX 6000 Ada → Ada Lovelace; T4 → Turing; V100 → Volta; MI300/MI250/MI210 → CDNA.
+3. **Vendor only:** the extended resource is present but no product label exists. The family is shown as `Unknown (<vendor>)`.
+
+The node also reports `nvidia.com/gpu.memory` and `nvidia.com/gpu.count` when present. MIG-partitioned nodes are flagged as MIG. The physical GPU count comes from `nvidia.com/gpu.count`, and the MIG slices are listed per profile.
+
+**What every node row carries:**
+- `accelerator`: `{vendor, family, product, memoryMiB?, mig}`;
+- `Accelerator` column, e.g. `H100 80GB · Hopper`;
+- `GPUs` column, `allocatable/capacity` of the node's physical accelerator resource (e.g. `8/8`).
+
+The UI uses `vendor` and `family` to draw the accelerator icon (§6.1). Rows of nodes without accelerators carry no `accelerator` field.
+
+**Pods and workloads:**
+- Pod rows have a `GPUs` column: the sum of accelerator requests across containers, with the resource name in a tooltip.
+- The pod detail panel's Resources section lists requests and limits per container. Accelerator rows appear next to CPU, memory and ephemeral storage.
+
+**Resource summaries** (`core.API.NodeResources`, `core.API.ClusterSummary`):
+- **Node:** capacity, allocatable, requested and limits for CPU, memory, ephemeral storage, pods and every accelerator resource. Requested and limits are the sums over non-terminal pods scheduled on the node (`spec.nodeName`).
+- **Cluster:** the same totals, plus a GPU inventory grouped by family and product: node count, GPU count, allocatable, requested and free.
+- Utilisation (DCGM) is not part of this; it comes in Phase 3 (§5.6) and is shown in the same places.
+
+### 4.10 Multiple live contexts
+
+Several clusters can be **live at the same time**: connected, with their own informers and health, and visible side by side. Spar does not have a single "current context" as Lens does.
+- The backend already keeps one connection and one set of informers per cluster (§4.1, §4.7). Live clusters cost only what their open views subscribe to.
+- The UI decides which clusters are live (§6.2). Closing a cluster's last pane releases its subscriptions, and the normal informer grace period applies.
+- Each cluster keeps its own guards, so `production` and `readOnly` tags apply per pane.
 
 ---
 
@@ -316,7 +364,7 @@ Long-running operations are **sessions**. Each has an ID and is multiplexed over
 ### 5.7 Safety guards (all phases)
 - **Cluster tags** in `~/.spar/config.yaml`:
   - `production: true`: red accent across the UI, plus **type-the-name confirmation** for delete, drain, scale-to-0 and Helm uninstall/rollback;
-  - `readOnly: true`: every mutating API and UI action is disabled, enforced in `core`, not just hidden in the UI;
+  - `readOnly: true`: every mutating API and UI action is disabled, enforced in `core`, not just hidden in the UI. Opening a shell (exec) also counts as mutating and is refused, because a shell can change anything;
   - `aiPolicy: off | local-only | any` (see §7.4).
 - **Audit log:**
   - desktop writes append-only JSONL to `~/.spar/audit.jsonl`;
@@ -338,7 +386,35 @@ Long-running operations are **sessions**. Each has an ID and is multiplexed over
 - **Tables:** virtualised, sortable, column toggle, multi-select for bulk delete and restart. Status is colour-coded and readable in both themes.
 - **Detail panel:** Overview (key fields, conditions, owner chain, related objects), YAML (Monaco, schema-validated), Events, and Logs/Shell shortcuts.
 - **Themes:** light, dark and system, using accessible contrast tokens.
-- **Workspace persistence:** open tabs, filters and dock layout are restored on launch.
+- **Workspace persistence:** open tabs, panes, filters and dock layout are restored on launch.
+
+### 6.1 GPU-first presentation
+
+- **Accelerator icon:** an in-house chip glyph, tinted by vendor, with the family as a short badge (e.g. `Hopper`, `Blackwell`, `Ada`). It appears:
+  - next to the node name in node tables;
+  - in node detail headers;
+  - in the cluster rail tooltip.
+  
+  Spar draws its own icon and does not use vendor logos, to avoid trademark use.
+- **Node table:**
+  - **Accelerator** and **GPUs** columns are visible by default.
+  - A filter chip row: *All nodes · GPU nodes · <family>…*.
+  - Sorting by GPUs or family.
+- **Resources card** on node and pod detail panels: one table with rows CPU, Memory, Ephemeral storage, Pods (nodes only) and one row per accelerator resource. The columns are Capacity, Allocatable, Requested and Limits, each with a usage bar. The GPU rows are always shown on accelerator nodes, even when nothing requests them.
+- **Cluster overview page** (first item in the sidebar):
+  - totals for CPU, memory, ephemeral storage and GPUs;
+  - a **GPU inventory** table by family and product: nodes, GPUs, allocatable, requested, free;
+  - nodes that are NotReady or cordoned are counted separately, so lost capacity is visible.
+
+### 6.2 Multiple live contexts and compare
+
+- **Live set:** the cluster rail allows several clusters to be live at once. Each live cluster shows its health dot and stays connected. ⌘-click adds a cluster to the live set without leaving the current view.
+- **Split workspace:** up to **4 panes**, split horizontally or vertically. Each pane has its own cluster, resource type, namespace, filters and selection. Shortcuts: ⌘\ splits, ⌘1–⌘4 focus a pane, ⌘W closes a pane. Every pane shows its cluster name and the cluster's `production` accent.
+- **Compare mode:** pick a resource type and 2–4 live clusters.
+  - Spar opens either one **merged table** with a Cluster column (§4.8), or synchronised **side-by-side panes**: same type, namespace and search, with filters linked.
+  - The merged table falls back to side-by-side automatically when the column definitions differ.
+  - A cluster-level compare of the GPU inventory is part of the cluster overview.
+- **Object diff across clusters:** select an object in one pane and choose *Compare with…*, then pick the same kind in another live cluster (matched by namespace and name, or picked manually). A Monaco diff of the two YAMLs opens, with `status`, `metadata.managedFields`, `resourceVersion`, `uid`, `creationTimestamp` and `generation` stripped so that only meaningful differences remain.
 
 ---
 
@@ -481,7 +557,7 @@ All backend errors crossing `core.API` carry a stable `code` (`unreachable`, `fo
 
 | # | Phase | Contents |
 |---|---|---|
-| **1** | **Core (desktop)** | Kubeconfig and contexts, health, discovery and columns, informer cache and hub, tables for any GVR, namespace/label/search filters, detail panel (overview, YAML, events), YAML edit with conflict handling, delete, single-pod logs, shell, ⌘K palette, cluster tags (production, read-only), audit log |
+| **1** | **Core (desktop)** | Kubeconfig and contexts, health, discovery and columns, informer cache and hub, tables for any GVR, namespace/label/search filters, detail panel (overview, YAML, events), YAML edit with conflict handling, delete, single-pod logs, shell, ⌘K palette, cluster tags (production, read-only), audit log, **GPU-first accelerator display (§4.9, §6.1)**, **multiple live contexts with split panes, compare and cross-cluster diff (§4.10, §6.2)** |
 | 2 | Ops | Multi-pod logs, port-forward with reconnect, scale/rollout/CronJob actions, cordon/drain with preview, node shell, debug containers, Helm |
 | 3 | Metrics | metrics-server, Prometheus/Mimir (tenant header), DCGM GPU metrics, charts |
 | 4 | AI | Providers, context builder, redaction, Diagnose, Explain, Ask, suggested fixes, AI policy |
@@ -500,6 +576,14 @@ Each phase gets its own implementation plan. `core.API` is designed for all phas
 6. `readOnly` clusters reject every mutation in `core`, which is verified by tests.
 7. Closing all views of a GVR stops its informer after the grace period. A debug panel shows the active informer count.
 8. Every mutation writes an audit entry.
+9. **GPU-first:**
+   - On prod-01 and the GPU clusters, the L40S, H100 and B200 nodes show the accelerator icon, family and product (e.g. `L40S · Ada Lovelace`, `H100 80GB · Hopper`, `B200 · Blackwell`), plus `GPUs` as allocatable/capacity.
+   - The node and pod Resources cards list GPUs next to CPU, memory and ephemeral storage.
+   - The cluster overview shows the GPU inventory by family.
+10. **Multiple live contexts:**
+    - At least 3 clusters are live at once in split panes, each with independent filters and its own production/read-only guards.
+    - Compare mode shows the same resource type across clusters, merged or side by side.
+    - The cross-cluster YAML diff of a same-named Deployment works.
 
 ---
 
