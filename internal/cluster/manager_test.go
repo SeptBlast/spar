@@ -319,3 +319,52 @@ func TestMarkDegradedAndReload(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthExecPluginHangIsBounded(t *testing.T) {
+	srv := versionServer(t, 200, 0)
+	user := `    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      command: /bin/sh
+      args: ["-c", "sleep 5"]
+      interactiveMode: Never`
+	m := newMgr(t, &recorder{}, ManagerOptions{ProbeTimeout: 300 * time.Millisecond, BackoffMin: time.Hour},
+		writeKubeconfig(t, "hang", srv.URL, user), writeKubeconfig(t, "ok", srv.URL, tokenUser))
+	done := make(chan error, 1)
+	go func() { _, err := m.Connect(context.Background(), "hang"); done <- err }()
+	if _, err := m.Connect(context.Background(), "ok"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if ae := apierr.As(err); ae.Code != apierr.Unreachable {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Connect not bounded")
+	}
+}
+
+func TestConnectAfterCloseDoesNotResurrect(t *testing.T) {
+	rec := &recorder{}
+	release := make(chan struct{})
+	started := make(chan struct{})
+	m := NewManager(&config.Config{}, []string{writeKubeconfig(t, "a", "https://127.0.0.1:1", tokenUser)}, rec.emit,
+		ManagerOptions{Connector: func(Context) (*Conn, error) {
+			close(started)
+			<-release
+			return &Conn{}, nil
+		}})
+	done := make(chan error, 1)
+	go func() { _, err := m.Connect(context.Background(), "a"); done <- err }()
+	<-started
+	m.Close()
+	n := len(rec.states())
+	close(release)
+	err := <-done
+	if ae := apierr.As(err); ae.Code != apierr.Internal {
+		t.Fatalf("err = %v", err)
+	}
+	if _, ok := m.Get("a"); ok || m.List()[0].State != Disconnected || len(rec.states()) != n {
+		t.Fatalf("resurrected: %+v events %d->%d", m.List(), n, len(rec.states()))
+	}
+}

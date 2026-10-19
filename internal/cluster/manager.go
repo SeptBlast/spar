@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -212,11 +213,13 @@ func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
 	m.mu.Unlock()
 	m.send(info)
 
-	conn, err := m.dial(ctx, target)
+	conn, err := m.dialBounded(ctx, target)
 
 	m.mu.Lock()
 	var out []Info
-	if m.entries[id] == e && e.flight == f {
+	if m.closed {
+		f.err = apierr.New(apierr.Internal, "manager closed")
+	} else if m.entries[id] == e && e.flight == f {
 		e.flight = nil
 		if err == nil {
 			e.state, e.message, e.conn = Ready, "", conn
@@ -234,7 +237,7 @@ func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
 		st, msg := classify(err)
 		f.err = apierr.New(apierr.Code(st), "%s", msg)
 	}
-	if err == nil {
+	if err == nil && f.err == nil {
 		f.conn = conn
 	}
 	m.mu.Unlock()
@@ -244,6 +247,32 @@ func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
 		return nil, f.err
 	}
 	return f.conn, nil
+}
+
+// dialBounded runs dial under an outer ProbeTimeout. Exec credential plugins
+// run synchronously inside client-go and ignore contexts, so the bound is
+// enforced here; an abandoned dial finishes on its own and its result is
+// discarded.
+func (m *Manager) dialBounded(ctx context.Context, c Context) (*Conn, error) {
+	type result struct {
+		conn *Conn
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		conn, err := m.dial(ctx, c)
+		ch <- result{conn, err}
+	}()
+	t := m.opts.Clock.NewTimer(m.opts.ProbeTimeout)
+	defer t.Stop()
+	select {
+	case r := <-ch:
+		return r.conn, r.err
+	case <-t.C():
+		return nil, fmt.Errorf("timed out after %s (credential plugin or API server not responding)", m.opts.ProbeTimeout)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (m *Manager) dial(ctx context.Context, c Context) (*Conn, error) {
