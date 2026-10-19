@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/client-go/dynamic"
@@ -95,6 +96,8 @@ type Manager struct {
 	entries map[string]*entry
 	order   []string
 	closed  bool
+
+	reloadCount atomic.Int64 // watcher-triggered reloads, for tests
 }
 
 // NewManager loads contexts from sources and returns a Manager with every
