@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Config
+clusters:
+- name: 6446-cluster
+  cluster:
+    server: https://127.0.0.1:6446
+users:
+- name: tok
+  user:
+    token: fake-token
+contexts:
+- name: secret
+  context:
+    cluster: 6446-cluster
+    user: tok
+current-context: secret
