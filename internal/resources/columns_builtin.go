@@ -65,6 +65,7 @@ var builtinColumns = map[schema.GroupKind][]ColumnDef{
 			}
 			return strconv.FormatInt(n, 10)
 		}),
+		col("GPUs", tString, podGPUsText),
 		col("Node", tString, field("spec", "nodeName")),
 	},
 	{Group: "apps", Kind: "Deployment"}: {
@@ -136,7 +137,8 @@ var builtinColumns = map[schema.GroupKind][]ColumnDef{
 		col("Status", tString, nodeStatusText),
 		col("Roles", tString, nodeRoles),
 		col("Version", tString, field("status", "nodeInfo", "kubeletVersion")),
-		col("GPUs", tInt, field("status", "allocatable", "nvidia.com/gpu")),
+		col("Accelerator", tString, nodeAcceleratorText),
+		col("GPUs", tString, nodeGPUsText),
 	},
 	{Kind: "Namespace"}: {
 		col("Status", tString, field("status", "phase")),

@@ -76,7 +76,7 @@ func TestPodRunningPartialReadyWarns(t *testing.T) {
 func TestNodeSchedulingDisabledAndGPUs(t *testing.T) {
 	u := load(t, "node_gpu.yaml")
 	c := cells(t, schema.GroupKind{Kind: "Node"}, nil, u)
-	if c["Status"] != "Ready,SchedulingDisabled" || c["GPUs"] != "8" || c["Roles"] != "control-plane,worker" || c["Version"] != "v1.31.2" {
+	if c["Status"] != "Ready,SchedulingDisabled" || c["GPUs"] != "8/8" || c["Roles"] != "control-plane,worker" || c["Version"] != "v1.31.2" {
 		t.Fatalf("%v", c)
 	}
 	if Status(u) != "warn" {

@@ -8,6 +8,7 @@ metadata:
 spec: {unschedulable: true}
 status:
   nodeInfo: {kubeletVersion: v1.31.2}
+  capacity: {cpu: "64", nvidia.com/gpu: "8"}
   allocatable: {cpu: "64", nvidia.com/gpu: "8"}
   conditions:
   - {type: Ready, status: "True"}

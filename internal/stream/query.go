@@ -37,6 +37,8 @@ type Row struct {
 	Status          string            `json:"status"`
 	CreatedAt       time.Time         `json:"createdAt"`
 	Labels          map[string]string `json:"labels"`
+	// Accelerator is set for Node rows that carry an accelerator only.
+	Accelerator *resources.Accelerator `json:"accelerator,omitempty"`
 }
 
 // BuildRow converts obj into a Row for the given cluster. obj may be a
@@ -74,6 +76,9 @@ func BuildRow(cluster string, obj runtime.Object, cols []resources.ColumnDef) Ro
 		row.Cells = append(row.Cells, c.Value(u))
 	}
 	row.Status = resources.Status(u)
+	if u.GetKind() == "Node" && u.GroupVersionKind().Group == "" {
+		row.Accelerator = resources.NodeAccelerator(u)
+	}
 	return row
 }
 

@@ -33,6 +33,8 @@ type API interface {
 	SessionInput(ctx context.Context, id string, data string) error
 	SessionResize(ctx context.Context, id string, cols, rows uint16) error
 	CloseSession(ctx context.Context, id string) error
+	NodeResources(ctx context.Context, ref stream.ObjectRef) (ResourceSummary, error)
+	ClusterSummary(ctx context.Context, clusterID string) (ClusterSummary, error)
 	Debug(ctx context.Context) (DebugInfo, error)
 }
 

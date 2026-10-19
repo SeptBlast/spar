@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: trainer
+  namespace: ml
+spec:
+  nodeName: h100-1
+  containers:
+  - name: a
+    resources:
+      requests: {cpu: "4", nvidia.com/gpu: "2"}
+      limits: {nvidia.com/gpu: "2"}
+  - name: b
+    resources:
+      limits: {nvidia.com/gpu: "1"}
+status:
+  phase: Running

@@ -72,3 +72,34 @@ func TestBuildRowFromMetadata(t *testing.T) {
 	require.Contains(t, string(b), `"cells":[]`)
 	require.Contains(t, string(b), `"labels":{}`)
 }
+
+func TestBuildRowCarriesAcceleratorForNodesOnly(t *testing.T) {
+	node := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Node",
+		"metadata": map[string]any{"name": "n1", "uid": "u1", "labels": map[string]any{"nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3"}},
+		"status":   map[string]any{"capacity": map[string]any{"nvidia.com/gpu": "8"}, "allocatable": map[string]any{"nvidia.com/gpu": "8"}},
+	}}
+	row := BuildRow("c", node, nil)
+	require.NotNil(t, row.Accelerator)
+	require.Equal(t, "nvidia", row.Accelerator.Vendor)
+	require.Equal(t, "Hopper", row.Accelerator.Family)
+	b, _ := json.Marshal(row)
+	require.Contains(t, string(b), `"accelerator":{"vendor":"nvidia","family":"Hopper"`)
+
+	cpuNode := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Node", "metadata": map[string]any{"name": "n2"},
+	}}
+	row = BuildRow("c", cpuNode, nil)
+	require.Nil(t, row.Accelerator)
+	b, _ = json.Marshal(row)
+	require.NotContains(t, string(b), "accelerator")
+
+	pod := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": "p", "namespace": "ns"},
+		"spec":   map[string]any{"containers": []any{map[string]any{"name": "c", "resources": map[string]any{"limits": map[string]any{"nvidia.com/gpu": "1"}}}}},
+		"status": map[string]any{"capacity": map[string]any{"nvidia.com/gpu": "8"}},
+	}}
+	require.Nil(t, BuildRow("c", pod, nil).Accelerator)
+	b, _ = json.Marshal(BuildRow("c", pod, nil))
+	require.NotContains(t, string(b), "accelerator")
+}
