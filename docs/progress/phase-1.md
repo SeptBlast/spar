@@ -2,11 +2,11 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-10-20 01:38 IST
+- Last updated: 2026-10-20 02:28 IST
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-15 are done. Task 16 (core API) is in progress. Tasks 17-23 have not started.
+Progress: Tasks 1-16 are done (16 of 26). Task 24 (GPU accelerator backend) is in progress. Scope grew on 2026-10-20 to add GPU-first display and multiple live contexts (Tasks 24-26, ADR 0006).
 
 ## 1. Status
 
@@ -27,7 +27,7 @@ Progress: Tasks 1-15 are done. Task 16 (core API) is in progress. Tasks 17-23 ha
 | 13 | Session registry | done | 78dc338 | clean |
 | 14 | Log streaming | done | e69b35e, 58f7448 | 1 fix round (long-line cut could split a UTF-8 character) |
 | 15 | Exec | done | 6b3ca60, 1747176 | 1 fix round (bash→sh retry lost first keystroke and resizes; exit codes; 404 retry) |
-| 16 | Core API | not started | - | - |
+| 16 | Core API | done | 6a458a8, ebf3bf2 | 1 fix round (secret leak via last-applied annotation; blind overwrite; exec on read-only; tag data race) |
 | 17 | envtest integration suite and performance benchmark | not started | - | - |
 | 18 | Desktop shell: Wails adapter, web embed, frontend scaffold, cluster rail | not started | - | - |
 | 19 | Resource sidebar and live table | not started | - | - |
@@ -35,6 +35,9 @@ Progress: Tasks 1-15 are done. Task 16 (core API) is in progress. Tasks 17-23 ha
 | 21 | Bottom dock: logs and terminal | not started | - | - |
 | 22 | Command palette, keyboard, persistence, theme, debug panel | not started | - | - |
 | 23 | kind e2e, Playwright smoke, CI, developer docs | not started | - | - |
+| 24 | Accelerator model, GPU columns, resource summaries (backend) | in progress | - | - |
+| 25 | GPU-first UI (icon, resources card, cluster overview) | not started | - | - |
+| 26 | Multiple live contexts (split panes, compare, cross-cluster diff) | not started | - | - |
 
 Notes:
 - Task 6 had no separate failing-test step (recorded as a process minor).
