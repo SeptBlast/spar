@@ -1,0 +1,215 @@
+package ops
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/url"
+	"sync"
+	"testing"
+	"time"
+
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/remotecommand"
+
+	"github.com/SeptBlast/spar/internal/apierr"
+)
+
+type fakeExec struct {
+	run func(ctx context.Context, u *url.URL, o remotecommand.StreamOptions) error
+	u   *url.URL
+}
+
+func (f *fakeExec) Stream(o remotecommand.StreamOptions) error {
+	return f.StreamWithContext(context.Background(), o)
+}
+
+func (f *fakeExec) StreamWithContext(ctx context.Context, o remotecommand.StreamOptions) error {
+	return f.run(ctx, f.u, o)
+}
+
+func fakeFactory(run func(ctx context.Context, u *url.URL, o remotecommand.StreamOptions) error) ExecOptions {
+	return ExecOptions{Factory: func(_ *rest.Config, _ string, u *url.URL) (remotecommand.Executor, error) {
+		return &fakeExec{run: run, u: u}, nil
+	}}
+}
+
+func testKube(t *testing.T) kubernetes.Interface {
+	t.Helper()
+	k, err := kubernetes.NewForConfig(&rest.Config{Host: "https://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+type outSink struct {
+	mu   sync.Mutex
+	data []byte
+}
+
+func (o *outSink) write(b []byte) {
+	o.mu.Lock()
+	o.data = append(o.data, b...)
+	o.mu.Unlock()
+}
+
+func (o *outSink) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return string(o.data)
+}
+
+func TestExecWiresStdinAndStdout(t *testing.T) {
+	s := &Session{}
+	out := &outSink{}
+	var cmd []string
+	opts := fakeFactory(func(ctx context.Context, u *url.URL, o remotecommand.StreamOptions) error {
+		cmd = u.Query()["command"]
+		if u.Query().Get("tty") != "true" || u.Query().Get("stdin") != "true" {
+			t.Errorf("bad query: %v", u.Query())
+		}
+		buf := make([]byte, 3)
+		if _, err := io.ReadFull(o.Stdin, buf); err != nil {
+			return err
+		}
+		_, err := o.Stdout.Write(append([]byte("got:"), buf...))
+		return err
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, s, out.write, opts)
+	}()
+	waitFor(t, func() bool { return s.inputFn() != nil })
+	if err := s.inputFn()([]byte("ls\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "got:ls\n" {
+		t.Fatalf("out=%q", out.String())
+	}
+	if len(cmd) != 1 || cmd[0] != "/bin/bash" {
+		t.Fatalf("cmd=%v", cmd)
+	}
+}
+
+func waitFor(t *testing.T, f func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !f() {
+		if time.Now().After(deadline) {
+			t.Fatal("timeout")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestExecResizeDeliversLatestSize(t *testing.T) {
+	s := &Session{}
+	got := make(chan remotecommand.TerminalSize, 1)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	opts := fakeFactory(func(ctx context.Context, _ *url.URL, o remotecommand.StreamOptions) error {
+		close(started)
+		<-release
+		got <- *o.TerminalSizeQueue.Next()
+		return nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, s, func([]byte) {}, opts)
+	}()
+	<-started
+	waitFor(t, func() bool { return s.resizeFn() != nil })
+	for _, sz := range [][2]uint16{{80, 24}, {100, 30}, {120, 40}} {
+		if err := s.resizeFn()(sz[0], sz[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if sz := <-got; sz.Width != 120 || sz.Height != 40 {
+		t.Fatalf("size=%+v", sz)
+	}
+}
+
+func TestExecFallsBackToSh(t *testing.T) {
+	var mu sync.Mutex
+	var cmds []string
+	out := &outSink{}
+	opts := fakeFactory(func(ctx context.Context, u *url.URL, o remotecommand.StreamOptions) error {
+		c := u.Query()["command"][0]
+		mu.Lock()
+		cmds = append(cmds, c)
+		mu.Unlock()
+		if c == "/bin/bash" {
+			return errors.New(`exec: "/bin/bash": No such file or directory`)
+		}
+		_, err := o.Stdout.Write([]byte("sh ok"))
+		return err
+	})
+	err := ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, &Session{}, out.write, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmds) != 2 || cmds[1] != "/bin/sh" || out.String() != "sh ok" {
+		t.Fatalf("cmds=%v out=%q", cmds, out.String())
+	}
+}
+
+func TestExecExplicitCommandNotRetried(t *testing.T) {
+	calls := 0
+	opts := fakeFactory(func(context.Context, *url.URL, remotecommand.StreamOptions) error {
+		calls++
+		return errors.New("executable file not found in $PATH")
+	})
+	err := ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p", Command: []string{"foo"}}, &Session{}, func([]byte) {}, opts)
+	if err == nil || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+	if ae := apierr.As(err); ae == nil {
+		t.Fatal("want apierr")
+	}
+}
+
+func TestExecNoFallbackAfterOutput(t *testing.T) {
+	calls := 0
+	opts := fakeFactory(func(_ context.Context, _ *url.URL, o remotecommand.StreamOptions) error {
+		calls++
+		_, _ = o.Stdout.Write([]byte("hi"))
+		return errors.New("not found")
+	})
+	err := ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, &Session{}, func([]byte) {}, opts)
+	if err == nil || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+}
+
+func TestExecCancelReturnsCtxErr(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	opts := fakeFactory(func(ctx context.Context, _ *url.URL, _ remotecommand.StreamOptions) error {
+		<-ctx.Done()
+		return errors.New("stream closed")
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- ExecWith(ctx, &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, &Session{}, func([]byte) {}, opts)
+	}()
+	time.Sleep(10 * time.Millisecond)
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestExecRequiresPod(t *testing.T) {
+	err := ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{}, &Session{}, func([]byte) {}, fakeFactory(nil))
+	if ae := apierr.As(err); ae == nil || ae.Code != apierr.Invalid {
+		t.Fatalf("err=%v", err)
+	}
+}
