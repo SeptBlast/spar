@@ -239,6 +239,10 @@ func NodeAccelerator(u *unstructured.Unstructured) *Accelerator {
 		raw = lbl[labelGFDFamilyAMD]
 	}
 	known, trusted := familyDisplay[strings.ToLower(raw)]
+	if !trusted && vendor == "amd" && strings.EqualFold(raw, "AI") {
+		// AMD's labeller reports AI for Instinct (CDNA) parts.
+		known, trusted = "CDNA", true
+	}
 	switch {
 	case trusted:
 		a.Family = known
@@ -334,22 +338,25 @@ func nodeGPUsText(u *unstructured.Unstructured) string {
 func podGPUsText(u *unstructured.Unstructured) string {
 	containers, _, _ := unstructured.NestedSlice(u.Object, "spec", "containers")
 	inits, _, _ := unstructured.NestedSlice(u.Object, "spec", "initContainers")
-	var total, maxInit int64
+	var regular, sidecars, peak int64
 	for _, c := range containers {
 		cm, _ := c.(map[string]any)
-		total += containerAccelerators(cm)
+		regular += containerAccelerators(cm)
 	}
+	// Scheduler rule: max(regular + all sidecars, each regular init + the
+	// sidecars declared before it).
 	for _, c := range inits {
 		cm, _ := c.(map[string]any)
 		n := containerAccelerators(cm)
 		if rp, _ := cm["restartPolicy"].(string); rp == "Always" {
-			total += n // native sidecar: keeps running alongside the containers
-		} else if n > maxInit {
-			maxInit = n
+			sidecars += n
+		} else if n+sidecars > peak {
+			peak = n + sidecars
 		}
 	}
-	if maxInit > total {
-		total = maxInit
+	total := regular + sidecars
+	if peak > total {
+		total = peak
 	}
 	if total == 0 {
 		return ""

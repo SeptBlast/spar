@@ -253,5 +253,5 @@ func TestNodeResourcesNativeSidecarSumsWithContainers(t *testing.T) {
 	seed(t, f.clusters["dev"], []*corev1.Node{gpuNode("h1", "NVIDIA-H100-80GB-HBM3", "8", false, corev1.ConditionTrue)}, []*corev1.Pod{p})
 	sum, err := f.core.NodeResources(context.Background(), stream.ObjectRef{Cluster: "dev", GVR: nodeGVR, Name: "h1"})
 	require.NoError(t, err)
-	require.Equal(t, "4", sum.Lines[4].Requested) // 2 + 2 sidecar beats init 3
+	require.Equal(t, "5", sum.Lines[4].Requested) // init 3 + sidecar 2 beats containers 2 + sidecar 2
 }

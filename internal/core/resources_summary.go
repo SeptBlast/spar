@@ -87,17 +87,33 @@ func effective(p *corev1.Pod, pick func(corev1.ResourceRequirements) corev1.Reso
 	for _, c := range p.Spec.Containers {
 		addList(out, pick(c.Resources))
 	}
-	for _, c := range p.Spec.InitContainers {
-		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
-			addList(out, pick(c.Resources)) // native sidecar
-			continue
-		}
-		for k, v := range pick(c.Resources) {
+	raise := func(cand corev1.ResourceList) {
+		for k, v := range cand {
 			if cur, ok := out[k]; !ok || v.Cmp(cur) > 0 {
 				out[k] = v.DeepCopy()
 			}
 		}
 	}
+	// Walk init containers in order: a regular one runs alongside the
+	// sidecars declared before it; all sidecars run with the main containers.
+	sidecars := corev1.ResourceList{}
+	for _, c := range p.Spec.InitContainers {
+		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			addList(sidecars, pick(c.Resources))
+			continue
+		}
+		cand := corev1.ResourceList{}
+		addList(cand, pick(c.Resources))
+		addList(cand, sidecars)
+		raise(cand)
+	}
+	// Containers plus every sidecar.
+	total := corev1.ResourceList{}
+	for _, c := range p.Spec.Containers {
+		addList(total, pick(c.Resources))
+	}
+	addList(total, sidecars)
+	raise(total)
 	return out
 }
 

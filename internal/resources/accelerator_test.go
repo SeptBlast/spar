@@ -160,6 +160,25 @@ func TestPodGPUsNativeSidecarsSum(t *testing.T) {
 		map[string]any{"name": "sc", "restartPolicy": "Always", "resources": map[string]any{"requests": map[string]any{"nvidia.com/gpu": "2"}}},
 		map[string]any{"name": "init", "resources": map[string]any{"requests": map[string]any{"nvidia.com/gpu": "4"}}},
 	}, "spec", "initContainers"))
-	// containers 3 + sidecar 2 = 5 beats plain init 4
-	require.Equal(t, "5", cells(t, schema.GroupKind{Kind: "Pod"}, nil, u)["GPUs"])
+	// init 4 runs with the sidecar 2 = 6 beats containers 3 + sidecar 2 = 5
+	gk := schema.GroupKind{Kind: "Pod"}
+	require.Equal(t, "6", cells(t, gk, nil, u)["GPUs"])
+
+	// sidecar declared AFTER the init container does not add to it
+	require.NoError(t, unstructured.SetNestedSlice(u.Object, []any{
+		map[string]any{"name": "init", "resources": map[string]any{"requests": map[string]any{"nvidia.com/gpu": "4"}}},
+		map[string]any{"name": "sc", "restartPolicy": "Always", "resources": map[string]any{"requests": map[string]any{"nvidia.com/gpu": "2"}}},
+	}, "spec", "initContainers"))
+	require.Equal(t, "5", cells(t, gk, nil, u)["GPUs"])
+	require.NoError(t, unstructured.SetNestedSlice(u.Object, []any{
+		map[string]any{"name": "init", "resources": map[string]any{"requests": map[string]any{"nvidia.com/gpu": "6"}}},
+		map[string]any{"name": "sc", "restartPolicy": "Always", "resources": map[string]any{"requests": map[string]any{"nvidia.com/gpu": "2"}}},
+	}, "spec", "initContainers"))
+	require.Equal(t, "6", cells(t, gk, nil, u)["GPUs"])
+}
+
+func TestNodeAcceleratorAMDAIFamilyWithoutProduct(t *testing.T) {
+	u := load(t, "node_amd_mi300.yaml")
+	u.SetLabels(map[string]string{"amd.com/gpu.family": "AI"})
+	require.Equal(t, "CDNA", NodeAccelerator(u).Family)
 }
