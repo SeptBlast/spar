@@ -30,8 +30,7 @@ var cmGVR = resources.GVR{Version: "v1", Resource: "configmaps"}
 
 func TestEnvtestApplyConflict(t *testing.T) {
 	ctx := context.Background()
-	const ns = "conflict"
-	createNamespace(t, ns)
+	ns := createNamespace(t, "conflict")
 	_, err := adminKube.CoreV1().ConfigMaps(ns).Create(ctx, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "cm"}, Data: map[string]string{"k": "v1"},
 	}, metav1.CreateOptions{})
@@ -63,8 +62,7 @@ func TestEnvtestApplyConflict(t *testing.T) {
 
 func TestEnvtestReadOnlyRejectsDelete(t *testing.T) {
 	ctx := context.Background()
-	const ns = "readonly"
-	createNamespace(t, ns)
+	ns := createNamespace(t, "readonly")
 	_, err := adminKube.CoreV1().Pods(ns).Create(ctx, podSpec("keep", nil), metav1.CreateOptions{})
 	require.NoError(t, err)
 	b := adminBackend(t, backendOpts{tags: config.ClusterTags{ReadOnly: true}})

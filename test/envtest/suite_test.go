@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -39,7 +41,10 @@ var (
 
 var podsGVR = resources.GVR{Version: "v1", Resource: "pods"}
 
-func TestMain(m *testing.M) {
+func TestMain(m *testing.M) { os.Exit(run(m)) }
+
+// run owns the envtest lifecycle so the deferred Stop runs even if m.Run panics.
+func run(m *testing.M) int {
 	// As in core.Bootstrap: must precede any client construction.
 	if _, set := os.LookupEnv("KUBE_FEATURE_WatchListClient"); !set {
 		_ = os.Setenv("KUBE_FEATURE_WatchListClient", "true")
@@ -48,22 +53,22 @@ func TestMain(m *testing.M) {
 	cfg, err := testEnv.Start()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "envtest start:", err)
-		os.Exit(1)
+		return 1
 	}
+	defer func() {
+		if err := testEnv.Stop(); err != nil {
+			fmt.Fprintln(os.Stderr, "envtest stop:", err)
+		}
+	}()
 	adminCfg = cfg
 	// Quiet client-side throttling for bulk creation; the server is local.
 	adminCfg.QPS, adminCfg.Burst = 1000, 2000
 	adminKube, err = kubernetes.NewForConfig(adminCfg)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "kube client:", err)
-		_ = testEnv.Stop()
-		os.Exit(1)
+		return 1
 	}
-	code := m.Run()
-	if err := testEnv.Stop(); err != nil {
-		fmt.Fprintln(os.Stderr, "envtest stop:", err)
-	}
-	os.Exit(code)
+	return m.Run()
 }
 
 // collector records every event the backend emits.
@@ -144,11 +149,28 @@ func adminBackend(t testing.TB, o backendOpts) *backend {
 	return newBackend(t, kubeconfigFromREST(t, adminCfg, "admin"), "admin", o)
 }
 
-func createNamespace(t testing.TB, name string) {
+var nsSeq atomic.Int64
+
+// createNamespace creates a namespace named base, or base-N when base is
+// already taken (envtest runs no namespace controller, so deleted namespaces
+// stay Terminating and names cannot be reused, e.g. under -count=2). It
+// returns the name actually used and deletes it on cleanup.
+func createNamespace(t testing.TB, base string) string {
 	t.Helper()
-	_, err := adminKube.CoreV1().Namespaces().Create(context.Background(),
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
-	require.NoError(t, err)
+	name := base
+	for {
+		_, err := adminKube.CoreV1().Namespaces().Create(context.Background(),
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
+		if err == nil {
+			break
+		}
+		require.True(t, apierrors.IsAlreadyExists(err), "create namespace %s: %v", name, err)
+		name = fmt.Sprintf("%s-%d", base, nsSeq.Add(1))
+	}
+	t.Cleanup(func() {
+		_ = adminKube.CoreV1().Namespaces().Delete(context.Background(), name, metav1.DeleteOptions{})
+	})
+	return name
 }
 
 func podSpec(name string, labels map[string]string) *corev1.Pod {

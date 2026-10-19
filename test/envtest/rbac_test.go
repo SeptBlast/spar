@@ -21,8 +21,7 @@ import (
 
 func TestEnvtestNamespaceScopedUser(t *testing.T) {
 	ctx := context.Background()
-	const ns = "team-a"
-	createNamespace(t, ns)
+	ns := createNamespace(t, "team-a")
 	_, err := adminKube.CoreV1().Pods(ns).Create(ctx, podSpec("a1", nil), metav1.CreateOptions{})
 	require.NoError(t, err)
 

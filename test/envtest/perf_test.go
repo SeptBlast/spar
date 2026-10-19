@@ -27,14 +27,17 @@ const (
 	perfHeapLimit  = 300 << 20
 )
 
-// TestPerfSnapshot10kPods measures how long an all-namespace pods snapshot
+// TestPerfSnapshot10kPods measures how long an pods snapshot over the 20 perf namespaces
 // takes over 10,000 pods once the informer is warm. It is a Test (not a
 // testing.B) because it is a single, expensive measurement and `make perf`
 // selects it with -run Perf.
 func TestPerfSnapshot10kPods(t *testing.T) {
 	ctx := context.Background()
-	for i := range perfNamespaces {
-		createNamespace(t, fmt.Sprintf("perf-%02d", i))
+	// Namespace names are unique per call, and the measured query is scoped to
+	// them, so the test stays correct next to the rest of the suite.
+	nsNames := make([]string, perfNamespaces)
+	for i := range nsNames {
+		nsNames[i] = createNamespace(t, fmt.Sprintf("perf-%02d", i))
 	}
 
 	start := time.Now()
@@ -49,7 +52,7 @@ func TestPerfSnapshot10kPods(t *testing.T) {
 				if i >= perfPods {
 					return
 				}
-				ns := fmt.Sprintf("perf-%02d", i%perfNamespaces)
+				ns := nsNames[i%perfNamespaces]
 				if _, err := adminKube.CoreV1().Pods(ns).Create(ctx, podSpec(fmt.Sprintf("pod-%05d", i), map[string]string{"app": "perf"}), metav1.CreateOptions{}); err != nil {
 					failed.Add(1)
 				}
@@ -61,7 +64,7 @@ func TestPerfSnapshot10kPods(t *testing.T) {
 	t.Logf("created %d pods in %d namespaces in %s", perfPods, perfNamespaces, time.Since(start).Round(time.Millisecond))
 
 	b := adminBackend(t, backendOpts{grace: 30 * time.Second})
-	q := stream.Query{Clusters: []string{b.id}, GVR: podsGVR}
+	q := stream.Query{Clusters: []string{b.id}, GVR: podsGVR, Namespaces: nsNames}
 
 	// Warm the informer: subscribe, then unsubscribe, staying inside the grace.
 	coldStart := time.Now()

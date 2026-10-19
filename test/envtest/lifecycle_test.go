@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,8 +28,7 @@ func rowsOf(t testing.TB, v any) []stream.Row {
 
 func TestEnvtestSubscribePodsSnapshotAndDelta(t *testing.T) {
 	ctx := context.Background()
-	const ns = "lifecycle"
-	createNamespace(t, ns)
+	ns := createNamespace(t, "lifecycle")
 	for _, n := range []string{"p1", "p2", "p3"} {
 		_, err := adminKube.CoreV1().Pods(ns).Create(ctx, podSpec(n, nil), metav1.CreateOptions{})
 		require.NoError(t, err)
@@ -54,7 +52,8 @@ func TestEnvtestSubscribePodsSnapshotAndDelta(t *testing.T) {
 		if !found {
 			return false
 		}
-		for _, r := range rowsOf(t, d.Updated) {
+		rows, _ := d.Updated.([]stream.Row)
+		for _, r := range rows {
 			if r.Name == "p2" && r.Labels["tier"] == "gold" {
 				return true
 			}
@@ -65,8 +64,7 @@ func TestEnvtestSubscribePodsSnapshotAndDelta(t *testing.T) {
 
 func TestEnvtestInformerStopsAfterGrace(t *testing.T) {
 	ctx := context.Background()
-	const ns = "grace"
-	createNamespace(t, ns)
+	ns := createNamespace(t, "grace")
 	_, err := adminKube.CoreV1().Pods(ns).Create(ctx, podSpec("p", nil), metav1.CreateOptions{})
 	require.NoError(t, err)
 	b := adminBackend(t, backendOpts{grace: 500 * time.Millisecond})
@@ -148,5 +146,3 @@ func TestEnvtestCRDDiscoveryRefresh(t *testing.T) {
 		return false
 	}, 5*time.Second, 100*time.Millisecond, "new CRD with its printer column must appear within 5s")
 }
-
-var _ = corev1.Pod{}
