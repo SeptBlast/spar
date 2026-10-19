@@ -1,0 +1,14 @@
+# Go
+bin/
+build/bin/
+*.test
+coverage.out
+
+# Frontend
+node_modules/
+web/dist/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

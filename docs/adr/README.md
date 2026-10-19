@@ -1,0 +1,11 @@
+# Architecture Decision Records
+
+Short records of decisions that shape Spar. Each one states the context, the decision, and what follows from it. The full design is in [the spec](../superpowers/specs/2026-10-19-spar-design.md).
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-clean-room-implementation.md) | Clean-room implementation, not a Lens fork | Accepted |
+| [0002](0002-go-react-dual-mode.md) | Go + React, one codebase for desktop (Wails) and server | Accepted |
+| [0003](0003-backend-informer-cache.md) | Backend-owned dynamic informer cache with pushed row diffs | Accepted |
+| [0004](0004-pluggable-ai-read-only-tools.md) | Pluggable AI providers, read-only tools, redaction by default | Accepted |
+| [0005](0005-server-mode-impersonation.md) | Server mode authorises through Kubernetes impersonation + SubjectAccessReview | Accepted |
