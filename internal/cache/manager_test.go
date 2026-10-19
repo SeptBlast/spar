@@ -1,0 +1,247 @@
+package cache
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	metadatafake "k8s.io/client-go/metadata/fake"
+	k8stesting "k8s.io/client-go/testing"
+	toolscache "k8s.io/client-go/tools/cache"
+	testingclock "k8s.io/utils/clock/testing"
+
+	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/cluster"
+	"github.com/SeptBlast/spar/internal/resources"
+)
+
+var (
+	cmGVR     = resources.GVR{Version: "v1", Resource: "configmaps"}
+	secretGVR = resources.GVR{Version: "v1", Resource: "secrets"}
+)
+
+type fixture struct {
+	mgr   *Manager
+	clk   *testingclock.FakeClock
+	dyn   *dynamicfake.FakeDynamicClient
+	meta  *metadatafake.FakeMetadataClient
+	conns map[string]*cluster.Conn
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	cm := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "ConfigMap",
+		"metadata": map[string]any{
+			"name":          "cm1",
+			"namespace":     "default",
+			"managedFields": []any{map[string]any{"manager": "kubectl"}},
+		},
+		"data": map[string]any{"k": "v"},
+	}}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			cmGVR.ToSchema():     "ConfigMapList",
+			secretGVR.ToSchema(): "SecretList",
+		}, cm)
+
+	secret := &metav1.PartialObjectMetadata{
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:          "s1",
+			Namespace:     "default",
+			ManagedFields: []metav1.ManagedFieldsEntry{{Manager: "kubectl"}},
+		},
+	}
+	scheme := metadatafake.NewTestScheme()
+	require.NoError(t, metav1.AddMetaToScheme(scheme))
+	meta := metadatafake.NewSimpleMetadataClient(scheme, secret)
+
+	f := &fixture{
+		clk:  testingclock.NewFakeClock(time.Now()),
+		dyn:  dyn,
+		meta: meta,
+		conns: map[string]*cluster.Conn{
+			"c1": {ID: "c1", Dynamic: dyn, Metadata: meta},
+		},
+	}
+	f.mgr = NewManager(func(id string) (*cluster.Conn, bool) {
+		c, ok := f.conns[id]
+		return c, ok
+	}, Options{Grace: 60 * time.Second, Clock: f.clk})
+	t.Cleanup(f.mgr.Shutdown)
+	return f
+}
+
+func syncCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func cmKey() Key { return Key{Cluster: "c1", GVR: cmGVR, Namespace: "default"} }
+
+func TestAcquireSharesInformer(t *testing.T) {
+	f := newFixture(t)
+	h1, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	h2, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	require.Equal(t, 1, f.mgr.ActiveCount())
+	require.Same(t, h1.Store(), h2.Store())
+	require.Len(t, h1.Store().List(), 1)
+}
+
+func TestConcurrentAcquireSharesInformer(t *testing.T) {
+	f := newFixture(t)
+	var wg sync.WaitGroup
+	handles := make([]*Handle, 8)
+	errs := make([]error, 8)
+	for i := range handles {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			handles[i], errs[i] = f.mgr.Acquire(syncCtx(t), cmKey())
+		}(i)
+	}
+	wg.Wait()
+	for i := range handles {
+		require.NoError(t, errs[i])
+		require.Len(t, handles[i].Store().List(), 1)
+	}
+	require.Equal(t, 1, f.mgr.ActiveCount())
+}
+
+func TestStoreObjectsAreStripped(t *testing.T) {
+	f := newFixture(t)
+	h, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	obj := h.Store().List()[0].(*unstructured.Unstructured)
+	require.Nil(t, obj.GetManagedFields())
+}
+
+func TestReleaseStartsGraceThenStops(t *testing.T) {
+	f := newFixture(t)
+	h, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	h.Release()
+	f.clk.Step(59 * time.Second)
+	time.Sleep(20 * time.Millisecond)
+	require.Equal(t, 1, f.mgr.ActiveCount())
+	f.clk.Step(2 * time.Second)
+	require.Eventually(t, func() bool { return f.mgr.ActiveCount() == 0 }, 2*time.Second, 5*time.Millisecond)
+}
+
+func TestReleaseIsIdempotent(t *testing.T) {
+	f := newFixture(t)
+	h1, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	h2, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	h1.Release()
+	h1.Release() // must not drop h2's reference
+	f.clk.Step(61 * time.Second)
+	time.Sleep(20 * time.Millisecond)
+	require.Equal(t, 1, f.mgr.ActiveCount())
+	h2.Release()
+	f.clk.Step(61 * time.Second)
+	require.Eventually(t, func() bool { return f.mgr.ActiveCount() == 0 }, 2*time.Second, 5*time.Millisecond)
+}
+
+func TestReacquireWithinGraceCancelsTimer(t *testing.T) {
+	f := newFixture(t)
+	h1, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	store := h1.Store()
+	h1.Release()
+	f.clk.Step(30 * time.Second)
+	h2, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	require.Same(t, store, h2.Store(), "re-acquire within grace must reuse the informer")
+	f.clk.Step(61 * time.Second)
+	time.Sleep(20 * time.Millisecond)
+	require.Equal(t, 1, f.mgr.ActiveCount())
+
+	h2.Release()
+	f.clk.Step(61 * time.Second)
+	require.Eventually(t, func() bool { return f.mgr.ActiveCount() == 0 }, 2*time.Second, 5*time.Millisecond)
+}
+
+func TestSecretsUseMetadataInformer(t *testing.T) {
+	f := newFixture(t)
+	h, err := f.mgr.Acquire(syncCtx(t), Key{Cluster: "c1", GVR: secretGVR, Namespace: "default"})
+	require.NoError(t, err)
+	items := h.Store().List()
+	require.Len(t, items, 1)
+	p, ok := items[0].(*metav1.PartialObjectMetadata)
+	require.True(t, ok, "expected *metav1.PartialObjectMetadata, got %T", items[0])
+	require.Equal(t, "s1", p.Name)
+	require.Nil(t, p.ManagedFields)
+	for _, a := range f.dyn.Actions() {
+		require.NotEqual(t, "secrets", a.GetResource().Resource, "secrets must not be fetched via the dynamic client")
+	}
+}
+
+func TestAcquireUnknownClusterIsUnreachable(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.mgr.Acquire(syncCtx(t), Key{Cluster: "nope", GVR: cmGVR})
+	var ae *apierr.Error
+	require.True(t, errors.As(err, &ae), "want *apierr.Error, got %v", err)
+	require.Equal(t, apierr.Unreachable, ae.Code)
+	require.Equal(t, 0, f.mgr.ActiveCount())
+}
+
+func TestAcquireForbiddenMapsWatchError(t *testing.T) {
+	f := newFixture(t)
+	f.dyn.PrependReactor("list", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "", errors.New("rbac"))
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	_, err := f.mgr.Acquire(ctx, cmKey())
+	var ae *apierr.Error
+	require.True(t, errors.As(err, &ae), "want *apierr.Error, got %v", err)
+	require.Equal(t, apierr.Forbidden, ae.Code)
+
+	// The failed acquire released its reference: the entry is in grace.
+	f.clk.Step(61 * time.Second)
+	require.Eventually(t, func() bool { return f.mgr.ActiveCount() == 0 }, 2*time.Second, 5*time.Millisecond)
+}
+
+func TestAddHandlerReceivesEventsAndRemoves(t *testing.T) {
+	f := newFixture(t)
+	h, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	var adds atomic.Int32
+	remove := h.AddHandler(toolscache.ResourceEventHandlerFuncs{
+		AddFunc: func(any) { adds.Add(1) },
+	})
+	require.Eventually(t, func() bool { return adds.Load() == 1 }, 2*time.Second, 5*time.Millisecond)
+	remove()
+	remove() // idempotent
+}
+
+func TestShutdownStopsAllAndRejectsAcquire(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	f.mgr.Shutdown()
+	require.Equal(t, 0, f.mgr.ActiveCount())
+	_, err = f.mgr.Acquire(syncCtx(t), cmKey())
+	var ae *apierr.Error
+	require.True(t, errors.As(err, &ae))
+	require.Equal(t, apierr.Internal, ae.Code)
+	f.mgr.Shutdown() // idempotent
+}
