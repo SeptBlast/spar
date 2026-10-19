@@ -52,7 +52,11 @@ func (m *Manager) Watch(ctx context.Context) error {
 		return false
 	}
 
-	timer := m.opts.Clock.NewTimer(watchDebounce)
+	debounce := m.debounce
+	if debounce <= 0 {
+		debounce = watchDebounce
+	}
+	timer := m.opts.Clock.NewTimer(debounce)
 	timer.Stop()
 	defer timer.Stop()
 	armed := false
@@ -80,10 +84,13 @@ func (m *Manager) Watch(ctx context.Context) error {
 				default:
 				}
 			}
-			timer.Reset(watchDebounce)
+			timer.Reset(debounce)
 			armed = true
 		case <-timer.C():
 			armed = false
+			if err := ctx.Err(); err != nil {
+				return err // cancelled while the timer fired: do not reload
+			}
 			m.reloadCount.Add(1)
 			m.Reload()
 		}

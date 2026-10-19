@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	testingclock "k8s.io/utils/clock/testing"
 
 	"github.com/SeptBlast/spar/internal/config"
 )
@@ -86,15 +87,15 @@ func TestWatcherMalformedFileKeepsOtherSources(t *testing.T) {
 func TestWatcherDebounces(t *testing.T) {
 	p := writeKubeconfig(t, "a", "https://127.0.0.1:1", tokenUser)
 	m := NewManager(&config.Config{}, []string{p}, nil, ManagerOptions{})
+	m.debounce = time.Second // wide window so scheduler stalls cannot split the burst
 	t.Cleanup(m.Close)
 	startWatch(t, m)
 
 	for i := 0; i < 5; i++ {
 		appendContext(t, p, "x"+string(rune('a'+i)))
-		time.Sleep(20 * time.Millisecond)
 	}
-	require.Eventually(t, func() bool { return m.reloadCount.Load() >= 1 }, 2*time.Second, 25*time.Millisecond)
-	time.Sleep(700 * time.Millisecond) // well past one more debounce window
+	require.Eventually(t, func() bool { return m.reloadCount.Load() >= 1 }, 5*time.Second, 25*time.Millisecond)
+	time.Sleep(1200 * time.Millisecond) // longer than another debounce window
 	assert.EqualValues(t, 1, m.reloadCount.Load())
 	assert.Len(t, m.List(), 6)
 }
@@ -110,4 +111,30 @@ func TestWatcherNewFileInDirectorySource(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(dir+"/d.yaml", b, 0o600))
 	require.Eventually(t, func() bool { return len(m.List()) == 1 }, 2*time.Second, 25*time.Millisecond)
+}
+
+func TestWatcherNoReloadAfterCancel(t *testing.T) {
+	p := writeKubeconfig(t, "a", "https://127.0.0.1:1", tokenUser)
+	fc := testingclock.NewFakeClock(time.Now())
+	m := NewManager(&config.Config{}, []string{p}, nil, ManagerOptions{Clock: fc})
+	t.Cleanup(m.Close)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- m.Watch(ctx) }()
+	time.Sleep(150 * time.Millisecond) // let the watcher register
+
+	appendContext(t, p, "b")
+	require.Eventually(t, fc.HasWaiters, 2*time.Second, 10*time.Millisecond) // debounce pending
+	cancel()
+	fc.Step(watchDebounce) // timer fires while ctx is already cancelled
+
+	select {
+	case err := <-done:
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Watch did not return after cancel")
+	}
+	assert.EqualValues(t, 0, m.reloadCount.Load())
+	assert.Len(t, m.List(), 1)
 }

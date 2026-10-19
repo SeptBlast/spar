@@ -97,7 +97,8 @@ type Manager struct {
 	order   []string
 	closed  bool
 
-	reloadCount atomic.Int64 // watcher-triggered reloads, for tests
+	debounce    time.Duration // watcher debounce; zero means watchDebounce
+	reloadCount atomic.Int64  // watcher-triggered reloads, for tests
 }
 
 // NewManager loads contexts from sources and returns a Manager with every
