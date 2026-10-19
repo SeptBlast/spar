@@ -193,8 +193,26 @@ func (f *hubFixture) waitPending(id, key string, ok func(Row) bool) {
 
 func (f *hubFixture) tick() { f.clk.Step(batch) }
 
-// settle gives the subscription goroutine time to act on a tick.
-func settle() { time.Sleep(30 * time.Millisecond) }
+// flushTick advances the clock one window and waits until subscription id's
+// loop has fully processed that tick, so anything it would emit is recorded.
+func (f *hubFixture) flushTick(id string) {
+	f.t.Helper()
+	s := f.sub(id)
+	require.NotNil(f.t, s)
+	n := s.flushes.Load()
+	f.clk.Step(batch)
+	require.Eventually(f.t, func() bool { return s.flushes.Load() > n }, 5*time.Second, time.Millisecond)
+}
+
+// waitHandled waits until subscription id's informer callbacks have returned
+// at least n times (initial-list replays included).
+func (f *hubFixture) waitHandled(id string, n uint64) {
+	f.t.Helper()
+	s := f.sub(id)
+	require.NotNil(f.t, s)
+	require.Eventually(f.t, func() bool { return s.handled.Load() >= n }, 5*time.Second, time.Millisecond,
+		"handled %d events, want %d", s.handled.Load(), n)
+}
 
 func rowKeys(rows []Row) []string {
 	out := make([]string, len(rows))
@@ -237,12 +255,11 @@ func TestSubscribeEmitsSnapshotThenBatchedDelta(t *testing.T) {
 	f.waitPending(id, "c1/uid-default-b", func(r Row) bool { return r.Labels["gen"] == "49" })
 	f.waitPending(id, "c1/uid-default-a", func(r Row) bool { return r.Labels["gen"] == "48" })
 	f.waitPending(id, "c1/uid-default-c", func(r Row) bool { return r.Labels["gen"] == "47" })
+	f.waitHandled(id, 3+50) // initial-list replay plus every update
 	require.Empty(t, f.rec.of(id, "delta"), "no delta before the window closes")
 
-	f.tick()
-	require.Eventually(t, func() bool { return len(f.rec.of(id, "delta")) == 1 }, 2*time.Second, 2*time.Millisecond)
-	f.tick()
-	settle()
+	f.flushTick(id)
+	f.flushTick(id)
 	deltas := f.rec.of(id, "delta")
 	require.Len(t, deltas, 1)
 	d := deltas[0]
@@ -265,10 +282,9 @@ func TestInitialListAddsAreNotRedelivered(t *testing.T) {
 	id2, err := f.hub.Subscribe(f.ctx(), q)
 	require.NoError(t, err)
 	require.Equal(t, 1, f.mgr.ActiveCount())
-	settle()
-	f.tick()
-	settle()
 	for _, id := range []string{id1, id2} {
+		f.waitHandled(id, 3) // the initial-list replay has been delivered
+		f.flushTick(id)
 		require.Len(t, f.rec.of(id, "snapshot"), 1)
 		require.Empty(t, f.rec.of(id, "delta"), "sub %s", id)
 	}
@@ -340,22 +356,15 @@ func TestOverflowEmitsResync(t *testing.T) {
 		defer s.mu.Unlock()
 		return s.co.overflow
 	}, 5*time.Second, 2*time.Millisecond)
-	// Let the remaining creations reach the informer store.
-	require.Eventually(t, func() bool {
-		n := 0
-		for _, src := range s.sources {
-			n += len(src.h.Store().List())
-		}
-		return n == 13
-	}, 5*time.Second, 2*time.Millisecond)
+	// Every creation has reached the store and the handler.
+	f.waitHandled(id, 3+10)
 
-	f.tick()
-	require.Eventually(t, func() bool { return len(f.rec.of(id, "resync")) == 1 }, 2*time.Second, 2*time.Millisecond)
+	f.flushTick(id)
+	require.Len(t, f.rec.of(id, "resync"), 1)
 	r := f.rec.of(id, "resync")[0]
 	require.Len(t, r.Rows.([]Row), 13)
 	require.NotEmpty(t, r.Columns)
-	f.tick()
-	settle()
+	f.flushTick(id)
 	require.Len(t, f.rec.of(id, "resync"), 1)
 	for _, d := range f.rec.of(id, "delta") {
 		require.Empty(t, d.Added, "rows already in the resync must not be re-added")
@@ -428,7 +437,8 @@ func TestObjectSubscriptionEmitsDeleted(t *testing.T) {
 	require.NoError(t, f.pods("c1").Delete(context.Background(), "a", metav1.DeleteOptions{}))
 	require.Eventually(t, func() bool { return len(f.rec.of(id, "object-deleted")) == 1 }, 2*time.Second, 2*time.Millisecond)
 	require.Nil(t, f.rec.of(id, "object-deleted")[0].Object)
-	settle()
+	// Initial-list replay (3) + update b + update a + delete a.
+	f.waitHandled(id, 3+3)
 	require.Len(t, f.rec.of(id, "object"), 2)
 
 	require.NoError(t, f.hub.Unsubscribe(id))

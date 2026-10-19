@@ -125,6 +125,12 @@ type subscription struct {
 	quit chan struct{} // nil for object subscriptions
 	done chan struct{}
 
+	// Progress counters, read by tests to synchronise without sleeping:
+	// handled counts informer callbacks that have returned (including those
+	// ignored), flushes counts batch ticks the loop has fully processed.
+	handled atomic.Uint64
+	flushes atomic.Uint64
+
 	mu      sync.Mutex
 	ready   bool                // initial snapshot/object emitted
 	stopped bool                // unsubscribed
@@ -320,6 +326,7 @@ func (s *subscription) loop(t clock.Ticker) {
 			return
 		case <-t.C():
 			s.flush()
+			s.flushes.Add(1)
 		}
 	}
 }
@@ -395,6 +402,7 @@ func (s *subscription) row(cluster string, obj any) (Row, bool) {
 func (s *subscription) listHandler(cluster string) toolscache.ResourceEventHandler {
 	return toolscache.ResourceEventHandlerDetailedFuncs{
 		AddFunc: func(obj any, isInInitialList bool) {
+			defer s.handled.Add(1)
 			if isInInitialList {
 				return
 			}
@@ -409,6 +417,7 @@ func (s *subscription) listHandler(cluster string) toolscache.ResourceEventHandl
 			}
 		},
 		UpdateFunc: func(oldObj, newObj any) {
+			defer s.handled.Add(1)
 			r, ok := s.row(cluster, newObj)
 			if !ok {
 				return
@@ -425,6 +434,7 @@ func (s *subscription) listHandler(cluster string) toolscache.ResourceEventHandl
 			}
 		},
 		DeleteFunc: func(obj any) {
+			defer s.handled.Add(1)
 			if d, ok := obj.(toolscache.DeletedFinalStateUnknown); ok {
 				obj = d.Obj
 			}
@@ -481,12 +491,17 @@ func (s *subscription) objectHandler() toolscache.ResourceEventHandler {
 	}
 	return toolscache.ResourceEventHandlerDetailedFuncs{
 		AddFunc: func(obj any, isInInitialList bool) {
+			defer s.handled.Add(1)
 			if !isInInitialList {
 				changed(obj)
 			}
 		},
-		UpdateFunc: func(_, newObj any) { changed(newObj) },
+		UpdateFunc: func(_, newObj any) {
+			defer s.handled.Add(1)
+			changed(newObj)
+		},
 		DeleteFunc: func(obj any) {
+			defer s.handled.Add(1)
 			if d, ok := obj.(toolscache.DeletedFinalStateUnknown); ok {
 				obj = d.Obj
 			}
