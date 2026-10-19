@@ -32,6 +32,9 @@ func (c *Core) OpenLogs(ctx context.Context, req ops.LogsRequest) (string, error
 func (c *Core) OpenExec(ctx context.Context, req ops.ExecRequest) (id string, err error) {
 	ref := stream.ObjectRef{Cluster: req.Cluster, GVR: podsGVR, Namespace: req.Namespace, Name: req.Pod}
 	defer func() { c.record("exec", ref, err) }()
+	if c.tags(req.Cluster).ReadOnly {
+		return "", apierr.New(apierr.Forbidden, "cluster is read-only")
+	}
 	if req.Namespace == "" || req.Pod == "" {
 		return "", apierr.New(apierr.Invalid, "namespace and pod are required")
 	}

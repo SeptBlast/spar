@@ -138,6 +138,40 @@ func (m *Manager) infoLocked(e *entry) Info {
 	}
 }
 
+// Tags returns the guard tags of a cluster, read under the manager lock.
+func (m *Manager) Tags(id string) config.ClusterTags {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cfg.Tags(id)
+}
+
+// SetTags records t for the known cluster id under the manager lock, calls
+// persist (when non-nil) with the updated config while still holding it and
+// rolls the change back if persist fails. It returns the updated Info and
+// false when id is unknown. This is the only writer of the config's cluster
+// tags once a Manager owns it.
+func (m *Manager) SetTags(id string, t config.ClusterTags, persist func(*config.Config) error) (Info, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.entries[id]
+	if e == nil {
+		return Info{}, false, nil
+	}
+	prev, had := m.cfg.Clusters[id]
+	m.cfg.SetTags(id, t)
+	if persist != nil {
+		if err := persist(m.cfg); err != nil {
+			if had {
+				m.cfg.Clusters[id] = prev
+			} else {
+				delete(m.cfg.Clusters, id)
+			}
+			return Info{}, true, err
+		}
+	}
+	return m.infoLocked(e), true, nil
+}
+
 func (m *Manager) send(infos ...Info) {
 	for i := range infos {
 		info := infos[i]

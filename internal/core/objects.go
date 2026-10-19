@@ -20,6 +20,8 @@ import (
 const (
 	maskedValue = "***"
 	maxEvents   = 100
+
+	lastAppliedAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
 )
 
 func resourceFor(d dynamic.Interface, ref stream.ObjectRef) dynamic.ResourceInterface {
@@ -49,6 +51,15 @@ func render(ref stream.ObjectRef, u *unstructured.Unstructured, reveal bool) (*O
 				m[k] = maskedValue
 			}
 		}
+		// kubectl apply stores the full manifest, secret values included.
+		ann := u.GetAnnotations()
+		if _, ok := ann[lastAppliedAnnotation]; ok {
+			delete(ann, lastAppliedAnnotation)
+			if len(ann) == 0 {
+				ann = nil
+			}
+			u.SetAnnotations(ann)
+		}
 	}
 	b, err := yaml.Marshal(u.Object)
 	if err != nil {
@@ -76,11 +87,19 @@ func (c *Core) Events(ctx context.Context, ref stream.ObjectRef) ([]EventItem, e
 	if err != nil {
 		return nil, err
 	}
-	u, err := resourceFor(conn.Dynamic, ref).Get(ctx, ref.Name, metav1.GetOptions{})
+	// Metadata only: the UID is all that is needed, and Secret values must
+	// never be loaded for it.
+	var meta metav1.Object
+	r := conn.Metadata.Resource(ref.GVR.ToSchema())
+	if ref.Namespace != "" {
+		meta, err = r.Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+	} else {
+		meta, err = r.Get(ctx, ref.Name, metav1.GetOptions{})
+	}
 	if err != nil {
 		return nil, apierr.FromK8s(err)
 	}
-	sel := fields.OneTermEqualSelector("involvedObject.uid", string(u.GetUID())).String()
+	sel := fields.OneTermEqualSelector("involvedObject.uid", string(meta.GetUID())).String()
 	list, err := conn.Kube.CoreV1().Events(ref.Namespace).List(ctx, metav1.ListOptions{FieldSelector: sel})
 	if err != nil {
 		return nil, apierr.FromK8s(err)
@@ -129,6 +148,9 @@ func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string,
 	if c.tags(ref.Cluster).ReadOnly {
 		return nil, apierr.New(apierr.Forbidden, "cluster is read-only")
 	}
+	if resourceVersion == "" {
+		return nil, apierr.New(apierr.Invalid, "resourceVersion is required")
+	}
 	m := map[string]any{}
 	if err := yaml.Unmarshal([]byte(yamlText), &m); err != nil {
 		return nil, apierr.New(apierr.Invalid, "malformed YAML: %v", err)
@@ -145,6 +167,9 @@ func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string,
 	if err := matchRef(u, ref, rt.Kind, rt.Namespaced); err != nil {
 		return nil, err
 	}
+	if isSecret(ref) && hasMaskedValue(u) {
+		return nil, apierr.New(apierr.Invalid, "secret values are masked; reveal the secret before editing")
+	}
 	u.SetResourceVersion(resourceVersion)
 
 	conn, err := c.conn(ctx, ref.Cluster)
@@ -156,6 +181,20 @@ func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string,
 		return nil, apierr.FromK8s(err)
 	}
 	return render(ref, out, false)
+}
+
+// hasMaskedValue reports whether a Secret's data or stringData still holds
+// the display mask, i.e. was edited without revealing the secret.
+func hasMaskedValue(u *unstructured.Unstructured) bool {
+	for _, field := range []string{"data", "stringData"} {
+		m, _ := u.Object[field].(map[string]any)
+		for _, v := range m {
+			if v == maskedValue {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // matchRef rejects YAML naming a different object than ref. An empty

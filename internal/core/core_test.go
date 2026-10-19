@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -156,7 +157,16 @@ func newFakeCluster(t *testing.T, id string, objs ...runtime.Object) *fakeCluste
 	}}
 	scheme := metadatafake.NewTestScheme()
 	require.NoError(t, metav1.AddMetaToScheme(scheme))
-	meta := metadatafake.NewSimpleMetadataClient(scheme)
+	var metaObjs []runtime.Object
+	for _, o := range objs {
+		if u, ok := o.(*unstructured.Unstructured); ok {
+			metaObjs = append(metaObjs, &metav1.PartialObjectMetadata{
+				TypeMeta:   metav1.TypeMeta{APIVersion: u.GetAPIVersion(), Kind: u.GetKind()},
+				ObjectMeta: metav1.ObjectMeta{Name: u.GetName(), Namespace: u.GetNamespace(), UID: u.GetUID(), ResourceVersion: u.GetResourceVersion()},
+			})
+		}
+	}
+	meta := metadatafake.NewSimpleMetadataClient(scheme, metaObjs...)
 	return &fakeCluster{
 		dyn: dyn, kube: kube, disc: disc,
 		conn: &cluster.Conn{ID: id, REST: &rest.Config{Host: "https://" + id}, Dynamic: dyn,
@@ -410,6 +420,10 @@ func TestGetMasksSecretUnlessRevealed(t *testing.T) {
 		"metadata": map[string]any{
 			"name": "s1", "namespace": "default", "resourceVersion": "7",
 			"managedFields": []any{map[string]any{"manager": "kubectl"}},
+			"annotations": map[string]any{
+				lastApplied: `{"data":{"password":"aHVudGVyMg=="},"stringData":{"token":"plain-token"}}`,
+				"keep":      "me",
+			},
 		},
 		"data":       map[string]any{"password": "aHVudGVyMg=="},
 		"stringData": map[string]any{"token": "plain-token"},
@@ -428,11 +442,14 @@ func TestGetMasksSecretUnlessRevealed(t *testing.T) {
 	require.Contains(t, obj.YAML, "password: '***'")
 	require.Contains(t, obj.YAML, "token: '***'")
 	require.NotContains(t, obj.YAML, "managedFields")
+	require.NotContains(t, obj.YAML, lastApplied)
+	require.Contains(t, obj.YAML, "keep: me")
 
 	obj, err = f.core.Get(ctx, ref, GetOptions{RevealSecret: true})
 	require.NoError(t, err)
 	require.Contains(t, obj.YAML, "aHVudGVyMg==")
 	require.Contains(t, obj.YAML, "plain-token")
+	require.Contains(t, obj.YAML, lastApplied)
 	require.NotContains(t, obj.YAML, "managedFields")
 
 	// Non-secrets are never masked.
@@ -443,6 +460,141 @@ func TestGetMasksSecretUnlessRevealed(t *testing.T) {
 
 	_, err = f.core.Get(ctx, stream.ObjectRef{Cluster: "dev", GVR: cmGVR, Namespace: "default", Name: "nope"}, GetOptions{})
 	require.Equal(t, apierr.NotFound, codeOf(t, err))
+}
+
+const lastApplied = "kubectl.kubernetes.io/last-applied-configuration"
+
+func TestGetDropsEmptyAnnotationsOnMaskedSecret(t *testing.T) {
+	secret := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Secret",
+		"metadata": map[string]any{
+			"name": "s2", "namespace": "default", "resourceVersion": "1",
+			"annotations": map[string]any{lastApplied: `{"stringData":{"token":"plain-token"}}`},
+		},
+		"data": map[string]any{"a": "Yg=="},
+	}}
+	f := newFixture(t, secret)
+	ref := stream.ObjectRef{Cluster: "dev", GVR: secretGVR, Namespace: "default", Name: "s2"}
+	obj, err := f.core.Get(context.Background(), ref, GetOptions{})
+	require.NoError(t, err)
+	require.NotContains(t, obj.YAML, "annotations")
+	require.NotContains(t, obj.YAML, "plain-token")
+}
+
+const secretYAML = `apiVersion: v1
+kind: Secret
+metadata:
+  name: s1
+  namespace: default
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: '{"stringData":{"token":"plain-token"}}'
+stringData:
+  token: plain-token
+`
+
+func secretFixture(t *testing.T) (*fixture, stream.ObjectRef) {
+	secret := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Secret",
+		"metadata": map[string]any{"name": "s1", "namespace": "default", "resourceVersion": "7", "uid": "sec-uid"},
+		"data":     map[string]any{"token": "cGxhaW4="},
+	}}
+	return newFixture(t, secret), stream.ObjectRef{Cluster: "dev", GVR: secretGVR, Namespace: "default", Name: "s1"}
+}
+
+func TestApplySecretResultIsMasked(t *testing.T) {
+	f, ref := secretFixture(t)
+	obj, err := f.core.Apply(context.Background(), ref, secretYAML, "7")
+	require.NoError(t, err)
+	require.NotContains(t, obj.YAML, "plain-token")
+	require.NotContains(t, obj.YAML, lastApplied)
+	require.Contains(t, obj.YAML, "token: '***'")
+}
+
+func TestApplyRejectsMaskedSecretValues(t *testing.T) {
+	f, ref := secretFixture(t)
+	head := "apiVersion: v1\nkind: Secret\nmetadata:\n  name: s1\n  namespace: default\n"
+	for field, y := range map[string]string{
+		"data":       head + "data:\n  token: '***'\n",
+		"stringData": head + "stringData:\n  token: '***'\n",
+	} {
+		_, err := f.core.Apply(context.Background(), ref, y, "7")
+		require.Equal(t, apierr.Invalid, codeOf(t, err), field)
+		require.Equal(t, "secret values are masked; reveal the secret before editing", msgOf(t, err), field)
+	}
+	for _, a := range f.clusters["dev"].dyn.Actions() {
+		require.NotEqual(t, "update", a.GetVerb())
+	}
+}
+
+func TestApplyRequiresResourceVersion(t *testing.T) {
+	f := newFixture(t, configMap("cm1", "default", "5"))
+	ref := stream.ObjectRef{Cluster: "dev", GVR: cmGVR, Namespace: "default", Name: "cm1"}
+	_, err := f.core.Apply(context.Background(), ref, cmYAML, "")
+	require.Equal(t, apierr.Invalid, codeOf(t, err))
+	require.Equal(t, "resourceVersion is required", msgOf(t, err))
+	require.Empty(t, f.clusters["dev"].dyn.Actions(), "no API call before validation")
+}
+
+func TestOpenExecReadOnlyForbiddenAndAudited(t *testing.T) {
+	f := newFixture(t)
+	called := false
+	f.core.execFn = func(context.Context, *rest.Config, kubernetes.Interface, ops.ExecRequest, *ops.Session, func([]byte)) error {
+		called = true
+		return nil
+	}
+	id, err := f.core.OpenExec(context.Background(), ops.ExecRequest{Cluster: "ro", Namespace: "default", Pod: "p1"})
+	require.Empty(t, id)
+	require.Equal(t, apierr.Forbidden, codeOf(t, err))
+	require.Equal(t, "cluster is read-only", msgOf(t, err))
+	require.False(t, called)
+	entries := f.audit.all()
+	require.Len(t, entries, 1)
+	require.Equal(t, "exec", entries[0].Verb)
+	require.Equal(t, "ro", entries[0].Cluster)
+	require.Equal(t, "error", entries[0].Result)
+}
+
+func TestEventsDoesNotLoadSecretValues(t *testing.T) {
+	f, ref := secretFixture(t)
+	var selector string
+	f.clusters["dev"].kube.PrependReactor("list", "events", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		selector = a.(k8stesting.ListAction).GetListRestrictions().Fields.String()
+		return false, nil, nil
+	})
+	_, err := f.core.Events(context.Background(), ref)
+	require.NoError(t, err)
+	require.Equal(t, "involvedObject.uid=sec-uid", selector)
+	for _, a := range f.clusters["dev"].dyn.Actions() {
+		require.NotEqual(t, "get", a.GetVerb(), "Events must not fetch the full object")
+	}
+}
+
+func TestSetClusterTagsRaceWithManager(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range 25 {
+				assert.NoError(t, f.core.SetClusterTags(ctx, "dev", config.ClusterTags{Production: (i+j)%2 == 0}))
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			_, _ = f.core.ListClusters(ctx)
+			_ = f.core.clusters.List() // the Connect/retry/Reload paths read tags like this
+			f.core.clusters.MarkDegraded("dev", "x")
+			_ = f.core.ConnectCluster(ctx, "prod")
+			f.core.clusters.Reload()
+			_ = f.core.tags("dev")
+		}
+	}()
+	wg.Wait()
 }
 
 func TestEventsSortedNewestFirst(t *testing.T) {

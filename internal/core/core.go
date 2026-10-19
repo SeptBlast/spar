@@ -26,9 +26,9 @@ import (
 //
 // cache.Manager calls its conns func while holding its own mutex, so that
 // func must only use the non-blocking cluster.Manager.Get, never Connect.
-// Core.typesMu and Core.cfgMu are leaves: nothing is called on the cache,
-// hub or cluster manager while either is held, except cluster.Manager.List
-// (which takes only cluster.Manager.mu) under cfgMu.
+// Core.typesMu is a leaf: nothing is called on the cache, hub or cluster
+// manager while it is held. Cluster tags live in the cluster manager
+// (Tags/SetTags, under cluster.Manager.mu); Core keeps no config of its own.
 
 // Deps are the collaborators of a Core.
 type Deps struct {
@@ -67,9 +67,6 @@ type Core struct {
 	logsFn logsFunc
 	execFn execFunc
 
-	cfgMu sync.Mutex
-	cfg   *config.Config
-
 	typesMu sync.Mutex
 	types   map[string]*clusterTypes
 
@@ -84,10 +81,6 @@ func New(deps Deps) *Core {
 	if emit == nil {
 		emit = func(event.Event) {}
 	}
-	cfg := deps.Config
-	if cfg == nil {
-		cfg = &config.Config{}
-	}
 	c := &Core{
 		dir:      deps.ConfigDir,
 		clusters: deps.Clusters,
@@ -96,7 +89,6 @@ func New(deps Deps) *Core {
 		audit:    deps.Audit,
 		emit:     emit,
 		user:     audit.CurrentUser(),
-		cfg:      cfg,
 		types:    map[string]*clusterTypes{},
 		logsFn:   ops.StreamLogs,
 		execFn:   ops.Exec,
@@ -134,15 +126,11 @@ func (c *Core) conn(ctx context.Context, id string) (*cluster.Conn, error) {
 }
 
 func (c *Core) tags(id string) config.ClusterTags {
-	c.cfgMu.Lock()
-	defer c.cfgMu.Unlock()
-	return c.cfg.Tags(id)
+	return c.clusters.Tags(id)
 }
 
 // ListClusters returns every known cluster.
 func (c *Core) ListClusters(_ context.Context) ([]cluster.Info, error) {
-	c.cfgMu.Lock()
-	defer c.cfgMu.Unlock()
 	return c.clusters.List(), nil
 }
 
@@ -153,34 +141,17 @@ func (c *Core) ConnectCluster(ctx context.Context, id string) error {
 }
 
 // SetClusterTags records and persists the guard tags of a cluster, then
-// emits its updated cluster-state.
+// emits its updated cluster-state. The cluster manager owns the tags and
+// serialises every read and write under its own lock.
 func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterTags) error {
-	c.cfgMu.Lock()
-	var info *cluster.Info
-	for _, i := range c.clusters.List() {
-		if i.ID == id {
-			info = &i
-			break
-		}
-	}
-	if info == nil {
-		c.cfgMu.Unlock()
+	info, found, err := c.clusters.SetTags(id, tags, func(cfg *config.Config) error { return cfg.Save(c.dir) })
+	if !found {
 		return apierr.New(apierr.NotFound, "cluster %q not found", id)
 	}
-	prev, had := c.cfg.Clusters[id]
-	c.cfg.SetTags(id, tags)
-	if err := c.cfg.Save(c.dir); err != nil {
-		if had {
-			c.cfg.Clusters[id] = prev
-		} else {
-			delete(c.cfg.Clusters, id)
-		}
-		c.cfgMu.Unlock()
+	if err != nil {
 		return apierr.As(err)
 	}
-	c.cfgMu.Unlock()
-	info.Tags = tags
-	c.emit(event.Event{Type: "cluster-state", Cluster: info})
+	c.emit(event.Event{Type: "cluster-state", Cluster: &info})
 	return nil
 }
 
