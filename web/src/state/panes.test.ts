@@ -41,3 +41,57 @@ describe('usePanes', () => {
     expect(pane().hiddenColumns).toEqual(['Age'])
   })
 })
+
+describe('pane history', () => {
+  const NODES = { group: '', version: 'v1', resource: 'nodes' }
+
+  it('navigate pushes back history; back and forward move through it', () => {
+    const s = () => usePanes.getState()
+    s().update('pane-1', { cluster: 'c1', gvr: PODS, search: 'web' })
+    expect(s().canGoBack('pane-1')).toBe(false)
+    s().navigate('pane-1', { gvr: NODES, selection: { cluster: 'c1', gvr: NODES, namespace: '', name: 'n1' } })
+    expect(pane().gvr).toEqual(NODES)
+    expect(s().canGoBack('pane-1')).toBe(true)
+    s().back('pane-1')
+    expect(pane().gvr).toEqual(PODS)
+    expect(pane().search).toBe('web')
+    expect(pane().selection).toBeNull()
+    expect(s().canGoForward('pane-1')).toBe(true)
+    s().forward('pane-1')
+    expect(pane().selection?.name).toBe('n1')
+    // A new navigation drops the forward history.
+    s().back('pane-1')
+    s().navigate('pane-1', { namespaces: ['shop'] })
+    expect(s().canGoForward('pane-1')).toBe(false)
+    // Back/forward at the ends are no-ops.
+    s().forward('pane-1')
+    expect(pane().namespaces).toEqual(['shop'])
+  })
+
+  it('caps back history at 50 entries', () => {
+    const s = () => usePanes.getState()
+    s().update('pane-1', { cluster: 'c1', gvr: PODS })
+    for (let i = 0; i < 60; i++) s().navigate('pane-1', { namespaces: [`ns-${i}`] })
+    let steps = 0
+    while (s().canGoBack('pane-1')) {
+      s().back('pane-1')
+      steps++
+    }
+    expect(steps).toBe(50)
+    expect(pane().namespaces).toEqual(['ns-9'])
+  })
+
+  it('a cluster change clears the selection, even one given in the same patch for another cluster', () => {
+    const { update } = usePanes.getState()
+    update('pane-1', { cluster: 'c1', gvr: PODS, selection: ref })
+    update('pane-1', { cluster: 'c2' })
+    expect(pane().selection).toBeNull()
+    update('pane-1', { cluster: 'c2', selection: ref })
+    expect(pane().selection).toBeNull()
+    // A gvr reset by the type guard also drops it.
+    update('pane-1', { cluster: 'c1', selection: ref })
+    expect(pane().selection).toEqual(ref)
+    update('pane-1', { gvr: null })
+    expect(pane().selection).toBeNull()
+  })
+})

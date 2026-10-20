@@ -195,7 +195,7 @@ func TestDiscoverAttachesColumns(t *testing.T) {
 			secret = r
 		}
 	}
-	want := []string{"Ready", "Status", "Restarts", "GPUs", "Node"}
+	want := []string{"Ready", "Status", "Restarts", "GPUs", "Node", "QoS", "Controlled By"}
 	if len(pod.Columns) != len(want) {
 		t.Fatalf("pod columns %+v", pod.Columns)
 	}

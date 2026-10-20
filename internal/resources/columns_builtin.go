@@ -67,6 +67,8 @@ var builtinColumns = map[schema.GroupKind][]ColumnDef{
 		}),
 		col("GPUs", tString, podGPUsText),
 		col("Node", tString, field("spec", "nodeName")),
+		col("QoS", tString, field("status", "qosClass")),
+		col("Controlled By", tString, controlledByText),
 	},
 	{Group: "apps", Kind: "Deployment"}: {
 		col("Ready", tString, ratio(workloadReady)),

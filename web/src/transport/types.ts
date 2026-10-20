@@ -114,6 +114,35 @@ export interface Accelerator {
 /** resources.Status* */
 export type RowStatus = 'ok' | 'warn' | 'error' | 'pending'
 
+/** resources.ContainerState: one container of a Pod row (spec §6.5). */
+export interface ContainerState {
+  name: string
+  init: boolean
+  /** A native sidecar init container (restartPolicy: Always). */
+  sidecar?: boolean
+  /** Empty until the kubelet reports the container. */
+  state: 'running' | 'waiting' | 'terminated' | ''
+  ready: boolean
+  reason: string
+  exitCode: number
+  restarts: number
+}
+
+/** resources.OwnerLink: the controller owner reference. */
+export interface OwnerLink {
+  apiVersion: string
+  kind: string
+  name: string
+}
+
+/** core.Usage: current metrics-server usage of one pod. */
+export interface Usage {
+  /** Millicores, e.g. "250m". */
+  cpu: string
+  /** Mi or Gi, e.g. "128Mi". */
+  memory: string
+}
+
 /** stream.Row */
 export interface Row {
   key: string
@@ -129,6 +158,12 @@ export interface Row {
   labels: Record<string, string> | null
   /** Set on Node rows that carry an accelerator only. */
   accelerator?: Accelerator
+  /** Pod rows only: init containers first, in spec order. */
+  containers?: ContainerState[]
+  /** The controller owner reference, when there is one. */
+  owner?: OwnerLink
+  /** Pod rows only: why the row shows the ⚠ marker. */
+  warning?: string
 }
 
 /** stream.Query */
@@ -269,6 +304,8 @@ export interface ApiMethods {
   CloseSession(id: string): Promise<void>
   NodeResources(ref: ObjectRef): Promise<ResourceSummary>
   ClusterSummary(clusterID: string): Promise<ClusterSummary>
+  /** Keyed "namespace/name"; not_found when metrics-server is not installed. */
+  PodMetrics(clusterID: string, namespaces: string[]): Promise<Record<string, Usage> | null>
   Debug(): Promise<DebugInfo>
 }
 
@@ -296,6 +333,7 @@ export const API_METHODS = [
   'CloseSession',
   'NodeResources',
   'ClusterSummary',
+  'PodMetrics',
   'Debug',
 ] as const satisfies readonly ApiMethodName[]
 

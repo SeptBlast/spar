@@ -114,3 +114,87 @@ func TestObjectRefJSONKeysAreCamelCase(t *testing.T) {
 	require.NoError(t, json.Unmarshal(b, &back))
 	require.Equal(t, ref, back)
 }
+
+// podObj builds a Pod from a YAML-ish map tree.
+func podObj(spec, status map[string]any, meta map[string]any) *unstructured.Unstructured {
+	m := map[string]any{"name": "p", "namespace": "ns", "uid": "u1"}
+	for k, v := range meta {
+		m[k] = v
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Pod", "metadata": m, "spec": spec, "status": status,
+	}}
+}
+
+func TestRowContainersInitFirstWithStates(t *testing.T) {
+	always := "Always"
+	pod := podObj(
+		map[string]any{
+			"initContainers": []any{
+				map[string]any{"name": "setup"},
+				map[string]any{"name": "proxy", "restartPolicy": always},
+			},
+			"containers": []any{map[string]any{"name": "app"}, map[string]any{"name": "logger"}, map[string]any{"name": "late"}},
+		},
+		map[string]any{
+			"phase": "Running",
+			// Status order differs from spec order on purpose.
+			"containerStatuses": []any{
+				map[string]any{"name": "logger", "ready": false, "restartCount": int64(4),
+					"state": map[string]any{"terminated": map[string]any{"exitCode": int64(137), "reason": "Error"}}},
+				map[string]any{"name": "app", "ready": true, "restartCount": int64(1),
+					"state": map[string]any{"running": map[string]any{"startedAt": "2026-10-20T00:00:00Z"}}},
+			},
+			"initContainerStatuses": []any{
+				map[string]any{"name": "setup", "ready": false,
+					"state": map[string]any{"terminated": map[string]any{"exitCode": int64(0), "reason": "Completed"}}},
+				map[string]any{"name": "proxy", "ready": true,
+					"state": map[string]any{"running": map[string]any{}}},
+			},
+		}, nil)
+	row := BuildRow("c", pod, nil)
+	require.Equal(t, []resources.ContainerState{
+		{Name: "setup", Init: true, State: "terminated", Reason: "Completed", ExitCode: 0},
+		{Name: "proxy", Init: true, Sidecar: true, State: "running", Ready: true},
+		{Name: "app", State: "running", Ready: true, Restarts: 1},
+		{Name: "logger", State: "terminated", Reason: "Error", ExitCode: 137, Restarts: 4},
+		{Name: "late", State: ""},
+	}, row.Containers)
+	b, _ := json.Marshal(row)
+	require.Contains(t, string(b), `"containers":[{"name":"setup","init":true,"state":"terminated","ready":false,"reason":"Completed","exitCode":0,"restarts":0}`)
+
+	cm := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "x"}}}
+	b, _ = json.Marshal(BuildRow("c", cm, nil))
+	require.NotContains(t, string(b), "containers")
+	require.NotContains(t, string(b), "warning")
+}
+
+func TestPodWarningCrashLoop(t *testing.T) {
+	pod := podObj(
+		map[string]any{"containers": []any{map[string]any{"name": "app"}}},
+		map[string]any{"phase": "Running", "containerStatuses": []any{
+			map[string]any{"name": "app", "restartCount": int64(7),
+				"state":     map[string]any{"waiting": map[string]any{"reason": "CrashLoopBackOff"}},
+				"lastState": map[string]any{"terminated": map[string]any{"reason": "OOMKilled", "exitCode": int64(137)}}},
+		}}, nil)
+	row := BuildRow("c", pod, nil)
+	require.Equal(t, "CrashLoopBackOff: container app", row.Warning)
+	b, _ := json.Marshal(row)
+	require.Contains(t, string(b), `"warning":"CrashLoopBackOff: container app"`)
+}
+
+func TestControlledByOwner(t *testing.T) {
+	pod := podObj(map[string]any{"containers": []any{}}, map[string]any{}, map[string]any{
+		"ownerReferences": []any{
+			map[string]any{"apiVersion": "v1", "kind": "Node", "name": "not-controller", "uid": "x"},
+			map[string]any{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-5d8f", "uid": "y", "controller": true},
+		},
+	})
+	row := BuildRow("c", pod, nil)
+	require.Equal(t, &resources.OwnerLink{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-5d8f"}, row.Owner)
+	b, _ := json.Marshal(row)
+	require.Contains(t, string(b), `"owner":{"apiVersion":"apps/v1","kind":"ReplicaSet","name":"web-5d8f"}`)
+
+	orphan := podObj(map[string]any{}, map[string]any{}, nil)
+	require.Nil(t, BuildRow("c", orphan, nil).Owner)
+}

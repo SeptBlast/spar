@@ -25,16 +25,74 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { GuardedButton } from '@/features/actions/GuardedButton'
 import { formatAge, useNow } from '@/lib/age'
+import { parseQuantity } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
 import { usePane, usePanes } from '@/state/panes'
-import { AGE_COLUMN, cellValue, DEFAULT_SORT, sortKeys, type RowState, type Sort } from '@/state/rows'
-import type { ObjectRef, Row } from '@/transport/types'
+import {
+  AGE_COLUMN,
+  cellValue,
+  DEFAULT_SORT,
+  sortKeys,
+  type ExtraSortKeys,
+  type RowState,
+  type Sort,
+} from '@/state/rows'
+import type { ObjectRef, ResourceType, Row } from '@/transport/types'
+import { ContainerDots } from './cells/ContainerDots'
+import { LinkCell } from './cells/LinkCell'
+import { WarningCell } from './cells/WarningCell'
+import { kindTarget, openNamespace, openObject } from './links'
+import { isPodsGVR, type PodMetrics } from './usePodMetrics'
 
 const features = tableFeatures({ rowSortingFeature, columnVisibilityFeature, rowSelectionFeature })
 const helper = createColumnHelper<typeof features, Row>()
 
 const SELECT_COLUMN = '__select'
+const WARNING_COLUMN = '__warning'
+const CPU_COLUMN = 'CPU'
+const MEMORY_COLUMN = 'Memory'
+const CONTAINERS_COLUMN = 'Containers'
 const ROW_HEIGHT = 28
+
+/**
+ * Pod table column order (spec §6.5): ☐, Name, ⚠, Namespace, CPU, Memory,
+ * Containers, Restarts, Controlled By, Node, QoS, Age, Status. GPUs (spec
+ * §4.9) sits with the usage columns; Ready duplicates the circles and is
+ * hidden by default. Columns not listed keep their order at the end.
+ */
+const POD_ORDER = [
+  SELECT_COLUMN,
+  'Name',
+  WARNING_COLUMN,
+  'Namespace',
+  CPU_COLUMN,
+  MEMORY_COLUMN,
+  'GPUs',
+  CONTAINERS_COLUMN,
+  'Restarts',
+  'Controlled By',
+  'Node',
+  'QoS',
+  AGE_COLUMN,
+  'Status',
+]
+const POD_DEFAULT_HIDDEN = ['Ready']
+const NO_HIDDEN: string[] = []
+
+/** Menu labels of columns whose id is not their name. */
+const COLUMN_LABEL: Record<string, string> = { [AGE_COLUMN]: 'Age', [WARNING_COLUMN]: 'Warning' }
+
+const FIXED_WIDTH: Record<string, string> = {
+  [SELECT_COLUMN]: '32px',
+  [WARNING_COLUMN]: '28px',
+  [AGE_COLUMN]: '64px',
+  [CPU_COLUMN]: '72px',
+  [MEMORY_COLUMN]: '80px',
+}
+
+function metricsKey(r: Row): string {
+  return `${r.namespace}/${r.name}`
+}
 
 /** Status stripe colours (spec §6: colour-coded, readable in both themes). */
 const STATUS_STRIPE: Record<string, string> = {
@@ -67,6 +125,13 @@ interface ResourceTableProps {
    * has no bulk delete button.
    */
   onDeleteSelected?(refs: ObjectRef[]): void
+  /**
+   * The cluster's resource types, to resolve Controlled By links; null or
+   * undefined while unknown (well-known kinds still link).
+   */
+  types?: ResourceType[] | null
+  /** Pod usage from metrics-server (Pods table only). */
+  metrics?: PodMetrics
 }
 
 /**
@@ -75,19 +140,35 @@ interface ResourceTableProps {
  * row, an Age column on one shared 1s clock, and a checkbox column for
  * multi-select with a bulk delete. Rows are keyed by row.key.
  */
-export function ResourceTable({ paneId, state, loading = false, onSelect, readOnly = false, onDeleteSelected }: ResourceTableProps) {
+export function ResourceTable({
+  paneId,
+  state,
+  loading = false,
+  onSelect,
+  readOnly = false,
+  onDeleteSelected,
+  types,
+  metrics,
+}: ResourceTableProps) {
   const pane = usePane(paneId)
   const update = usePanes((s) => s.update)
   const gvr = pane?.gvr ?? null
+  const pods = isPodsGVR(gvr)
+  const usage = metrics?.usage ?? null
   // Sort and column visibility are controlled by the pane (persisted by the
   // workspace); row selection is local and resets with the table's key.
   const paneSort = pane?.sort ?? null
   const hidden = pane?.hiddenColumns
+  const shown = pane?.shownColumns
+  // Columns hidden for this type unless the user turned them on.
+  const defaultHidden = pods ? POD_DEFAULT_HIDDEN : NO_HIDDEN
   const sorting = useMemo<SortingState>(() => (paneSort ? [{ id: paneSort.column, desc: paneSort.desc }] : []), [paneSort])
-  const columnVisibility = useMemo<ColumnVisibilityState>(
-    () => Object.fromEntries((hidden ?? []).map((c) => [c, false])),
-    [hidden],
-  )
+  const columnVisibility = useMemo<ColumnVisibilityState>(() => {
+    const v: ColumnVisibilityState = {}
+    for (const c of defaultHidden) if (!(shown ?? []).includes(c)) v[c] = false
+    for (const c of hidden ?? []) v[c] = false
+    return v
+  }, [hidden, shown, defaultHidden])
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
 
   // Rows removed on the server leave the selection, so a recreated object
@@ -106,20 +187,34 @@ export function ResourceTable({ paneId, state, loading = false, onSelect, readOn
   }
   const setColumnVisibility = (u: Updater<ColumnVisibilityState>) => {
     const next = typeof u === 'function' ? u(columnVisibility) : u
-    update(paneId, { hiddenColumns: Object.keys(next).filter((k) => next[k] === false) })
+    update(paneId, {
+      hiddenColumns: Object.keys(next).filter((k) => next[k] === false && !defaultHidden.includes(k)),
+      shownColumns: defaultHidden.filter((k) => next[k] === true),
+    })
   }
+
+  // Client-side columns sort numerically (quantities parsed, not compared as text).
+  const extraSort = useMemo<ExtraSortKeys>(
+    () => ({
+      [CPU_COLUMN]: (r) => parseQuantity(usage?.[metricsKey(r)]?.cpu ?? ''),
+      [MEMORY_COLUMN]: (r) => parseQuantity(usage?.[metricsKey(r)]?.memory ?? ''),
+      [WARNING_COLUMN]: (r) => (r.warning ? 1 : 0),
+      [CONTAINERS_COLUMN]: (r) => r.containers?.length ?? 0,
+    }),
+    [usage],
+  )
 
   const data = useMemo(() => {
     const sort = toSort(sorting)
     // state.order is already sorted by DEFAULT_SORT.
-    const keys = sort === DEFAULT_SORT ? state.order : sortKeys(state, sort)
+    const keys = sort === DEFAULT_SORT ? state.order : sortKeys(state, sort, pods ? extraSort : undefined)
     const rows: Row[] = []
     for (const k of keys) {
       const r = state.byKey.get(k)
       if (r) rows.push(r)
     }
     return rows
-  }, [state, sorting])
+  }, [state, sorting, pods, extraSort])
 
   const columns = useMemo<ColumnDef<typeof features, Row, unknown>[]>(() => {
     const cols = state.columns
@@ -152,12 +247,42 @@ export function ResourceTable({ paneId, state, loading = false, onSelect, readOn
         ),
       }) as ColumnDef<typeof features, Row, unknown>,
     ]
+    const link = (name: string, i: number): ColumnDef<typeof features, Row, unknown>['cell'] | undefined => {
+      if (!pods) return undefined
+      if (name === 'Namespace')
+        return ({ row }) => (
+          <LinkCell text={row.original.namespace} onOpen={() => openNamespace(paneId, row.original.namespace)} />
+        )
+      if (name === 'Node') {
+        const node = kindTarget(types, 'v1', 'Node')
+        return ({ row }) => {
+          const r = row.original
+          const text = cellValue(r, cols, i)
+          return <LinkCell text={text} onOpen={node ? () => openObject(paneId, r.cluster, node, '', text) : undefined} />
+        }
+      }
+      if (name === 'Controlled By')
+        return ({ row }) => {
+          const r = row.original
+          const o = r.owner
+          const target = o ? kindTarget(types, o.apiVersion, o.kind) : null
+          return (
+            <LinkCell
+              text={cellValue(r, cols, i)}
+              onOpen={o && target ? () => openObject(paneId, r.cluster, target, r.namespace, o.name) : undefined}
+            />
+          )
+        }
+      return undefined
+    }
     cols.forEach((c, i) => {
+      const cell = link(c.name, i)
       defs.push(
         helper.accessor((r: Row) => cellValue(r, cols, i), {
           id: c.name,
           header: c.name,
           enableHiding: i !== 0,
+          ...(cell ? { cell } : {}),
         }) as ColumnDef<typeof features, Row, unknown>,
       )
     })
@@ -170,8 +295,39 @@ export function ResourceTable({ paneId, state, loading = false, onSelect, readOn
         }) as ColumnDef<typeof features, Row, unknown>,
       )
     }
+    if (pods && cols.length > 0) {
+      defs.push(
+        helper.accessor((r: Row) => r.warning ?? '', {
+          id: WARNING_COLUMN,
+          header: () => <span aria-label="Warning">⚠</span>,
+          cell: ({ row }) => <WarningCell warning={row.original.warning} />,
+        }) as ColumnDef<typeof features, Row, unknown>,
+        helper.accessor((r: Row) => usage?.[metricsKey(r)]?.cpu ?? '', {
+          id: CPU_COLUMN,
+          header: CPU_COLUMN,
+        }) as ColumnDef<typeof features, Row, unknown>,
+        helper.accessor((r: Row) => usage?.[metricsKey(r)]?.memory ?? '', {
+          id: MEMORY_COLUMN,
+          header: MEMORY_COLUMN,
+        }) as ColumnDef<typeof features, Row, unknown>,
+        helper.accessor((r: Row) => String(r.containers?.length ?? 0), {
+          id: CONTAINERS_COLUMN,
+          header: CONTAINERS_COLUMN,
+          cell: ({ row }) => <ContainerDots containers={row.original.containers} />,
+        }) as ColumnDef<typeof features, Row, unknown>,
+      )
+      const rank = (id: string) => {
+        const k = POD_ORDER.indexOf(id)
+        return k < 0 ? POD_ORDER.length : k
+      }
+      // Stable: unlisted columns keep their relative order at the end.
+      return defs
+        .map((d, k) => ({ d, k }))
+        .sort((a, b) => rank(a.d.id ?? '') - rank(b.d.id ?? '') || a.k - b.k)
+        .map((x) => x.d)
+    }
     return defs
-  }, [state.columns])
+  }, [state.columns, pods, paneId, types, usage])
 
   const table = useTable({
     features,
@@ -199,7 +355,7 @@ export function ResourceTable({ paneId, state, loading = false, onSelect, readOn
 
   const visibleLeaf = table.getVisibleLeafColumns()
   const template = visibleLeaf
-    .map((c) => (c.id === SELECT_COLUMN ? '32px' : c.id === AGE_COLUMN ? '64px' : c.id === 'Name' ? 'minmax(200px,2fr)' : 'minmax(80px,1fr)'))
+    .map((c) => FIXED_WIDTH[c.id] ?? (c.id === 'Name' ? 'minmax(200px,2fr)' : 'minmax(80px,1fr)'))
     .join(' ')
 
   const select = (r: Row) => {
@@ -234,6 +390,13 @@ export function ResourceTable({ paneId, state, loading = false, onSelect, readOn
             {selectedCount > 0 && ` · ${selectedCount} selected`}
           </span>
         )}
+        {pods && metrics?.error && (
+          <span data-testid="metrics-notice" className="truncate text-status-warn" title={metrics.error.message}>
+            {metrics.error.code === 'not_found'
+              ? 'metrics-server is not installed: CPU and Memory are empty'
+              : `CPU and Memory unavailable: ${metrics.error.message}`}
+          </span>
+        )}
         {onDeleteSelected && selectedCount > 0 && (
           <GuardedButton
             variant="ghost"
@@ -266,7 +429,7 @@ export function ResourceTable({ paneId, state, loading = false, onSelect, readOn
                   onCheckedChange={(v) => c.toggleVisibility(Boolean(v))}
                   onSelect={(e) => e.preventDefault()}
                 >
-                  {c.id === AGE_COLUMN ? 'Age' : c.id}
+                  {COLUMN_LABEL[c.id] ?? c.id}
                 </DropdownMenuCheckboxItem>
               ))}
           </DropdownMenuContent>

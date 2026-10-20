@@ -39,7 +39,16 @@ type Row struct {
 	Labels          map[string]string `json:"labels"`
 	// Accelerator is set for Node rows that carry an accelerator only.
 	Accelerator *resources.Accelerator `json:"accelerator,omitempty"`
+	// Containers is set for Pod rows only: init containers first, in spec order.
+	Containers []resources.ContainerState `json:"containers,omitempty"`
+	// Owner is the controller owner reference, when there is one.
+	Owner *resources.OwnerLink `json:"owner,omitempty"`
+	// Warning is why a Pod row shows the ⚠ marker ("" for none).
+	Warning string `json:"warning,omitempty"`
 }
+
+// now is the clock pod warnings are judged against; tests pin it.
+var now = time.Now
 
 // BuildRow converts obj into a Row for the given cluster. obj may be a
 // *unstructured.Unstructured or a *metav1.PartialObjectMetadata (converted to
@@ -76,8 +85,15 @@ func BuildRow(cluster string, obj runtime.Object, cols []resources.ColumnDef) Ro
 		row.Cells = append(row.Cells, c.Value(u))
 	}
 	row.Status = resources.Status(u)
-	if u.GetKind() == "Node" && u.GroupVersionKind().Group == "" {
-		row.Accelerator = resources.NodeAccelerator(u)
+	row.Owner = resources.ControllerOwner(u)
+	if u.GroupVersionKind().Group == "" {
+		switch u.GetKind() {
+		case "Node":
+			row.Accelerator = resources.NodeAccelerator(u)
+		case "Pod":
+			row.Containers = resources.PodContainers(u)
+			row.Warning = resources.PodWarning(u, now())
+		}
 	}
 	return row
 }

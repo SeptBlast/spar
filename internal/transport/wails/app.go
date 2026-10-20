@@ -281,6 +281,13 @@ func (a *App) ClusterSummary(clusterID string) (core.ClusterSummary, error) {
 	})
 }
 
+// PodMetrics binds core.API.PodMetrics.
+func (a *App) PodMetrics(clusterID string, namespaces []string) (map[string]core.Usage, error) {
+	return call1(a, func(ctx context.Context, api core.API) (map[string]core.Usage, error) {
+		return api.PodMetrics(ctx, clusterID, namespaces)
+	})
+}
+
 // Debug binds core.API.Debug.
 func (a *App) Debug() (core.DebugInfo, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.DebugInfo, error) { return api.Debug(ctx) })

@@ -38,6 +38,7 @@ type API interface {
 	CloseSession(ctx context.Context, id string) error
 	NodeResources(ctx context.Context, ref stream.ObjectRef) (ResourceSummary, error)
 	ClusterSummary(ctx context.Context, clusterID string) (ClusterSummary, error)
+	PodMetrics(ctx context.Context, clusterID string, namespaces []string) (map[string]Usage, error)
 	Debug(ctx context.Context) (DebugInfo, error)
 }
 

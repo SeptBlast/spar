@@ -59,7 +59,8 @@ describe('ResourceTable', () => {
     expect(firstCellTexts()).toEqual(['pod-00001', 'pod-00002', 'pod-00003'])
 
     await userEvent.click(screen.getByRole('button', { name: /Restarts/ }))
-    const restarts = () => bodyRows().map((r) => within(r).getAllByRole('cell')[3].textContent)
+    const col = screen.getAllByRole('columnheader').findIndex((h) => /Restarts/.test(h.textContent ?? ''))
+    const restarts = () => bodyRows().map((r) => within(r).getAllByRole('cell')[col].textContent)
     expect(restarts()).toEqual(['9', '10', '100'])
     expect(screen.getByRole('columnheader', { name: /Restarts/ })).toHaveAttribute('aria-sort', 'ascending')
 

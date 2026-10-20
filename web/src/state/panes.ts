@@ -31,6 +31,11 @@ export type Pane = {
   sort: Sort | null
   hiddenColumns: string[]
   /**
+   * Columns hidden by default for the resource type (the Pod table's Ready
+   * and GPUs, spec §6.5) that the user turned on. Resets with the type.
+   */
+  shownColumns: string[]
+  /**
    * A locked pane keeps its cluster when the user activates another one in
    * the catalog or hotbar. Task 26 sets it; absent means unlocked.
    */
@@ -52,6 +57,20 @@ export interface PanesState {
   update(id: string, patch: Partial<Omit<Pane, 'id'>>): void
   /** Expand or collapse one navigation-tree folder of a cluster. */
   setNavExpanded(cluster: string, nodeId: string, open: boolean): void
+  /** Back/forward stacks per pane id (in memory, not persisted). */
+  history: Record<string, PaneHistory | undefined>
+  /**
+   * Navigate a pane (links, spec §6.5): like update, but the current
+   * location is pushed on the back stack (at most HISTORY_LIMIT) and the
+   * forward stack is dropped.
+   */
+  navigate(id: string, patch: Partial<Omit<Pane, 'id'>>): void
+  /** Go back one location (⌘[); a no-op with no back history. */
+  back(id: string): void
+  /** Go forward one location (⌘]); a no-op with no forward history. */
+  forward(id: string): void
+  canGoBack(id: string): boolean
+  canGoForward(id: string): boolean
 }
 
 export const FIRST_PANE = 'pane-1'
@@ -68,12 +87,35 @@ export function newPane(id: string): Pane {
     selection: null,
     sort: null,
     hiddenColumns: [],
+    shownColumns: [],
   }
 }
 
+/** The most back (and forward) history entries a pane keeps. */
+export const HISTORY_LIMIT = 50
+
+/** A pane's location: everything history restores (all but id and lock). */
+export type PaneLocation = Omit<Pane, 'id' | 'locked'>
+
+/** Back and forward stacks of one pane, most recent last. */
+export interface PaneHistory {
+  back: PaneLocation[]
+  forward: PaneLocation[]
+}
+
 /** The data part of a fresh store: one empty, focused pane. */
-export function initialPanesState(): Pick<PanesState, 'panes' | 'focused' | 'navExpanded'> {
-  return { panes: [newPane(FIRST_PANE)], focused: FIRST_PANE, navExpanded: {} }
+export function initialPanesState(): Pick<PanesState, 'panes' | 'focused' | 'navExpanded' | 'history'> {
+  return { panes: [newPane(FIRST_PANE)], focused: FIRST_PANE, navExpanded: {}, history: {} }
+}
+
+function location(p: Pane): PaneLocation {
+  const { id: _id, locked: _locked, ...loc } = p
+  return loc
+}
+
+function push(stack: PaneLocation[], loc: PaneLocation): PaneLocation[] {
+  const next = [...stack, loc]
+  return next.length > HISTORY_LIMIT ? next.slice(next.length - HISTORY_LIMIT) : next
 }
 
 function sameGVR(a: GVR | null, b: GVR | null): boolean {
@@ -87,15 +129,59 @@ function patchPane(p: Pane, patch: Partial<Omit<Pane, 'id'>>): Pane {
   if (typeChanged) {
     if (!('sort' in patch)) next.sort = null
     if (!('hiddenColumns' in patch)) next.hiddenColumns = []
+    if (!('shownColumns' in patch)) next.shownColumns = []
     if (!('selection' in patch)) next.selection = null
   }
+  // A selection always belongs to the pane's cluster.
+  if (next.selection && next.cluster && next.selection.cluster !== next.cluster) next.selection = null
   return next
 }
 
-export const usePanes = create<PanesState>()((set) => ({
+export const usePanes = create<PanesState>()((set, get) => ({
   ...initialPanesState(),
   update(id, patch) {
     set((s) => ({ panes: s.panes.map((p) => (p.id === id ? patchPane(p, patch) : p)) }))
+  },
+  navigate(id, patch) {
+    set((s) => {
+      const cur = s.panes.find((p) => p.id === id)
+      if (!cur) return {}
+      const h = s.history[id] ?? { back: [], forward: [] }
+      return {
+        panes: s.panes.map((p) => (p.id === id ? patchPane(p, patch) : p)),
+        history: { ...s.history, [id]: { back: push(h.back, location(cur)), forward: [] } },
+      }
+    })
+  },
+  back(id) {
+    set((s) => {
+      const cur = s.panes.find((p) => p.id === id)
+      const h = s.history[id]
+      if (!cur || !h || h.back.length === 0) return {}
+      const to = h.back[h.back.length - 1]
+      return {
+        panes: s.panes.map((p) => (p.id === id ? { ...p, ...to } : p)),
+        history: { ...s.history, [id]: { back: h.back.slice(0, -1), forward: push(h.forward, location(cur)) } },
+      }
+    })
+  },
+  forward(id) {
+    set((s) => {
+      const cur = s.panes.find((p) => p.id === id)
+      const h = s.history[id]
+      if (!cur || !h || h.forward.length === 0) return {}
+      const to = h.forward[h.forward.length - 1]
+      return {
+        panes: s.panes.map((p) => (p.id === id ? { ...p, ...to } : p)),
+        history: { ...s.history, [id]: { back: push(h.back, location(cur)), forward: h.forward.slice(0, -1) } },
+      }
+    })
+  },
+  canGoBack(id) {
+    return (get().history[id]?.back.length ?? 0) > 0
+  },
+  canGoForward(id) {
+    return (get().history[id]?.forward.length ?? 0) > 0
   },
   setNavExpanded(cluster, nodeId, open) {
     set((s) => {

@@ -1,5 +1,6 @@
 import { PanelBottom, PanelRight } from 'lucide-react'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { usePaneHistoryKeys } from '@/app/usePaneHistoryKeys'
 import { Workspace } from '@/app/Workspace'
 import { Button } from '@/components/ui/button'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
@@ -51,6 +52,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   const { production } = useClusterGuards(usePaneCluster(focusedPane))
   usePanesFollowCatalog(clusters)
   usePaneTypeGuard(focusedPane)
+  usePaneHistoryKeys()
   const refreshNav = useRefreshNav()
 
   return (

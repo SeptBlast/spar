@@ -106,6 +106,19 @@ func (s *stubDiscovery) ServerPreferredResources() ([]*metav1.APIResourceList, e
 	return s.lists, nil
 }
 
+// ServerResourcesForGroupVersion serves one list from lists, or a 404 like
+// the real discovery client for a group version that is not served.
+func (s *stubDiscovery) ServerResourcesForGroupVersion(gv string) (*metav1.APIResourceList, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.lists {
+		if l.GroupVersion == gv {
+			return l, nil
+		}
+	}
+	return nil, apierrors.NewNotFound(schema.GroupResource{}, gv)
+}
+
 func (s *stubDiscovery) add(l *metav1.APIResourceList) {
 	s.mu.Lock()
 	s.lists = append(s.lists, l)
@@ -138,6 +151,7 @@ func newFakeCluster(t *testing.T, id string, objs ...runtime.Object) *fakeCluste
 			podGVR.ToSchema():    "PodList",
 			crdGVR.ToSchema():    "CustomResourceDefinitionList",
 			widgetGVR.ToSchema(): "WidgetList",
+			podMetricsGVR:        "PodMetricsList",
 		}, objs...)
 	kube := kubefake.NewClientset()
 	kube.PrependReactor("create", "selfsubjectaccessreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {

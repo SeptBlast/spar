@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useClusterStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { HEALTH_DOT_CLASS, shortName, STATE_LABEL } from '@/features/clusters/health'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
+import { useDiscovery } from '@/features/nav/discovery'
 import { ApplicationsView } from '@/features/nav/ApplicationsView'
 import { ClusterOverview } from '@/features/overview/ClusterOverview'
 import { Filters } from '@/features/resources/Filters'
 import { ResourceTable } from '@/features/resources/ResourceTable'
+import { usePodMetrics } from '@/features/resources/usePodMetrics'
 import { usePaneCluster, usePaneSubscription } from '@/features/resources/useSubscription'
 import { cn } from '@/lib/utils'
 import { usePane, usePanes } from '@/state/panes'
@@ -85,7 +88,7 @@ export function PaneView({ paneId }: { paneId: string }) {
             </span>
           </Centered>
         ) : (
-          <ResourceTable
+          <PaneTable
             // A new resource type or cluster is a new table: row selection
             // and scroll position start fresh (sort/columns reset in the pane).
             key={`${cluster}|${pane.gvr.group}/${pane.gvr.version}/${pane.gvr.resource}`}
@@ -108,6 +111,7 @@ export function PaneView({ paneId }: { paneId: string }) {
           info?.tags.production && 'border-t-2 border-t-production',
         )}
       >
+        <HistoryButtons paneId={paneId} />
         {info ? (
           <>
             <span aria-hidden className={cn('size-2 rounded-full', HEALTH_DOT_CLASS[info.state])} />
@@ -135,6 +139,46 @@ export function PaneView({ paneId }: { paneId: string }) {
         />
       )}
     </section>
+  )
+}
+
+/**
+ * PaneTable is the pane's live table plus what only a mounted table needs:
+ * the cluster's types (Controlled By links) and, for Pods, metrics-server
+ * usage polled while it is shown.
+ */
+function PaneTable(props: Omit<ComponentProps<typeof ResourceTable>, 'types' | 'metrics'>) {
+  const cluster = usePaneCluster(props.paneId)
+  const usable = useClusterUsable(cluster)
+  const discovery = useDiscovery(cluster, usable)
+  const metrics = usePodMetrics(props.paneId)
+  return <ResourceTable {...props} types={discovery?.types} metrics={metrics} />
+}
+
+/** Back (⌘[) and forward (⌘]) through the pane's link history. */
+function HistoryButtons({ paneId }: { paneId: string }) {
+  const canBack = usePanes((s) => (s.history[paneId]?.back.length ?? 0) > 0)
+  const canForward = usePanes((s) => (s.history[paneId]?.forward.length ?? 0) > 0)
+  const back = usePanes((s) => s.back)
+  const forward = usePanes((s) => s.forward)
+  if (!canBack && !canForward) return null
+  return (
+    <span className="-ml-1 flex">
+      <Button variant="ghost" size="icon" className="size-6" aria-label="Back" title="Back (⌘[)" disabled={!canBack} onClick={() => back(paneId)}>
+        <ChevronLeft />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-6"
+        aria-label="Forward"
+        title="Forward (⌘])"
+        disabled={!canForward}
+        onClick={() => forward(paneId)}
+      >
+        <ChevronRight />
+      </Button>
+    </span>
   )
 }
 

@@ -55,10 +55,23 @@ function cmpNum(a: number, b: number): number {
 
 type Cmp = (a: Row, b: Row) => number
 
+/**
+ * Client-side columns (CPU, Memory, ⚠…) sort by a numeric key per row;
+ * NaN sorts first, like an empty cell.
+ */
+export type ExtraSortKeys = Record<string, (r: Row) => number>
+
+function finite(n: number): number {
+  return Number.isNaN(n) ? Number.NEGATIVE_INFINITY : n
+}
+
 /** comparator builds an ascending-or-descending row comparator for a sort key. */
-export function comparator(columns: ColumnHeader[], sort: Sort): Cmp {
+export function comparator(columns: ColumnHeader[], sort: Sort, extra?: ExtraSortKeys): Cmp {
   let base: Cmp
-  if (sort.column === AGE_COLUMN) {
+  const key = extra?.[sort.column]
+  if (key) {
+    base = (a, b) => cmpNum(finite(key(a)), finite(key(b)))
+  } else if (sort.column === AGE_COLUMN) {
     // Youngest first: ascending age is descending creation time.
     base = (a, b) => cmpNum(time(b.createdAt), time(a.createdAt))
   } else {
@@ -84,8 +97,8 @@ export function comparator(columns: ColumnHeader[], sort: Sort): Cmp {
 }
 
 /** sortKeys returns the row keys of `s` ordered by `sort`. */
-export function sortKeys(s: RowState, sort: Sort): string[] {
-  const cmp = comparator(s.columns, sort)
+export function sortKeys(s: RowState, sort: Sort, extra?: ExtraSortKeys): string[] {
+  const cmp = comparator(s.columns, sort, extra)
   const rows = [...s.byKey.values()].sort(cmp)
   return rows.map((r) => r.key)
 }

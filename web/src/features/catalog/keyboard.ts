@@ -27,3 +27,14 @@ export function hotbarSlot(e: KeyboardEvent): number | null {
   const m = /^Digit([1-9])$/.exec(e.code)
   return m ? Number(m[1]) : null
 }
+
+/**
+ * historyChord returns 'back' for ⌘[ and 'forward' for ⌘] (Ctrl off macOS;
+ * the other primary modifier is accepted too), else null.
+ */
+export function historyChord(e: KeyboardEvent): 'back' | 'forward' | null {
+  if (e.metaKey === e.ctrlKey || e.altKey || e.shiftKey) return null
+  if (e.code === 'BracketLeft' || e.key === '[') return 'back'
+  if (e.code === 'BracketRight' || e.key === ']') return 'forward'
+  return null
+}
