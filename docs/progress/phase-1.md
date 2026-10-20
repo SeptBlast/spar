@@ -2,11 +2,11 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-10-20 21:11 IST
+- Last updated: 2026-10-21 01:02 IST
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-20, 24, 27, 28 and 28b (mid-session 401 stops informers; credential plugins never re-run unattended) are done (23 of 33 plan tasks). Task 29 (navigation tree) is in progress. Draft PR: https://github.com/SeptBlast/spar/pull/1
+Progress: Tasks 1-20, 24, 27, 28, 28b and 29 are done (24 of 33 plan tasks). Task 30 (Pod table: container circles, QoS, links, metrics-server) is in progress. Draft PR: https://github.com/SeptBlast/spar/pull/1
 
 ## 1. Status
 
@@ -40,7 +40,7 @@ Progress: Tasks 1-20, 24, 27, 28 and 28b (mid-session 401 stops informers; crede
 | 26 | Multiple live contexts (split panes, compare, cross-cluster diff) | not started | - | - |
 | 27 | Cold-sync performance on real clusters | done | a0efbdb | clean. Root cause: WatchList initial sync is uncompressed (48 MB vs 6 MB gzip LIST). prod-01 cold pods 24.6s → 4.3s |
 | 28 | Cluster catalog tree and hotbar | done | 2342fdf, 4b046e8 | 1 fix round (Critical: background retry re-ran SSO credential plugins; implicit connects removed; ⌥⌘1–9 hotbar; keyboard-accessible tree) |
-| 29 | Per-cluster navigation tree (incl. Applications, Device Resources) | not started | - | - |
+| 29 | Per-cluster navigation tree (incl. Applications, Device Resources) | done | 6ff8d0b, 825d04d | 1 fix round (panes follow explicit activations only; incremental Applications grouping; discovery retry) |
 | 30 | Pod table: container circles, QoS, links, metrics-server usage | not started | - | - |
 | 31 | Rich Pod detail | not started | - | - |
 | 32 | Resizable columns, detail panel, dock | not started | - | - |
