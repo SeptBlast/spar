@@ -30,6 +30,11 @@ export type Pane = {
   selection: ObjectRef | null
   sort: Sort | null
   hiddenColumns: string[]
+  /**
+   * A locked pane keeps its cluster when the user activates another one in
+   * the catalog or hotbar. Task 26 sets it; absent means unlocked.
+   */
+  locked?: boolean
 }
 
 export interface PanesState {

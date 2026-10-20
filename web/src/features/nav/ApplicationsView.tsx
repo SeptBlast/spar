@@ -1,16 +1,11 @@
-import { useMemo } from 'react'
+import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react'
 import { usePaneCluster, useSubscription } from '@/features/resources/useSubscription'
-import { cn } from '@/lib/utils'
 import { usePanes } from '@/state/panes'
 import type { Query } from '@/transport/types'
-import { groupApplications, OTHER_APP, workloadsOf, type AppResource, type Workload } from './applications'
+import { AppGroupCard } from './AppGroupCard'
+import { createGrouper, workloadsOf, type AppResource, type Workload } from './applications'
 
-const HEALTH_DOT: Record<string, string> = {
-  ok: 'bg-status-ok',
-  warn: 'bg-status-warn',
-  error: 'bg-status-error',
-  pending: 'bg-status-pending',
-}
+const Group = memo(AppGroupCard)
 
 function useWorkloads(cluster: string | null, resource: AppResource) {
   const q = useMemo<Query | null>(
@@ -36,6 +31,10 @@ function useWorkloads(cluster: string | null, resource: AppResource) {
  * is open); useSubscription unsubscribes on leave and never subscribes to
  * a cluster that is not usable. A kind the cluster does not serve is
  * reported and skipped.
+ *
+ * Updates are incremental: grouping runs on a deferred copy of the rows
+ * (urgent input stays responsive under delta bursts), reuses unchanged
+ * groups from the previous pass, and each group is a memoised component.
  */
 export function ApplicationsView({ paneId }: { paneId: string }) {
   const cluster = usePaneCluster(paneId)
@@ -45,34 +44,35 @@ export function ApplicationsView({ paneId }: { paneId: string }) {
   const ds = useWorkloads(cluster, 'daemonsets')
   const subs = [d, st, ds]
 
-  // A kind that failed to list (e.g. not served) is skipped and reported.
-  const groups = useMemo(
-    () =>
-      groupApplications([
-        ...workloadsOf('deployments', d.state, d.error),
-        ...workloadsOf('statefulsets', st.state, st.error),
-        ...workloadsOf('daemonsets', ds.state, ds.error),
-      ]),
+  const input = useMemo(
+    () => [
+      ...workloadsOf('deployments', d.state, d.error),
+      ...workloadsOf('statefulsets', st.state, st.error),
+      ...workloadsOf('daemonsets', ds.state, ds.error),
+    ],
     [d.state, d.error, st.state, st.error, ds.state, ds.error],
   )
+  const deferred = useDeferredValue(input)
+  // Reuses the previous pass's groups, so unchanged groups keep their identity.
+  const [grouper] = useState(createGrouper)
+  const groups = useMemo(() => grouper(deferred), [grouper, deferred])
 
-  const loading = subs.some((s) => s.loading)
+  // The deferred grouping lags the rows briefly; never call that "empty".
+  const loading = subs.some((s) => s.loading) || deferred !== input
   const errors = subs.flatMap((s) => (s.error ? [s.error.message] : []))
 
-  const open = (wl: Workload) => {
-    if (!cluster) return
-    update(paneId, {
-      cluster,
-      view: 'resources',
-      gvr: wl.gvr,
-      selection: {
+  const open = useCallback(
+    (wl: Workload) => {
+      if (!cluster) return
+      update(paneId, {
         cluster,
+        view: 'resources',
         gvr: wl.gvr,
-        namespace: wl.row.namespace,
-        name: wl.row.name,
-      },
-    })
-  }
+        selection: { cluster, gvr: wl.gvr, namespace: wl.row.namespace, name: wl.row.name },
+      })
+    },
+    [cluster, paneId, update],
+  )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -92,38 +92,7 @@ export function ApplicationsView({ paneId }: { paneId: string }) {
       ) : (
         <ul aria-label="Applications" className="flex flex-col gap-3 p-3">
           {groups.map((g) => (
-            <li
-              key={g.name}
-              aria-label={`${g.name} application, ${g.health}`}
-              data-health={g.health}
-              className="rounded-md border"
-            >
-              <div className="flex items-center gap-2 border-b px-3 py-1.5">
-                <span aria-hidden className={cn('size-2 rounded-full', HEALTH_DOT[g.health])} />
-                <h3 className={cn('text-sm font-medium', g.name === OTHER_APP && 'text-muted-foreground')}>{g.name}</h3>
-                <span className="ml-auto text-xs text-muted-foreground tabular-nums">{g.workloads.length}</span>
-              </div>
-              <ul>
-                {g.workloads.map((wl) => (
-                  <li key={wl.row.key}>
-                    <button
-                      type="button"
-                      onClick={() => open(wl)}
-                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-accent"
-                    >
-                      <span
-                        aria-hidden
-                        className={cn('size-1.5 shrink-0 rounded-full', HEALTH_DOT[wl.row.status] ?? 'bg-status-idle')}
-                      />
-                      <span className="truncate">{wl.row.name}</span>
-                      <span className="ml-auto shrink-0 text-muted-foreground">
-                        {wl.kind} · {wl.row.namespace}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </li>
+            <Group key={g.key} group={g} onOpen={open} />
           ))}
         </ul>
       )}

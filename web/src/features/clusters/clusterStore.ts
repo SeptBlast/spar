@@ -27,6 +27,12 @@ export interface ClusterStoreState {
   hotbarError: SparError | null
   /** Clusters expanded in the catalog tree. Collapsing does not disconnect. */
   expanded: string[]
+  /**
+   * The last explicit activation (a catalog or hotbar click, or a hotbar
+   * chord), with a sequence number so repeats are distinct. Panes follow
+   * these, never plain focus changes (background connects, sync).
+   */
+  activation: { id: string; seq: number } | null
 
   /**
    * Subscribe to cluster-state events, then load. Returns an unsubscribe.
@@ -36,7 +42,7 @@ export interface ClusterStoreState {
   start(): Promise<() => void>
   /** Reload from ListClusters. */
   refresh(): Promise<void>
-  /** Plain click: connect, add to the live set and focus. */
+  /** Plain click: connect, add to the live set and focus; records an activation. */
   activate(id: string): Promise<void>
   /**
    * Connect and add to the live set. `focus: false` keeps the current view;
@@ -127,6 +133,7 @@ export function createClusterStore(transport: Transport): ClusterStore {
       hotbar: [],
       hotbarError: null,
       expanded: [],
+      activation: null,
 
       async start() {
         const off = transport.onEvent((ev) => {
@@ -190,6 +197,7 @@ export function createClusterStore(transport: Transport): ClusterStore {
       },
 
       async activate(id) {
+        set((s) => ({ activation: { id, seq: (s.activation?.seq ?? 0) + 1 } }))
         await get().connect(id, { focus: true })
       },
 

@@ -6,6 +6,7 @@ import { ClusterTree } from '@/features/catalog/ClusterTree'
 import { usePanes } from '@/state/panes'
 import { clusterInfo, renderWithSpar } from '@/test/spar'
 import type { ResourceType } from '@/transport/types'
+import { useRefreshNav } from './discovery'
 import { NavTree } from './NavTree'
 
 function rt(group: string, resource: string, kind: string, category: string): ResourceType {
@@ -97,16 +98,19 @@ describe('NavTree', () => {
     expect(t.calls.some((c) => c[0] === 'ListResourceTypes' || c[0] === 'ConnectCluster')).toBe(false)
   })
 
-  it('reports a ListResourceTypes failure inline', async () => {
-    await renderWithSpar(inTree(), {
+  it('reports a ListResourceTypes failure inline and Retry reloads it', async () => {
+    let fail = true
+    const { t } = await renderWithSpar(inTree(), {
       ListResourceTypes: async () => {
-        throw JSON.stringify({
-          code: 'forbidden',
-          message: 'discovery is forbidden',
-        })
+        if (fail) throw JSON.stringify({ code: 'unreachable', message: 'discovery timed out' })
+        return TYPES
       },
     })
-    expect(await screen.findByText(/discovery is forbidden/)).toBeInTheDocument()
+    expect(await screen.findByText(/discovery timed out/)).toBeInTheDocument()
+    fail = false
+    await userEvent.click(screen.getByRole('button', { name: 'Retry loading resource types' }))
+    expect(await screen.findByRole('treeitem', { name: 'Overview' })).toBeInTheDocument()
+    expect(t.calls.filter((c) => c[0] === 'ListResourceTypes')).toHaveLength(2)
   })
 })
 
@@ -162,8 +166,47 @@ describe('NavTree in the catalog tree', () => {
   })
 })
 
+describe('discovery refresh', () => {
+  it('Refresh on the cluster node reloads discovery (new CRDs appear)', async () => {
+    let types = TYPES
+    const { t, clusters } = await renderWithSpar(<Catalog />, {
+      ListResourceTypes: async () => types,
+      GetHotbar: async () => [],
+    })
+    act(() => clusters.getState().setExpanded('c1', true))
+    await screen.findByRole('treeitem', { name: 'Overview' })
+    types = [...TYPES, rt('new.example.io', 'gadgets', 'Gadget', 'Custom Resources')]
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh c1 resource types' }))
+    await userEvent.click(
+      within(screen.getByRole('treeitem', { name: 'Custom Resources' })).getByText('Custom Resources'),
+    )
+    expect(await screen.findByRole('treeitem', { name: 'new.example.io' })).toBeInTheDocument()
+    expect(t.calls.filter((c) => c[0] === 'ListResourceTypes')).toHaveLength(2)
+    // R on the cluster row does the same.
+    const c1 = screen.getByRole('treeitem', { name: /^c1 / })
+    await act(async () => {
+      fireEvent.keyDown(c1, { key: 'r' })
+    })
+    expect(t.calls.filter((c) => c[0] === 'ListResourceTypes')).toHaveLength(3)
+  })
+
+  it('collapsing and re-expanding a cluster reuses its loaded discovery', async () => {
+    const { t, clusters } = await renderWithSpar(<Catalog />, {
+      ListResourceTypes: async () => TYPES,
+      GetHotbar: async () => [],
+    })
+    act(() => clusters.getState().setExpanded('c1', true))
+    await screen.findByRole('treeitem', { name: 'Overview' })
+    act(() => clusters.getState().setExpanded('c1', false))
+    act(() => clusters.getState().setExpanded('c1', true))
+    await screen.findByRole('treeitem', { name: 'Overview' })
+    expect(t.calls.filter((c) => c[0] === 'ListResourceTypes')).toHaveLength(1)
+  })
+})
+
 /** The real catalog with NavTree in its navigation slot. */
 function Catalog() {
   const store = useClusterStore()
-  return <ClusterTree store={store} renderNav={(id) => <NavTree clusterId={id} />} />
+  const refreshNav = useRefreshNav()
+  return <ClusterTree store={store} renderNav={(id) => <NavTree clusterId={id} />} onRefreshNav={refreshNav} />
 }

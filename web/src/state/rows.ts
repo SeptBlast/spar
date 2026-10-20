@@ -1,3 +1,4 @@
+import { collator } from '@/lib/collate'
 import type { ColumnHeader, Row, SparEvent } from '@/transport/types'
 
 /** The live rows of one table subscription. */
@@ -16,7 +17,6 @@ export const DEFAULT_SORT: Sort = { column: 'Name', desc: false }
 
 export const EMPTY_ROWS: RowState = { columns: [], byKey: new Map(), order: [] }
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 /** Fixed leading row fields that precede `cells` in the column list. */
 function fixedCount(columns: ColumnHeader[]): number {

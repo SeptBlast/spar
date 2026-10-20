@@ -1,11 +1,25 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { act, type ComponentProps } from 'react'
+import { describe, expect, it, vi } from 'vitest'
 import { usePanes } from '@/state/panes'
 import { renderWithSpar } from '@/test/spar'
 import type { MemoryTransport } from '@/transport/memory'
 import type { Query, Row, RowStatus } from '@/transport/types'
 import { ApplicationsView } from './ApplicationsView'
+
+/** Render counts per application group, from a spy around the real card. */
+const renders = vi.hoisted(() => new Map<string, number>())
+vi.mock('./AppGroupCard', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./AppGroupCard')>()
+  return {
+    ...real,
+    AppGroupCard: (props: ComponentProps<typeof real.AppGroupCard>) => {
+      renders.set(props.group.name, (renders.get(props.group.name) ?? 0) + 1)
+      return real.AppGroupCard(props)
+    },
+  }
+})
 
 function row(name: string, status: RowStatus, labels: Record<string, string>, namespace = 'default'): Row {
   return {
@@ -34,7 +48,7 @@ const ROWS: Record<string, Row[]> = {
     row('loose', 'ok', {}),
   ],
   statefulsets: [row('shop-db', 'error', { [PART_OF]: 'shop' })],
-  daemonsets: [row('node-agent', 'warn', { app: 'legacy' }, 'kube-system')],
+  daemonsets: [row('node-agent', 'warn', { app: 'legacy' })],
 }
 
 function subscribe(t: () => MemoryTransport) {
@@ -144,5 +158,31 @@ describe('ApplicationsView', () => {
     t = r.t
     expect(await screen.findByRole('listitem', { name: /^shop application/ })).toBeInTheDocument()
     expect(screen.getByRole('note')).toHaveTextContent('daemonsets not served')
+  })
+
+  it('a delta touching one workload re-renders only its group', async () => {
+    let t!: MemoryTransport
+    const r = await renderWithSpar(<ApplicationsView paneId="pane-1" />, { Subscribe: subscribe(() => t) })
+    t = r.t
+    await screen.findByRole('listitem', { name: /^shop application/ })
+    await waitFor(() => expect(screen.getAllByRole('listitem', { name: / application/ })).toHaveLength(4))
+    // Let deferred renders settle, then count from here.
+    await act(() => new Promise((res) => setTimeout(res, 20)))
+    renders.clear()
+    act(() =>
+      t.emit({
+        type: 'delta',
+        subId: 'sub-deployments',
+        updated: [row('grafana', 'error', { [NAME]: 'grafana' })],
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('listitem', { name: /^grafana application/ })).toHaveAttribute('data-health', 'error'),
+    )
+    await act(() => new Promise((res) => setTimeout(res, 20)))
+    expect(renders.get('grafana')).toBeGreaterThan(0)
+    expect(renders.get('shop') ?? 0).toBe(0)
+    expect(renders.get('legacy') ?? 0).toBe(0)
+    expect(renders.get('Other') ?? 0).toBe(0)
   })
 })

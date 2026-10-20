@@ -1,14 +1,13 @@
 import { ChevronRight } from 'lucide-react'
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useMemo, type KeyboardEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
-import { useClusterStore, useTransport } from '@/app/spar'
+import { useClusterStore } from '@/app/spar'
 import { firstChildTreeItem, parentTreeItem, useTreeFocus } from '@/features/catalog/treeContext'
 import { STATE_LABEL } from '@/features/clusters/health'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { cn } from '@/lib/utils'
 import { usePanes, type Pane } from '@/state/panes'
-import { toSparError, type SparError } from '@/transport/transport'
-import type { ResourceType } from '@/transport/types'
+import { useDiscovery, useDiscoveryStore } from './discovery'
 import { buildNav, sameGVR, type NavNode } from './navModel'
 
 const EMPTY: string[] = []
@@ -17,32 +16,6 @@ const EMPTY: string[] = []
 const TOP_LEVEL = 3
 
 const navKey = (cluster: string, id: string) => `n:${cluster}:${id}`
-
-/**
- * useResourceTypes loads discovery for a cluster, only while the cluster is
- * usable (live and ready or degraded). It never connects: connecting is a
- * user action on the cluster row.
- */
-function useResourceTypes(cluster: string, usable: boolean) {
-  const transport = useTransport()
-  const [result, setResult] = useState<{
-    cluster: string
-    types: ResourceType[]
-    error: SparError | null
-  } | null>(null)
-  useEffect(() => {
-    if (!usable) return
-    let cancelled = false
-    transport.call('ListResourceTypes', cluster).then(
-      (types) => !cancelled && setResult({ cluster, types: types ?? [], error: null }),
-      (e: unknown) => !cancelled && setResult({ cluster, types: [], error: toSparError(e) }),
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [transport, cluster, usable])
-  return result && result.cluster === cluster ? result : null
-}
 
 /**
  * NavTree is the per-cluster navigation tree (spec §6.4), rendered in the
@@ -58,8 +31,10 @@ export function NavTree({ clusterId }: { clusterId: string }) {
   const clusters = useClusterStore()
   const info = useStore(clusters, (s) => s.clusters.find((c) => c.id === clusterId))
   const usable = useClusterUsable(clusterId)
-  const result = useResourceTypes(clusterId, usable)
-  const nav = useMemo(() => (result ? buildNav(result.types) : []), [result])
+  const discovery = useDiscovery(clusterId, usable)
+  const store = useDiscoveryStore()
+  const types = discovery?.types ?? null
+  const nav = useMemo(() => (types ? buildNav(types) : []), [types])
 
   if (!usable) {
     const text =
@@ -68,8 +43,21 @@ export function NavTree({ clusterId }: { clusterId: string }) {
         : `Not connected (${STATE_LABEL[info?.state ?? 'disconnected']}). Click the cluster to connect.`
     return <Message>{text}</Message>
   }
-  if (!result) return <Message>Loading…</Message>
-  if (result.error) return <Message error>Could not load resource types: {result.error.message}</Message>
+  if (discovery?.error)
+    return (
+      <Message error>
+        Could not load resource types: {discovery.error.message}{' '}
+        <button
+          type="button"
+          aria-label="Retry loading resource types"
+          onClick={() => store.getState().load(clusterId, true)}
+          className="underline underline-offset-2 hover:text-foreground"
+        >
+          Retry
+        </button>
+      </Message>
+    )
+  if (!types) return <Message>Loading…</Message>
   if (nav.length === 0) return <Message>No browsable resource types.</Message>
   return <NavItems cluster={clusterId} nodes={nav} level={TOP_LEVEL} />
 }

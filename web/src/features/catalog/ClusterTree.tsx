@@ -1,4 +1,4 @@
-import { ChevronRight, Cloud, Pin, PinOff, Search } from 'lucide-react'
+import { ChevronRight, Cloud, Pin, PinOff, RefreshCw, Search } from 'lucide-react'
 import { useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
@@ -19,6 +19,12 @@ interface ClusterTreeProps {
    * TreeFocusContext. Without it the slot shows a placeholder.
    */
   renderNav?: (clusterId: string) => ReactNode
+  /**
+   * Reloads an expanded cluster's navigation (discovery), e.g. after new
+   * CRDs. Shown as a Refresh button on a live, expanded cluster; R does the
+   * same from the keyboard.
+   */
+  onRefreshNav?: (clusterId: string) => void
   className?: string
 }
 
@@ -69,11 +75,12 @@ const isNestedKey = (key: string) => !key.startsWith('s:') && !key.startsWith('c
  * Keyboard (WAI-ARIA tree): one tab stop; ↑/↓ move, Home/End jump, →
  * expands (or enters a source or an expanded cluster's navigation), ←
  * collapses (or goes to the parent), Enter or Space activates a cluster or
- * toggles a source, P pins/unpins. ↑/↓/Home/End walk every visible
+ * toggles a source, P pins/unpins, R refreshes an expanded cluster's
+ * navigation. ↑/↓/Home/End walk every visible
  * treeitem in document order, so the nested navigation tree is seamless;
  * its own →/←/Enter are handled by its items.
  */
-export function ClusterTree({ store, renderNav, className }: ClusterTreeProps) {
+export function ClusterTree({ store, renderNav, onRefreshNav, className }: ClusterTreeProps) {
   const clusters = useStore(store, (s) => s.clusters)
   const loadError = useStore(store, (s) => s.loadError)
   const expanded = useStore(store, (s) => s.expanded)
@@ -172,6 +179,14 @@ export function ClusterTree({ store, renderNav, className }: ClusterTreeProps) {
         if (item.kind === 'source') toggleSource(item.source)
         else void activate(item.id)
         break
+      case 'r':
+      case 'R':
+        if (item.kind !== 'cluster' || !onRefreshNav || e.metaKey || e.ctrlKey || e.altKey) {
+          handled = false
+          break
+        }
+        onRefreshNav(item.id)
+        break
       case 'p':
       case 'P':
         if (item.kind !== 'cluster' || e.metaKey || e.ctrlKey || e.altKey) {
@@ -254,6 +269,7 @@ export function ClusterTree({ store, renderNav, className }: ClusterTreeProps) {
                             info={c}
                             store={store}
                             renderNav={renderNav}
+                            onRefreshNav={onRefreshNav}
                             tabIndex={tabStop === ck ? 0 : -1}
                             itemRef={register(ck)}
                             onFocus={() => setActive(ck)}
@@ -365,6 +381,7 @@ function ClusterItem({
   info,
   store,
   renderNav,
+  onRefreshNav,
   tabIndex,
   itemRef,
   onFocus,
@@ -372,6 +389,7 @@ function ClusterItem({
   info: ClusterInfo
   store: ClusterStore
   renderNav?: (id: string) => ReactNode
+  onRefreshNav?: (id: string) => void
   tabIndex: number
   itemRef: (el: HTMLLIElement | null) => void
   onFocus: () => void
@@ -442,6 +460,21 @@ function ClusterItem({
           </span>
           <ProviderGlyph provider={info.provider} data-testid={`provider-${id}`} className="text-muted-foreground" />
         </span>
+        {onRefreshNav && expanded && live && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={`Refresh ${name} resource types`}
+            title="Refresh resource types (R)"
+            onClick={(e) => {
+              stop(e)
+              onRefreshNav(id)
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent"
+          >
+            <RefreshCw aria-hidden className="size-3" />
+          </button>
+        )}
         <button
           type="button"
           tabIndex={-1}

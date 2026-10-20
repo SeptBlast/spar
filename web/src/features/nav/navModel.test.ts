@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ResourceType } from '@/transport/types'
+
+const GATEWAY = 'gateway.networking.k8s.io'
 import { buildNav, findNode, type NavNode } from './navModel'
 
 function rt(group: string, resource: string, kind: string, category = 'Other', version = 'v1'): ResourceType {
@@ -106,5 +108,41 @@ describe('buildNav', () => {
     expect(labels(children(nav, 'custom/cert-manager.io'))).toEqual(['Certificate', 'Issuer'])
     expect(labels(children(nav, 'custom/monitoring.coreos.com'))).toEqual(['Alertmanager', 'ServiceMonitor'])
     expect(labels(children(nav, 'network'))).toEqual(['Services', 'Gateways', 'HTTPRoutes'])
+  })
+
+  it('handles a large discovery: ~50 CRD groups, multi-version resources, unknown Gateway API kinds', () => {
+    const crds: ResourceType[] = []
+    for (let i = 49; i >= 0; i--) {
+      const g = `g${String(i).padStart(2, '0')}.example.io`
+      crds.push(rt(g, 'things', 'Thing', 'Custom Resources'), rt(g, 'others', 'Other', 'Custom Resources'))
+    }
+    const nav = buildNav([
+      ...CORE,
+      ...crds,
+      // Same resource at several versions: the first seen (preferred) wins.
+      rt('multi.example.io', 'widgets', 'Widget', 'Custom Resources', 'v2'),
+      rt('multi.example.io', 'widgets', 'Widget', 'Custom Resources', 'v1beta1'),
+      rt('apps', 'deployments', 'Deployment', 'Workloads', 'v1beta2'),
+      // Gateway API: an unknown kind follows the known ones.
+      rt(GATEWAY, 'xbackendpolicies', 'XBackendPolicy', 'Network'),
+      rt(GATEWAY, 'httproutes', 'HTTPRoute', 'Network'),
+      rt(GATEWAY, 'gatewayclasses', 'GatewayClass', 'Network'),
+    ])
+    const groups = children(nav, 'custom')
+    expect(groups).toHaveLength(51)
+    expect(groups[0].label).toBe('g00.example.io')
+    expect(groups.at(-2)?.label).toBe('g49.example.io')
+    expect(labels(children(nav, 'custom/g07.example.io'))).toEqual(['Other', 'Thing'])
+    const widgets = children(nav, 'custom/multi.example.io')
+    expect(widgets).toHaveLength(1)
+    expect(widgets[0].kind === 'type' && widgets[0].type.gvr.version).toBe('v2')
+    const deploy = findNode(nav, 'workloads/deployments.apps')
+    expect(deploy?.kind === 'type' && deploy.type.gvr.version).toBe('v1')
+    expect(labels(children(nav, 'network'))).toEqual(['Services', 'GatewayClasses', 'HTTPRoutes', 'XBackendPolicy'])
+    // Every node ID is unique.
+    const ids: string[] = []
+    const walk = (ns: NavNode[]) => ns.forEach((n) => (ids.push(n.id), n.kind === 'folder' && walk(n.children)))
+    walk(nav)
+    expect(new Set(ids).size).toBe(ids.length)
   })
 })

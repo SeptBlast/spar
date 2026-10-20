@@ -6,8 +6,9 @@ import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { ClusterTree } from '@/features/catalog/ClusterTree'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { DetailPanel } from '@/features/details/DetailPanel'
+import { useRefreshNav } from '@/features/nav/discovery'
 import { NavTree } from '@/features/nav/NavTree'
-import { usePanesFollowCatalog } from '@/features/nav/usePanesFollowCatalog'
+import { usePanesFollowCatalog, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
 import { usePaneCluster } from '@/features/resources/useSubscription'
 import { cn } from '@/lib/utils'
 import { usePanes } from '@/state/panes'
@@ -49,6 +50,8 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   const focusedPane = usePanes((s) => s.focused)
   const { production } = useClusterGuards(usePaneCluster(focusedPane))
   usePanesFollowCatalog(clusters)
+  usePaneTypeGuard(focusedPane)
+  const refreshNav = useRefreshNav()
 
   return (
     <div
@@ -87,7 +90,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <ClusterTree store={clusters} renderNav={renderNav} />
+        <ClusterTree store={clusters} renderNav={renderNav} onRefreshNav={refreshNav} />
 
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1">
