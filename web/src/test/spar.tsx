@@ -1,4 +1,5 @@
 import { act, render } from '@testing-library/react'
+import { afterAll, beforeAll } from 'vitest'
 import type { ReactNode } from 'react'
 import { SparProvider } from '@/app/SparContext'
 import { createClusterStore } from '@/features/clusters/clusterStore'
@@ -42,4 +43,24 @@ export async function renderWithSpar(ui: ReactNode, handlers: MemoryHandlers = {
     </SparProvider>,
   )
   return { ...r, t, clusters }
+}
+
+/**
+ * fakeLayout gives every element a 1000x600 box for the enclosing describe
+ * (or file): jsdom has no layout, so the row virtualiser would render nothing.
+ */
+export function fakeLayout() {
+  const sizes = ['clientHeight', 'clientWidth', 'offsetHeight', 'offsetWidth'] as const
+  const saved = sizes.map((k) => Object.getOwnPropertyDescriptor(HTMLElement.prototype, k))
+  beforeAll(() => {
+    for (const k of sizes) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get: () => (k.endsWith('Height') ? 600 : 1000) })
+    }
+  })
+  afterAll(() => {
+    sizes.forEach((k, i) => {
+      const d = saved[i]
+      if (d) Object.defineProperty(HTMLElement.prototype, k, d)
+    })
+  })
 }

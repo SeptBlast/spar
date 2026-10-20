@@ -1,8 +1,9 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyEvent, EMPTY_ROWS, type RowState } from '@/state/rows'
 import { initialPanesState, usePanes } from '@/state/panes'
+import { fakeLayout } from '@/test/spar'
 import type { ColumnHeader, Row } from '@/transport/types'
 import { ResourceTable } from './ResourceTable'
 
@@ -35,21 +36,7 @@ function stateOf(rows: Row[]): RowState {
 const bodyRows = () => screen.queryAllByTestId('resource-row')
 const firstCellTexts = () => bodyRows().map((r) => within(r).getAllByRole('cell')[1].textContent)
 
-// jsdom has no layout: give elements a 600px-tall viewport so the
-// virtualiser computes a visible range like a real window would.
-const sizes = ['clientHeight', 'clientWidth', 'offsetHeight', 'offsetWidth'] as const
-const saved = sizes.map((k) => Object.getOwnPropertyDescriptor(HTMLElement.prototype, k))
-beforeAll(() => {
-  for (const k of sizes) {
-    Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get: () => (k.endsWith('Height') ? 600 : 1000) })
-  }
-})
-afterAll(() => {
-  sizes.forEach((k, i) => {
-    const d = saved[i]
-    if (d) Object.defineProperty(HTMLElement.prototype, k, d)
-  })
-})
+fakeLayout()
 
 beforeEach(() => {
   usePanes.setState(initialPanesState())
@@ -131,5 +118,35 @@ describe('ResourceTable', () => {
     expect(onSelect).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }))
     expect(screen.getByRole('checkbox', { name: 'Select pod-00002' })).toBeChecked()
+  })
+
+  it('shows "Syncing <resource>…" instead of "0 items" while loading', () => {
+    render(<ResourceTable paneId="pane-1" state={EMPTY_ROWS} loading onSelect={() => {}} />)
+    expect(screen.getAllByText('Syncing pods…').length).toBeGreaterThan(0)
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(screen.queryByText(/0 items/)).toBeNull()
+  })
+
+  it('keeps known column headers while loading', () => {
+    const s = { ...EMPTY_ROWS, columns: cols }
+    render(<ResourceTable paneId="pane-1" state={s} loading onSelect={() => {}} />)
+    expect(screen.getByRole('columnheader', { name: /Restarts/ })).toBeInTheDocument()
+  })
+
+  it('stores sort and hidden columns in the pane (controlled state)', async () => {
+    render(<ResourceTable paneId="pane-1" state={stateOf([row(1, '7')])} onSelect={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: /Restarts/ }))
+    expect(usePanes.getState().panes[0].sort).toEqual({ column: 'Restarts', desc: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Columns' }))
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Namespace' }))
+    expect(usePanes.getState().panes[0].hiddenColumns).toEqual(['Namespace'])
+  })
+
+  it('renders sort and hidden columns from the pane', () => {
+    usePanes.getState().update('pane-1', { sort: { column: 'Restarts', desc: true }, hiddenColumns: ['Namespace'] })
+    render(<ResourceTable paneId="pane-1" state={stateOf([row(1, '9'), row(2, '100')])} onSelect={() => {}} />)
+    expect(screen.queryByRole('columnheader', { name: /Namespace/ })).toBeNull()
+    expect(screen.getByRole('columnheader', { name: /Restarts/ })).toHaveAttribute('aria-sort', 'descending')
+    expect(firstCellTexts()).toEqual(['pod-00002', 'pod-00001'])
   })
 })

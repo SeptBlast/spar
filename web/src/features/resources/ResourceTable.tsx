@@ -9,9 +9,10 @@ import {
   type ColumnVisibilityState,
   type RowSelectionState,
   type SortingState,
+  type Updater,
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowUp, Columns3 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Columns3, LoaderCircle } from 'lucide-react'
 import { useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -24,7 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { formatAge, useNow } from '@/lib/age'
 import { cn } from '@/lib/utils'
-import { usePane } from '@/state/panes'
+import { usePane, usePanes } from '@/state/panes'
 import { AGE_COLUMN, cellValue, DEFAULT_SORT, sortKeys, type RowState, type Sort } from '@/state/rows'
 import type { ObjectRef, Row } from '@/transport/types'
 
@@ -55,6 +56,8 @@ function toSort(sorting: SortingState): Sort {
 interface ResourceTableProps {
   paneId: string
   state: RowState
+  /** The subscription has not delivered its first snapshot yet. */
+  loading?: boolean
   onSelect(ref: ObjectRef): void
 }
 
@@ -64,12 +67,29 @@ interface ResourceTableProps {
  * row, an Age column on one shared 1s clock, and a checkbox column for
  * multi-select (bulk actions arrive in Task 20). Rows are keyed by row.key.
  */
-export function ResourceTable({ paneId, state, onSelect }: ResourceTableProps) {
+export function ResourceTable({ paneId, state, loading = false, onSelect }: ResourceTableProps) {
   const pane = usePane(paneId)
+  const update = usePanes((s) => s.update)
   const gvr = pane?.gvr ?? null
-  const [sorting, setSorting] = useState<SortingState>([])
-  const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({})
+  // Sort and column visibility are controlled by the pane (persisted by the
+  // workspace); row selection is local and resets with the table's key.
+  const paneSort = pane?.sort ?? null
+  const hidden = pane?.hiddenColumns
+  const sorting = useMemo<SortingState>(() => (paneSort ? [{ id: paneSort.column, desc: paneSort.desc }] : []), [paneSort])
+  const columnVisibility = useMemo<ColumnVisibilityState>(
+    () => Object.fromEntries((hidden ?? []).map((c) => [c, false])),
+    [hidden],
+  )
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+
+  const setSorting = (u: Updater<SortingState>) => {
+    const next = typeof u === 'function' ? u(sorting) : u
+    update(paneId, { sort: next[0] ? { column: next[0].id, desc: next[0].desc } : null })
+  }
+  const setColumnVisibility = (u: Updater<ColumnVisibilityState>) => {
+    const next = typeof u === 'function' ? u(columnVisibility) : u
+    update(paneId, { hiddenColumns: Object.keys(next).filter((k) => next[k] === false) })
+  }
 
   const data = useMemo(() => {
     const sort = toSort(sorting)
@@ -169,15 +189,23 @@ export function ResourceTable({ paneId, state, onSelect }: ResourceTableProps) {
     onSelect({ cluster: r.cluster, gvr, namespace: r.namespace, name: r.name })
   }
 
+  const syncing = `Syncing ${gvr?.resource ?? 'resources'}…`
   const selectedCount = Object.keys(rowSelection).filter((k) => state.byKey.has(k)).length
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-8 shrink-0 items-center gap-2 border-b px-2 text-xs text-muted-foreground">
-        <span>
-          {rows.length} {rows.length === 1 ? 'item' : 'items'}
-          {selectedCount > 0 && ` · ${selectedCount} selected`}
-        </span>
+        {loading ? (
+          <span role="status" className="flex items-center gap-1.5">
+            <LoaderCircle className="size-3.5 animate-spin" aria-hidden />
+            {syncing}
+          </span>
+        ) : (
+          <span>
+            {rows.length} {rows.length === 1 ? 'item' : 'items'}
+            {selectedCount > 0 && ` · ${selectedCount} selected`}
+          </span>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="sm" className="ml-auto h-6 gap-1 px-2 text-xs" aria-label="Columns">
@@ -265,6 +293,12 @@ export function ResourceTable({ paneId, state, onSelect }: ResourceTableProps) {
             })}
           </tbody>
         </table>
+        {loading && rows.length === 0 && (
+          <div className="flex items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
+            <LoaderCircle className="size-4 animate-spin" aria-hidden />
+            {syncing}
+          </div>
+        )}
       </div>
     </div>
   )

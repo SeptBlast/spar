@@ -29,19 +29,34 @@ export function Filters({ paneId, selectorError }: FiltersProps) {
   const { options, restricted } = useNamespaceOptions(paneId)
   const selected = pane?.namespaces ?? []
 
-  // Label selector: applied on Enter or blur, so half-typed selectors are not sent.
-  const [selector, setSelector] = useState(pane?.labelSelector ?? '')
-  const applySelector = () => {
-    if (selector.trim() !== pane?.labelSelector) update(paneId, { labelSelector: selector.trim() })
+  const paneSelector = pane?.labelSelector ?? ''
+  const paneSearch = pane?.search ?? ''
+
+  // The inputs hold the user's edits; the pane is the source of truth. When
+  // the pane value changes from outside (workspace restore, linked panes),
+  // adopt it during render so a pending edit never overwrites it.
+  const [selector, setSelector] = useState(paneSelector)
+  const [search, setSearch] = useState(paneSearch)
+  const [seen, setSeen] = useState({ selector: paneSelector, search: paneSearch })
+  if (seen.selector !== paneSelector || seen.search !== paneSearch) {
+    if (seen.selector !== paneSelector) setSelector(paneSelector)
+    if (seen.search !== paneSearch) setSearch(paneSearch)
+    setSeen({ selector: paneSelector, search: paneSearch })
   }
 
-  // Search: debounced into the pane.
-  const [search, setSearch] = useState(pane?.search ?? '')
+  // Label selector: applied on Enter or blur, so half-typed selectors are not sent.
+  const applySelector = () => {
+    if (selector.trim() !== paneSelector) update(paneId, { labelSelector: selector.trim() })
+  }
+
+  // Search: the user's edits are debounced into the pane. The effect runs
+  // only for local edits: an outside change was adopted above, so it is
+  // already equal to paneSearch here.
   useEffect(() => {
-    if (search === pane?.search) return
+    if (search === paneSearch) return
     const t = setTimeout(() => update(paneId, { search }), SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(t)
-  }, [search, pane?.search, paneId, update])
+  }, [search, paneSearch, paneId, update])
 
   const toggleNs = (ns: string, on: boolean) => {
     const next = on ? [...selected, ns] : selected.filter((x) => x !== ns)

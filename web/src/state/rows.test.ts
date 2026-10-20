@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { acceptsEvent } from '@/features/resources/useSubscription'
+import { acceptsEvent, bufferEvent } from '@/features/resources/useSubscription'
 import type { ColumnHeader, Row, SparEvent } from '@/transport/types'
 import { AGE_COLUMN, applyEvent, EMPTY_ROWS, sortKeys, type RowState } from './rows'
 
@@ -164,5 +164,32 @@ describe('acceptsEvent (useSubscription filter)', () => {
         },
       }),
     ).toBe(false)
+  })
+})
+
+describe('bufferEvent (useSubscription pre-resolve buffer)', () => {
+  const d = (subId: string, n: string): SparEvent => ({ type: 'delta', subId, added: [row(n)] })
+
+  it('a snapshot drops earlier buffered events of the same subscription', () => {
+    let b: SparEvent[] = []
+    b = bufferEvent(b, d('sub-1', 'a'), 10)
+    b = bufferEvent(b, d('sub-2', 'x'), 10)
+    b = bufferEvent(b, snap([row('s')], 'sub-1'), 10)
+    expect(b.map((e) => `${e.type}:${'subId' in e ? e.subId : ''}`)).toEqual(['delta:sub-2', 'snapshot:sub-1'])
+  })
+
+  it('evicts the oldest event, not the newest, when full', () => {
+    let b: SparEvent[] = []
+    for (const n of ['a', 'b', 'c', 'd']) b = bufferEvent(b, d('sub-2', n), 3)
+    expect(b).toHaveLength(3)
+    expect(b.map((e) => (e.type === 'delta' ? e.added?.[0].name : ''))).toEqual(['b', 'c', 'd'])
+  })
+
+  it('never evicts a snapshot, however many deltas follow', () => {
+    let b: SparEvent[] = []
+    b = bufferEvent(b, snap([row('mine')], 'sub-1'), 5)
+    for (let i = 0; i < 50; i++) b = bufferEvent(b, d('sub-other', `n${i}`), 5)
+    expect(b).toHaveLength(5)
+    expect(b.filter((e) => e.type === 'snapshot' && e.subId === 'sub-1')).toHaveLength(1)
   })
 })

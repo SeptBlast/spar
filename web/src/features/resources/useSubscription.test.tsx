@@ -138,4 +138,54 @@ describe('useSubscription', () => {
     await waitFor(() => expect(result.current.error?.code).toBe('forbidden'))
     expect(result.current.error?.message).toBe('pods is forbidden')
   })
+
+  it('is loading until the first snapshot is applied, even after Subscribe resolves', async () => {
+    let resolve: (id: string) => void = () => {}
+    const t = createMemoryTransport({
+      Subscribe: () => new Promise<string>((r) => (resolve = r)),
+      Unsubscribe: async () => {},
+    })
+    const { result } = renderHook(() => useSubscription(pods), { wrapper: wrapperFor(t) })
+    expect(result.current.loading).toBe(true)
+    // Let the memory transport invoke the handler, then resolve it.
+    await act(async () => {})
+    await act(async () => {
+      resolve('sub-1')
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(result.current.loading).toBe(true)
+    act(() => t.emit({ type: 'snapshot', subId: 'sub-1', rows: [row('a')] }))
+    expect(result.current.loading).toBe(false)
+    expect(result.current.state.order).toEqual(['c1/a'])
+  })
+
+  it('is not loading without a query or after an error', async () => {
+    const t = createMemoryTransport({
+      Subscribe: async () => {
+        throw JSON.stringify({ code: 'forbidden', message: 'no' })
+      },
+    })
+    const idle = renderHook(() => useSubscription(null), { wrapper: wrapperFor(t) })
+    expect(idle.result.current.loading).toBe(false)
+    const { result } = renderHook(() => useSubscription(pods), { wrapper: wrapperFor(t) })
+    await waitFor(() => expect(result.current.error).not.toBeNull())
+    expect(result.current.loading).toBe(false)
+  })
+
+  it('keeps its own snapshot when other subscriptions flood the buffer before resolve', async () => {
+    let resolve: (id: string) => void = () => {}
+    const t = createMemoryTransport({
+      Subscribe: () => new Promise<string>((r) => (resolve = r)),
+      Unsubscribe: async () => {},
+    })
+    const { result } = renderHook(() => useSubscription(pods), { wrapper: wrapperFor(t) })
+    await waitFor(() => expect(calls(t, 'Subscribe')).toHaveLength(1))
+    // A flood that fills the buffer both before and after our snapshot.
+    for (let i = 0; i < 10_050; i++) t.emit({ type: 'delta', subId: 'sub-other', removed: [`k${i}`] })
+    t.emit({ type: 'snapshot', subId: 'sub-mine', rows: [row('mine')] })
+    for (let i = 0; i < 10_050; i++) t.emit({ type: 'delta', subId: 'sub-other', removed: [`j${i}`] })
+    await act(async () => resolve('sub-mine'))
+    expect(result.current.state.order).toEqual(['c1/mine'])
+    expect(result.current.loading).toBe(false)
+  })
 })

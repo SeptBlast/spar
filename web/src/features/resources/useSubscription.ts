@@ -24,12 +24,36 @@ export function acceptsEvent(subId: string, e: SparEvent): e is RowEvent {
  */
 const MAX_BUFFERED = 10_000
 
+/**
+ * bufferEvent appends `e` to the pre-resolve buffer, in place, and returns
+ * it (cheap per event; the buffer is private to one subscribe). A snapshot or
+ * resync supersedes earlier buffered events of its subscription, so each
+ * subscription holds at most one snapshot. When full, the oldest delta is
+ * evicted; snapshots are never evicted, so a subscription's own snapshot
+ * survives any flood of other subscriptions' deltas.
+ */
+export function bufferEvent(buf: SparEvent[], e: SparEvent, max = MAX_BUFFERED): SparEvent[] {
+  const next =
+    e.type === 'snapshot' || e.type === 'resync'
+      ? buf.filter((b) => !(isRowEvent(b) && b.subId === e.subId))
+      : buf
+  next.push(e)
+  while (next.length > max) {
+    const i = next.findIndex((b) => b.type === 'delta')
+    if (i < 0) break
+    next.splice(i, 1)
+  }
+  return next
+}
+
 export interface Subscription {
   state: RowState
   error: SparError | null
+  /** True from Subscribe until the first snapshot is applied (or an error). */
+  loading: boolean
 }
 
-const IDLE: Subscription = { state: EMPTY_ROWS, error: null }
+const IDLE: Subscription = { state: EMPTY_ROWS, error: null, loading: false }
 
 /**
  * useSubscription keeps a live table subscription for `q` (null means none).
@@ -49,17 +73,23 @@ export function useSubscription(q: Query | null): Subscription {
     let cancelled = false
     let id: string | null = null
     let state = EMPTY_ROWS
-    let buffer: RowEvent[] = []
+    let synced = false
+    let buffer: SparEvent[] = []
+
+    const apply = (e: RowEvent) => {
+      state = applyEvent(state, e)
+      if (e.type !== 'delta') synced = true
+    }
 
     const off = transport.onEvent((e) => {
       if (cancelled || !isRowEvent(e)) return
       if (id === null) {
-        if (buffer.length < MAX_BUFFERED) buffer.push(e)
+        buffer = bufferEvent(buffer, e)
         return
       }
       if (e.subId !== id) return
-      state = applyEvent(state, e)
-      setCurrent({ key, state, error: null })
+      apply(e)
+      setCurrent({ key, state, error: null, loading: !synced })
     })
 
     transport.call('Subscribe', query).then(
@@ -69,13 +99,13 @@ export function useSubscription(q: Query | null): Subscription {
           return
         }
         id = subId
-        for (const e of buffer) if (e.subId === subId) state = applyEvent(state, e)
+        for (const e of buffer) if (acceptsEvent(subId, e)) apply(e)
         buffer = []
-        setCurrent({ key, state, error: null })
+        setCurrent({ key, state, error: null, loading: !synced })
       },
       (err: unknown) => {
         buffer = []
-        if (!cancelled) setCurrent({ key, state: EMPTY_ROWS, error: toSparError(err) })
+        if (!cancelled) setCurrent({ key, state: EMPTY_ROWS, error: toSparError(err), loading: false })
       },
     )
 
@@ -87,7 +117,9 @@ export function useSubscription(q: Query | null): Subscription {
   }, [transport, key])
 
   // State from a previous query is never shown for the current one.
-  return current.key === key && key !== null ? { state: current.state, error: current.error } : IDLE
+  if (key === null) return IDLE
+  if (current.key !== key) return { ...IDLE, loading: true }
+  return { state: current.state, error: current.error, loading: current.loading }
 }
 
 /** The core/v1 GVR of a resource, e.g. namespaces. */

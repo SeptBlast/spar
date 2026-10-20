@@ -28,7 +28,7 @@ export function PaneView({ paneId }: { paneId: string }) {
   const connectError = useStore(clusters, (s) => (cluster ? s.connectErrors[cluster] : undefined))
   const pane = usePane(paneId)
   const update = usePanes((s) => s.update)
-  const { state, error } = usePaneSubscription(paneId)
+  const { state, error, loading } = usePaneSubscription(paneId)
 
   // Namespaces and selection belong to a cluster: reset them when the
   // pane's cluster changes.
@@ -36,7 +36,7 @@ export function PaneView({ paneId }: { paneId: string }) {
   useEffect(() => {
     if (prevCluster.current !== cluster) {
       prevCluster.current = cluster
-      update(paneId, { namespaces: [], selection: null })
+      update(paneId, { namespaces: [], selection: null, sort: null, hiddenColumns: [] })
     }
   }, [cluster, paneId, update])
 
@@ -64,7 +64,15 @@ export function PaneView({ paneId }: { paneId: string }) {
             </span>
           </Centered>
         ) : (
-          <ResourceTable paneId={paneId} state={state} onSelect={(ref) => update(paneId, { selection: ref })} />
+          <ResourceTable
+            // A new resource type or cluster is a new table: row selection
+            // and scroll position start fresh (sort/columns reset in the pane).
+            key={`${cluster}|${pane.gvr.group}/${pane.gvr.version}/${pane.gvr.resource}`}
+            paneId={paneId}
+            state={state}
+            loading={loading}
+            onSelect={(ref) => update(paneId, { selection: ref })}
+          />
         )}
       </>
     )
