@@ -2,11 +2,11 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-10-20 11:13 IST
+- Last updated: 2026-10-20 15:15 IST
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-19 and 24 are done (20 of 26). Task 20 (detail panel, YAML editor, guarded delete) is in progress. Open concern: cold first sync on prod-01 takes 25-60s; a backend perf investigation follows Task 20. Draft PR: https://github.com/SeptBlast/spar/pull/1
+Progress: Tasks 1-20 and 24 are done (21 of 33). Task 27 (cold-sync performance on real clusters) is in progress. Scope grew again on 2026-10-20 with Tasks 27-33 (cluster catalog, navigation tree, pod table and detail, resizing, settings; ADR 0007). Draft PR: https://github.com/SeptBlast/spar/pull/1
 
 ## 1. Status
 
@@ -31,13 +31,20 @@ Progress: Tasks 1-19 and 24 are done (20 of 26). Task 20 (detail panel, YAML edi
 | 17 | envtest integration suite and perf benchmark | done | 60c80ed, fd6f67a | 1 fix round (perf query scoped to its namespaces; env and namespace cleanup). 10k pods: warm snapshot 28-36ms, 90-98 MiB heap |
 | 18 | Desktop shell: Wails adapter, transport, scaffold, cluster rail | done | 4966052, 356bdec | 1 fix round (panic recovery at Wails boundary; removed contexts pruned; CSP; ObjectRef JSON tags) |
 | 19 | Resource sidebar, filters, virtualised live table, pane model | done | 84a5e0e, 80c84c2 | 1 fix round (syncing state; filters respect external pane writes; per-type table reset). Live: 5.7k pods on prod-01, ~32 DOM rows |
-| 20 | Detail panel, YAML editing, delete guards | not started | - | - |
+| 20 | Detail panel, YAML editor with conflict handling, guarded delete | done | 2abb706 | clean (approved; minors carried to Task 31) |
 | 21 | Bottom dock: logs and terminal | not started | - | - |
 | 22 | Command palette, keyboard, persistence, theme, debug panel | not started | - | - |
 | 23 | kind e2e, Playwright smoke, CI, developer docs | not started | - | - |
 | 24 | Accelerator model, GPU columns, resource summaries (backend) | done | daa1c69, b5a2621, 97e9524 | 2 fix rounds (MIG units; untrusted family labels; paged pod list; whole-token product matching; scheduler sidecar rule) |
 | 25 | GPU-first UI (icon, resources card, cluster overview) | not started | - | - |
 | 26 | Multiple live contexts (split panes, compare, cross-cluster diff) | not started | - | - |
+| 27 | Cold-sync performance on real clusters | in progress | - | - |
+| 28 | Cluster catalog tree and hotbar | not started | - | - |
+| 29 | Per-cluster navigation tree (incl. Applications, Device Resources) | not started | - | - |
+| 30 | Pod table: container circles, QoS, links, metrics-server usage | not started | - | - |
+| 31 | Rich Pod detail | not started | - | - |
+| 32 | Resizable columns, detail panel, dock | not started | - | - |
+| 33 | Settings and in-app kubeconfig editing | not started | - | - |
 
 Notes:
 - Task 6 had no separate failing-test step (recorded as a process minor).
