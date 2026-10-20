@@ -1,0 +1,107 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import { useStore } from 'zustand'
+import { useClusterStore } from '@/app/spar'
+import { HEALTH_DOT_CLASS, shortName, STATE_LABEL } from '@/features/clusters/health'
+import { Filters } from '@/features/resources/Filters'
+import { ResourceTable } from '@/features/resources/ResourceTable'
+import { usePaneCluster, usePaneSubscription } from '@/features/resources/useSubscription'
+import { cn } from '@/lib/utils'
+import { usePane, usePanes } from '@/state/panes'
+
+/**
+ * The workspace pane container (spec §6.2). Task 19 renders exactly one
+ * pane from state/panes.ts; Task 26 splits it into up to four.
+ */
+export function Workspace() {
+  const paneId = usePanes((s) => s.panes[0]?.id)
+  if (!paneId) return null
+  return <PaneView paneId={paneId} />
+}
+
+/** One pane: cluster header (name + production accent), filters and the live table. */
+export function PaneView({ paneId }: { paneId: string }) {
+  const clusters = useClusterStore()
+  const cluster = usePaneCluster(paneId)
+  const info = useStore(clusters, (s) => s.clusters.find((c) => c.id === cluster))
+  const count = useStore(clusters, (s) => s.clusters.length)
+  const loaded = useStore(clusters, (s) => s.loaded)
+  const connectError = useStore(clusters, (s) => (cluster ? s.connectErrors[cluster] : undefined))
+  const pane = usePane(paneId)
+  const update = usePanes((s) => s.update)
+  const { state, error } = usePaneSubscription(paneId)
+
+  // Namespaces and selection belong to a cluster: reset them when the
+  // pane's cluster changes.
+  const prevCluster = useRef(cluster)
+  useEffect(() => {
+    if (prevCluster.current !== cluster) {
+      prevCluster.current = cluster
+      update(paneId, { namespaces: [], selection: null })
+    }
+  }, [cluster, paneId, update])
+
+  const usable = info && (info.state === 'ready' || info.state === 'degraded')
+
+  let body
+  if (!loaded) body = <Centered>Loading kubeconfig contexts…</Centered>
+  else if (connectError) body = <Centered>Could not connect: {connectError.message}</Centered>
+  else if (!info)
+    body = (
+      <Centered>
+        {count > 0 ? `${count} contexts found. Click a cluster in the rail to connect.` : 'No kubeconfig contexts found.'}
+      </Centered>
+    )
+  else if (!usable) body = <Centered>{info.message || `${STATE_LABEL[info.state]}…`}</Centered>
+  else if (!pane?.gvr) body = <Centered>Pick a resource type from the sidebar.</Centered>
+  else
+    body = (
+      <>
+        <Filters paneId={paneId} selectorError={error?.code === 'invalid' ? error : null} />
+        {error && error.code !== 'invalid' ? (
+          <Centered>
+            <span role="alert" className={error.code === 'forbidden' ? 'text-status-warn' : 'text-status-error'}>
+              {error.code === 'forbidden' ? `No permission: ${error.message}` : error.message}
+            </span>
+          </Centered>
+        ) : (
+          <ResourceTable paneId={paneId} state={state} onSelect={(ref) => update(paneId, { selection: ref })} />
+        )}
+      </>
+    )
+
+  return (
+    <section aria-label="Pane" className="flex min-w-0 flex-1 flex-col" data-pane-id={paneId}>
+      <div
+        className={cn(
+          'flex h-9 shrink-0 items-center gap-2 border-b px-3 text-sm',
+          info?.tags.production && 'border-t-2 border-t-production',
+        )}
+      >
+        {info ? (
+          <>
+            <span aria-hidden className={cn('size-2 rounded-full', HEALTH_DOT_CLASS[info.state])} />
+            <span className="truncate font-medium" title={info.name}>
+              {shortName(info.name)}
+            </span>
+            <span className="text-xs text-muted-foreground">{STATE_LABEL[info.state]}</span>
+            {info.tags.production && (
+              <span className="rounded bg-production/15 px-1.5 text-xs font-medium text-production">production</span>
+            )}
+            {info.tags.readOnly && <span className="text-xs text-muted-foreground">read-only</span>}
+          </>
+        ) : (
+          <span className="text-muted-foreground">No cluster selected</span>
+        )}
+      </div>
+      {body}
+    </section>
+  )
+}
+
+function Centered({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
+      {children}
+    </div>
+  )
+}

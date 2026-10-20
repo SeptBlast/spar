@@ -1,0 +1,168 @@
+import { describe, expect, it } from 'vitest'
+import { acceptsEvent } from '@/features/resources/useSubscription'
+import type { ColumnHeader, Row, SparEvent } from '@/transport/types'
+import { AGE_COLUMN, applyEvent, EMPTY_ROWS, sortKeys, type RowState } from './rows'
+
+const cols: ColumnHeader[] = [
+  { name: 'Name', type: 'string' },
+  { name: 'Namespace', type: 'string' },
+  { name: 'Restarts', type: 'integer' },
+  { name: 'GPUs', type: 'string' },
+  { name: 'Last Schedule', type: 'date' },
+]
+
+function row(name: string, over: Partial<Row> = {}, cells: string[] = ['0', '', '']): Row {
+  return {
+    key: `c1/${name}`,
+    uid: name,
+    cluster: 'c1',
+    namespace: 'default',
+    name,
+    resourceVersion: '1',
+    cells,
+    status: 'ok',
+    createdAt: '2026-10-20T00:00:00Z',
+    labels: {},
+    ...over,
+  }
+}
+
+function snap(rows: Row[], subId = 'sub-1'): SparEvent {
+  return { type: 'snapshot', subId, columns: cols, rows }
+}
+
+describe('applyEvent', () => {
+  it('snapshot then delta (add, update, remove) yields sorted order and byKey', () => {
+    let s: RowState = applyEvent(EMPTY_ROWS, snap([row('charlie'), row('alpha')]))
+    expect(s.columns).toEqual(cols)
+    expect(s.order).toEqual(['c1/alpha', 'c1/charlie'])
+
+    s = applyEvent(s, {
+      type: 'delta',
+      subId: 'sub-1',
+      added: [row('bravo')],
+      updated: [row('charlie', { status: 'error', resourceVersion: '2' })],
+      removed: ['c1/alpha'],
+    })
+    expect(s.order).toEqual(['c1/bravo', 'c1/charlie'])
+    expect([...s.byKey.keys()].sort()).toEqual(['c1/bravo', 'c1/charlie'])
+    expect(s.byKey.get('c1/charlie')?.status).toBe('error')
+    expect(s.byKey.get('c1/charlie')?.resourceVersion).toBe('2')
+    expect(s.byKey.has('c1/alpha')).toBe(false)
+  })
+
+  it('is pure: the previous state is not mutated', () => {
+    const a = applyEvent(EMPTY_ROWS, snap([row('alpha')]))
+    const b = applyEvent(a, { type: 'delta', subId: 'sub-1', added: [row('bravo')], removed: ['c1/alpha'] })
+    expect(a.order).toEqual(['c1/alpha'])
+    expect(a.byKey.has('c1/alpha')).toBe(true)
+    expect(a.byKey.has('c1/bravo')).toBe(false)
+    expect(b.order).toEqual(['c1/bravo'])
+  })
+
+  it('an update for an unknown key is an upsert', () => {
+    const s = applyEvent(applyEvent(EMPTY_ROWS, snap([])), {
+      type: 'delta',
+      subId: 'sub-1',
+      updated: [row('zulu')],
+    })
+    expect(s.order).toEqual(['c1/zulu'])
+  })
+
+  it('resync replaces the state', () => {
+    const s = applyEvent(applyEvent(EMPTY_ROWS, snap([row('alpha'), row('bravo')])), {
+      type: 'resync',
+      subId: 'sub-1',
+      columns: [{ name: 'Name', type: 'string' }],
+      rows: [row('xray')],
+    })
+    expect(s.columns).toEqual([{ name: 'Name', type: 'string' }])
+    expect(s.order).toEqual(['c1/xray'])
+    expect(s.byKey.size).toBe(1)
+  })
+
+  it('treats missing columns and rows in snapshot/resync as empty', () => {
+    const s = applyEvent(applyEvent(EMPTY_ROWS, snap([row('alpha')])), { type: 'resync', subId: 'sub-1' })
+    expect(s.columns).toEqual([])
+    expect(s.order).toEqual([])
+    expect(s.byKey.size).toBe(0)
+    const t = applyEvent(EMPTY_ROWS, { type: 'snapshot', subId: 'sub-1' })
+    expect(t.columns).toEqual([])
+    expect(t.order).toEqual([])
+  })
+
+  it('ignores events that carry no rows', () => {
+    const s = applyEvent(EMPTY_ROWS, snap([row('alpha')]))
+    expect(applyEvent(s, { type: 'object-deleted', subId: 'sub-1' })).toBe(s)
+  })
+
+  it('keeps order sorted by the given sort key across deltas', () => {
+    const sort = { column: 'Restarts', desc: false }
+    let s = applyEvent(EMPTY_ROWS, snap([row('a', {}, ['10', '', '']), row('b', {}, ['9', '', ''])]), sort)
+    expect(s.order).toEqual(['c1/b', 'c1/a'])
+    s = applyEvent(s, { type: 'delta', subId: 'sub-1', added: [row('c', {}, ['100', '', ''])] }, sort)
+    expect(s.order).toEqual(['c1/b', 'c1/a', 'c1/c'])
+  })
+})
+
+describe('sortKeys', () => {
+  const base = applyEvent(
+    EMPTY_ROWS,
+    snap([
+      row('n1', { createdAt: '2026-10-19T00:00:00Z' }, ['10', '8/8', '2026-10-01T00:00:00Z']),
+      row('n2', { createdAt: '2026-10-20T00:00:00Z' }, ['9', '16/16 MIG', '']),
+      row('n3', { createdAt: '2026-10-18T00:00:00Z' }, ['100', '2/8', '2026-09-01T00:00:00Z']),
+      row('n4', { createdAt: '2026-10-17T00:00:00Z' }, ['0', '', '2026-10-10T00:00:00Z']),
+    ]),
+  )
+  const names = (keys: string[]) => keys.map((k) => k.slice(3))
+
+  it('sorts integer columns numerically', () => {
+    expect(names(sortKeys(base, { column: 'Restarts', desc: false }))).toEqual(['n4', 'n2', 'n1', 'n3'])
+    expect(names(sortKeys(base, { column: 'Restarts', desc: true }))).toEqual(['n3', 'n1', 'n2', 'n4'])
+  })
+
+  it('sorts the GPUs column numerically by allocatable', () => {
+    expect(names(sortKeys(base, { column: 'GPUs', desc: false }))).toEqual(['n4', 'n3', 'n1', 'n2'])
+  })
+
+  it('sorts date columns by time', () => {
+    expect(names(sortKeys(base, { column: 'Last Schedule', desc: false }))).toEqual(['n2', 'n3', 'n1', 'n4'])
+  })
+
+  it('sorts the client Age column youngest first', () => {
+    expect(names(sortKeys(base, { column: AGE_COLUMN, desc: false }))).toEqual(['n2', 'n1', 'n3', 'n4'])
+  })
+
+  it('sorts strings with a locale compare', () => {
+    const s = applyEvent(EMPTY_ROWS, snap([row('beta'), row('Alpha'), row('gamma')]))
+    expect(names(sortKeys(s, { column: 'Name', desc: false }))).toEqual(['Alpha', 'beta', 'gamma'])
+  })
+})
+
+describe('acceptsEvent (useSubscription filter)', () => {
+  it('accepts row events for its own subId only', () => {
+    expect(acceptsEvent('sub-1', snap([], 'sub-1'))).toBe(true)
+    expect(acceptsEvent('sub-1', snap([], 'sub-2'))).toBe(false)
+    expect(acceptsEvent('sub-1', { type: 'delta', subId: 'sub-2', added: [row('x')] })).toBe(false)
+    expect(acceptsEvent('sub-1', { type: 'resync', subId: 'sub-1' })).toBe(true)
+  })
+
+  it('ignores non-row events even with a matching subId', () => {
+    expect(acceptsEvent('sub-1', { type: 'object-deleted', subId: 'sub-1' })).toBe(false)
+    expect(
+      acceptsEvent('sub-1', {
+        type: 'cluster-state',
+        cluster: {
+          id: 'c1',
+          name: 'c1',
+          server: '',
+          defaultNamespace: 'default',
+          file: '',
+          state: 'ready',
+          tags: { production: false, readOnly: false },
+        },
+      }),
+    ).toBe(false)
+  })
+})

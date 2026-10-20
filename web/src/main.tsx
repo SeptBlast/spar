@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AppShell } from '@/app/AppShell'
+import { SparProvider } from '@/app/SparContext'
 import { createClusterStore } from '@/features/clusters/clusterStore'
 import { defaultTransport } from '@/transport'
 import './styles.css'
@@ -11,7 +12,9 @@ void clusters.getState().start()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AppShell clusters={clusters} desktop={desktop} />
+    <SparProvider transport={transport} clusters={clusters}>
+      <AppShell clusters={clusters} desktop={desktop} />
+    </SparProvider>
   </StrictMode>,
 )
 
