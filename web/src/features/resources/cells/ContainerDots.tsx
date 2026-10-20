@@ -10,7 +10,8 @@ const RED_WAITING = new Set(['CrashLoopBackOff', 'ImagePullBackOff', 'ErrImagePu
  * Amber: running but not ready, or waiting (ContainerCreating,
  * PodInitializing and any other non-error reason). Red: an error wait
  * reason, or terminated with a non-zero exit code. Grey: terminated with
- * exit code 0 (a completed init container), or not reported yet. A native
+ * exit code 0 (a completed init container). A container the kubelet has
+ * not reported yet (freshly scheduled) is waiting, so amber. A native
  * sidecar init container is coloured like a main container; any other
  * running init container is still initialising, so amber.
  */
@@ -24,8 +25,21 @@ export function containerColor(c: ContainerState): DotColor {
     case 'terminated':
       return c.exitCode === 0 ? 'grey' : 'red'
     default:
-      return 'grey'
+      return 'amber'
   }
+}
+
+const SEVERITY: Record<DotColor, number> = { green: 0, grey: 1, amber: 2, red: 3 }
+
+/**
+ * containerSeverity is the worst colour of a pod's containers as a rank
+ * (red 3 > amber 2 > grey 1 > green 0), or -1 for none. The Containers
+ * column sorts by it, then by count.
+ */
+export function containerSeverity(containers: ContainerState[] | undefined): number {
+  let worst = -1
+  for (const c of containers ?? []) worst = Math.max(worst, SEVERITY[containerColor(c)])
+  return worst
 }
 
 const DOT_CLASS: Record<DotColor, string> = {
@@ -37,7 +51,7 @@ const DOT_CLASS: Record<DotColor, string> = {
 
 /** containerTitle is the hover text: name, state, reason, exit code, restarts. */
 export function containerTitle(c: ContainerState): string {
-  let s = `${c.name}: ${c.state || 'not started'}`
+  let s = `${c.name}: ${c.state || 'waiting (not reported)'}`
   if (c.reason) s += ` (${c.reason})`
   if (c.state === 'running' && c.ready) s += ', ready'
   if (c.state === 'terminated') s += `, exit code ${c.exitCode}`

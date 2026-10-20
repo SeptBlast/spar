@@ -45,10 +45,10 @@ type Row struct {
 	Owner *resources.OwnerLink `json:"owner,omitempty"`
 	// Warning is why a Pod row shows the ⚠ marker ("" for none).
 	Warning string `json:"warning,omitempty"`
+	// NotReadySince is when a running or pending Pod's Ready condition turned
+	// False (RFC 3339); the UI warns once it is more than five minutes old.
+	NotReadySince string `json:"notReadySince,omitempty"`
 }
-
-// now is the clock pod warnings are judged against; tests pin it.
-var now = time.Now
 
 // BuildRow converts obj into a Row for the given cluster. obj may be a
 // *unstructured.Unstructured or a *metav1.PartialObjectMetadata (converted to
@@ -92,7 +92,8 @@ func BuildRow(cluster string, obj runtime.Object, cols []resources.ColumnDef) Ro
 			row.Accelerator = resources.NodeAccelerator(u)
 		case "Pod":
 			row.Containers = resources.PodContainers(u)
-			row.Warning = resources.PodWarning(u, now())
+			row.Warning = resources.PodWarning(u)
+			row.NotReadySince = resources.PodNotReadySince(u)
 		}
 	}
 	return row

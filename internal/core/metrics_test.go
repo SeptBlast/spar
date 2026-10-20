@@ -5,8 +5,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 )
@@ -75,4 +78,37 @@ func TestPodMetricsNeverDials(t *testing.T) {
 	_, err := f.core.PodMetrics(context.Background(), "dev", nil)
 	require.Equal(t, apierr.Unreachable, codeOf(t, err))
 	require.Zero(t, f.dials.Load())
+}
+
+// Discovery of metrics.k8s.io runs once per connection, not on every poll.
+func TestPodMetricsCachesDiscoveryPerConnection(t *testing.T) {
+	f := newFixture(t)
+	fc := f.clusters["dev"]
+	withMetricsAPI(fc)
+	ctx := context.Background()
+	for range 3 {
+		_, err := f.core.PodMetrics(ctx, "dev", nil)
+		require.NoError(t, err)
+	}
+	require.EqualValues(t, 1, fc.disc.gvCalls.Load())
+}
+
+// A 503 from the aggregated API means metrics-server is down, not missing.
+func TestPodMetrics503IsUnavailable(t *testing.T) {
+	f := newFixture(t)
+	fc := f.clusters["dev"]
+	withMetricsAPI(fc)
+	fc.dyn.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("the server is currently unable to handle the request")
+	})
+	_, err := f.core.PodMetrics(context.Background(), "dev", nil)
+	require.Equal(t, apierr.Unreachable, codeOf(t, err))
+	require.Equal(t, "metrics-server is unavailable", msgOf(t, err))
+
+	// Discovery itself failing with 503 (APIService unavailable) is the same.
+	g := newFixture(t)
+	g.clusters["dev"].disc.gvErr = apierrors.NewServiceUnavailable("unavailable")
+	_, err = g.core.PodMetrics(context.Background(), "dev", nil)
+	require.Equal(t, apierr.Unreachable, codeOf(t, err))
+	require.Equal(t, "metrics-server is unavailable", msgOf(t, err))
 }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { initialPanesState, usePanes } from './panes'
+import { initialPanesState, newPane, usePanes } from './panes'
 
 const PODS = { group: '', version: 'v1', resource: 'pods' }
 const DEPLOYS = { group: 'apps', version: 'v1', resource: 'deployments' }
@@ -93,5 +93,49 @@ describe('pane history', () => {
     expect(pane().selection).toEqual(ref)
     update('pane-1', { gvr: null })
     expect(pane().selection).toBeNull()
+  })
+})
+
+describe('pane history housekeeping', () => {
+  const NODES = { group: '', version: 'v1', resource: 'nodes' }
+  const s = () => usePanes.getState()
+
+  it('an update that changes gvr, view or cluster clears the forward stack', () => {
+    for (const patch of [{ gvr: DEPLOYS }, { view: 'overview' as const }, { cluster: 'c2' }]) {
+      usePanes.setState(initialPanesState())
+      s().update('pane-1', { cluster: 'c1', gvr: PODS })
+      s().navigate('pane-1', { gvr: NODES })
+      s().back('pane-1')
+      expect(s().canGoForward('pane-1')).toBe(true)
+      s().update('pane-1', patch)
+      expect(s().canGoForward('pane-1')).toBe(false)
+      expect(s().canGoBack('pane-1')).toBe(false)
+    }
+    // A filter-only update keeps it.
+    usePanes.setState(initialPanesState())
+    s().update('pane-1', { cluster: 'c1', gvr: PODS })
+    s().navigate('pane-1', { gvr: NODES })
+    s().back('pane-1')
+    s().update('pane-1', { search: 'x' })
+    expect(s().canGoForward('pane-1')).toBe(true)
+  })
+
+  it('closing a pane deletes its history', () => {
+    usePanes.setState({ panes: [newPane('pane-1'), newPane('pane-2')], focused: 'pane-2' })
+    s().update('pane-2', { cluster: 'c1', gvr: PODS })
+    s().navigate('pane-2', { gvr: NODES })
+    s().closePane('pane-2')
+    expect(s().panes.map((p) => p.id)).toEqual(['pane-1'])
+    expect(s().focused).toBe('pane-1')
+    expect(s().history['pane-2']).toBeUndefined()
+    // The last pane is never closed.
+    s().closePane('pane-1')
+    expect(s().panes).toHaveLength(1)
+  })
+
+  it('a cluster change resets shown columns', () => {
+    s().update('pane-1', { cluster: 'c1', gvr: PODS, shownColumns: ['Ready'] })
+    s().update('pane-1', { cluster: 'c2' })
+    expect(pane().shownColumns).toEqual([])
   })
 })

@@ -38,9 +38,9 @@ import {
   type Sort,
 } from '@/state/rows'
 import type { ObjectRef, ResourceType, Row } from '@/transport/types'
-import { ContainerDots } from './cells/ContainerDots'
+import { ContainerDots, containerSeverity } from './cells/ContainerDots'
 import { LinkCell } from './cells/LinkCell'
-import { WarningCell } from './cells/WarningCell'
+import { rowWarning, WarningCell } from './cells/WarningCell'
 import { kindTarget, openNamespace, openObject } from './links'
 import { isPodsGVR, type PodMetrics } from './usePodMetrics'
 
@@ -198,8 +198,10 @@ export function ResourceTable({
     () => ({
       [CPU_COLUMN]: (r) => parseQuantity(usage?.[metricsKey(r)]?.cpu ?? ''),
       [MEMORY_COLUMN]: (r) => parseQuantity(usage?.[metricsKey(r)]?.memory ?? ''),
-      [WARNING_COLUMN]: (r) => (r.warning ? 1 : 0),
-      [CONTAINERS_COLUMN]: (r) => r.containers?.length ?? 0,
+      // Judged at sort time; the cells tick on the shared clock.
+      [WARNING_COLUMN]: (r) => (rowWarning(r, Date.now()) ? 1 : 0),
+      // Worst state first when descending, then by count.
+      [CONTAINERS_COLUMN]: (r) => containerSeverity(r.containers) * 10_000 + (r.containers?.length ?? 0),
     }),
     [usage],
   )
@@ -300,7 +302,7 @@ export function ResourceTable({
         helper.accessor((r: Row) => r.warning ?? '', {
           id: WARNING_COLUMN,
           header: () => <span aria-label="Warning">⚠</span>,
-          cell: ({ row }) => <WarningCell warning={row.original.warning} />,
+          cell: ({ row }) => <WarningCell row={row.original} />,
         }) as ColumnDef<typeof features, Row, unknown>,
         helper.accessor((r: Row) => usage?.[metricsKey(r)]?.cpu ?? '', {
           id: CPU_COLUMN,
@@ -394,7 +396,9 @@ export function ResourceTable({
           <span data-testid="metrics-notice" className="truncate text-status-warn" title={metrics.error.message}>
             {metrics.error.code === 'not_found'
               ? 'metrics-server is not installed: CPU and Memory are empty'
-              : `CPU and Memory unavailable: ${metrics.error.message}`}
+              : metrics.error.code === 'forbidden'
+                ? 'No permission to read pod metrics'
+                : `CPU and Memory unavailable: ${metrics.error.message}`}
           </span>
         )}
         {onDeleteSelected && selectedCount > 0 && (

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ContainerState } from '@/transport/types'
-import { containerColor, ContainerDots } from './ContainerDots'
+import { containerColor, ContainerDots, containerSeverity } from './ContainerDots'
 
 const c = (over: Partial<ContainerState>): ContainerState => ({
   name: 'x',
@@ -48,7 +48,23 @@ describe('ContainerDots', () => {
     expect(containerColor(c({ init: true, state: 'running', ready: false }))).toBe('amber')
     expect(containerColor(c({ init: true, state: 'terminated', ready: false, exitCode: 0 }))).toBe('grey')
     expect(containerColor(c({ init: true, state: 'terminated', ready: false, exitCode: 2 }))).toBe('red')
-    expect(containerColor(c({ state: '', ready: false }))).toBe('grey')
+    // Not reported yet (freshly scheduled): waiting, not done.
+    expect(containerColor(c({ state: '', ready: false }))).toBe('amber')
+  })
+
+  it('a container without status reads as waiting (not reported)', () => {
+    render(<ContainerDots containers={[c({ name: 'new', state: '', ready: false })]} />)
+    const dot = screen.getByTestId('container-dot')
+    expect(dot).toHaveAttribute('data-color', 'amber')
+    expect(dot).toHaveAttribute('title', 'new: waiting (not reported), 0 restarts')
+  })
+
+  it('containerSeverity ranks red > amber > grey > green', () => {
+    expect(containerSeverity([c({ state: 'running', ready: true })])).toBe(0)
+    expect(containerSeverity([c({ state: 'terminated', exitCode: 0 })])).toBe(1)
+    expect(containerSeverity([c({ state: 'running', ready: false }), c({})])).toBe(2)
+    expect(containerSeverity([c({ state: 'waiting', reason: 'CrashLoopBackOff' }), c({ state: 'running', ready: false })])).toBe(3)
+    expect(containerSeverity([])).toBe(-1)
   })
 
   it('has no divider without init containers', () => {

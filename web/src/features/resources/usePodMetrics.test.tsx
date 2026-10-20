@@ -110,6 +110,54 @@ describe('usePodMetrics', () => {
     await vi.waitFor(() => expect(n).toBe(3))
   })
 
+  it('shows a permission notice when pod metrics are forbidden', async () => {
+    await renderWithSpar(<PodTable />, {
+      PodMetrics: async () => {
+        throw new SparError('forbidden', 'pods.metrics.k8s.io is forbidden')
+      },
+    })
+    act(() => usePanes.getState().update('pane-1', { cluster: 'c1', gvr: PODS }))
+    expect(await screen.findByText('No permission to read pod metrics')).toBeInTheDocument()
+  })
+
+  it('never overlaps polls and drops responses older than the latest request', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const pending: ((u: Record<string, { cpu: string; memory: string }>) => void)[] = []
+    let inFlight = 0
+    let maxInFlight = 0
+    await renderWithSpar(<PodTable />, {
+      PodMetrics: () =>
+        new Promise((resolve) => {
+          inFlight++
+          maxInFlight = Math.max(maxInFlight, inFlight)
+          pending.push((u) => {
+            inFlight--
+            resolve(u)
+          })
+        }),
+    })
+    act(() => usePanes.getState().update('pane-1', { cluster: 'c1', gvr: PODS }))
+    await vi.waitFor(() => expect(pending).toHaveLength(1))
+    // A slow call: ticks while it is in flight start no new call.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3 * METRICS_POLL_MS)
+    })
+    expect(pending).toHaveLength(1)
+    expect(maxInFlight).toBe(1)
+
+    // A namespace change starts a new request; the old one answers late.
+    act(() => usePanes.getState().update('pane-1', { namespaces: ['shop'] }))
+    await vi.waitFor(() => expect(pending).toHaveLength(2))
+    await act(async () => pending[1]({ 'shop/a': { cpu: '100m', memory: '1Mi' } }))
+    await act(async () => pending[0]({ 'shop/a': { cpu: '999m', memory: '9Mi' } }))
+    expect(cellOf('a', 'CPU')).toBe('100m')
+    // The next poll is scheduled only after the call settled.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(METRICS_POLL_MS)
+    })
+    expect(pending).toHaveLength(3)
+  })
+
   it('never calls PodMetrics for a cluster that is not usable or a non-Pods table', async () => {
     const handler = vi.fn(async () => ({}))
     const { clusters } = await renderWithSpar(<PodTable />, { PodMetrics: handler })

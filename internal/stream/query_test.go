@@ -167,6 +167,7 @@ func TestRowContainersInitFirstWithStates(t *testing.T) {
 	b, _ = json.Marshal(BuildRow("c", cm, nil))
 	require.NotContains(t, string(b), "containers")
 	require.NotContains(t, string(b), "warning")
+	require.NotContains(t, string(b), "notReadySince")
 }
 
 func TestPodWarningCrashLoop(t *testing.T) {
@@ -177,8 +178,12 @@ func TestPodWarningCrashLoop(t *testing.T) {
 				"state":     map[string]any{"waiting": map[string]any{"reason": "CrashLoopBackOff"}},
 				"lastState": map[string]any{"terminated": map[string]any{"reason": "OOMKilled", "exitCode": int64(137)}}},
 		}}, nil)
+	pod.Object["status"].(map[string]any)["conditions"] = []any{
+		map[string]any{"type": "Ready", "status": "False", "lastTransitionTime": "2026-10-20T11:00:00Z"},
+	}
 	row := BuildRow("c", pod, nil)
 	require.Equal(t, "CrashLoopBackOff: container app", row.Warning)
+	require.Equal(t, "2026-10-20T11:00:00Z", row.NotReadySince)
 	b, _ := json.Marshal(row)
 	require.Contains(t, string(b), `"warning":"CrashLoopBackOff: container app"`)
 }

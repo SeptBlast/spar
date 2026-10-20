@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTransport } from '@/app/spar'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { usePane } from '@/state/panes'
@@ -40,6 +40,7 @@ export function useDocumentVisible(): boolean {
  * to the pane's namespaces (empty: all). It runs only while the component
  * using it is mounted, the pane shows Pods, the cluster is usable (it never
  * connects) and the window is visible; becoming visible polls at once.
+ * Calls never overlap: the next poll waits for the previous one to settle.
  * Results from a previous cluster or namespace set are never shown.
  */
 export function usePodMetrics(paneId: string): PodMetrics {
@@ -52,21 +53,33 @@ export function usePodMetrics(paneId: string): PodMetrics {
   const key = pods && usable && cluster ? JSON.stringify([cluster, pane?.namespaces ?? []]) : null
   const [state, setState] = useState<{ key: string | null } & PodMetrics>({ key: null, ...NONE })
 
+  // Latest request number across effect runs: a response is applied only
+  // if no newer request was started since (stale answers are dropped).
+  const seq = useRef(0)
+
   useEffect(() => {
     if (key === null || !visible) return
     const [id, namespaces] = JSON.parse(key) as [string, string[]]
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // One call at a time: the next poll is scheduled only once this one
+    // settles, so a slow metrics-server never stacks requests.
     const poll = () => {
+      const n = ++seq.current
+      const done = (next: PodMetrics) => {
+        if (cancelled || n !== seq.current) return
+        setState({ key, ...next })
+        timer = setTimeout(poll, METRICS_POLL_MS)
+      }
       transport.call('PodMetrics', id, namespaces).then(
-        (usage) => !cancelled && setState({ key, usage: usage ?? {}, error: null }),
-        (e: unknown) => !cancelled && setState({ key, usage: null, error: toSparError(e) }),
+        (usage) => done({ usage: usage ?? {}, error: null }),
+        (e: unknown) => done({ usage: null, error: toSparError(e) }),
       )
     }
     poll()
-    const timer = setInterval(poll, METRICS_POLL_MS)
     return () => {
       cancelled = true
-      clearInterval(timer)
+      clearTimeout(timer)
     }
   }, [transport, key, visible])
 

@@ -77,6 +77,11 @@ type Core struct {
 	typesMu sync.Mutex
 	types   map[string]*clusterTypes
 
+	// metricsMu (a leaf) guards metricsAPI, the per-connection
+	// metrics.k8s.io discovery result.
+	metricsMu  sync.Mutex
+	metricsAPI map[string]metricsProbe
+
 	shutdownOnce sync.Once
 }
 
@@ -120,6 +125,7 @@ func (c *Core) dropCluster(id string, conn *cluster.Conn) {
 	c.hub.DropCluster(id, conn, apierr.New(apierr.AuthExpired, "credentials for cluster %q expired; reconnect to continue", id))
 	c.cache.StopCluster(id, conn)
 	c.releaseCRDWatchesFor(id, conn)
+	c.forgetMetrics(id)
 }
 
 // kubeSource is the hub's non-blocking typed-client lookup.

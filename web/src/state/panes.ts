@@ -52,7 +52,9 @@ export interface PanesState {
   navExpanded: Record<string, string[]>
   /**
    * Patch a pane. Changing `gvr` or `cluster` also resets `sort`,
-   * `hiddenColumns` and `selection` unless the same patch sets them.
+   * `hiddenColumns`, `shownColumns` and `selection` unless the same patch
+   * sets them. Changing `gvr`, `view` or `cluster` outside history (sidebar,
+   * catalog) drops the pane's forward history.
    */
   update(id: string, patch: Partial<Omit<Pane, 'id'>>): void
   /** Expand or collapse one navigation-tree folder of a cluster. */
@@ -71,6 +73,11 @@ export interface PanesState {
   forward(id: string): void
   canGoBack(id: string): boolean
   canGoForward(id: string): boolean
+  /**
+   * Close a pane and delete its history; the last pane is never closed.
+   * Focus moves to the first remaining pane when the closed one had it.
+   */
+  closePane(id: string): void
 }
 
 export const FIRST_PANE = 'pane-1'
@@ -140,7 +147,25 @@ function patchPane(p: Pane, patch: Partial<Omit<Pane, 'id'>>): Pane {
 export const usePanes = create<PanesState>()((set, get) => ({
   ...initialPanesState(),
   update(id, patch) {
-    set((s) => ({ panes: s.panes.map((p) => (p.id === id ? patchPane(p, patch) : p)) }))
+    set((s) => {
+      const cur = s.panes.find((p) => p.id === id)
+      if (!cur) return {}
+      const next = patchPane(cur, patch)
+      const panes = s.panes.map((p) => (p.id === id ? next : p))
+      const h = s.history[id]
+      const moved = !sameGVR(cur.gvr, next.gvr) || cur.view !== next.view || cur.cluster !== next.cluster
+      if (!moved || !h || h.forward.length === 0) return { panes }
+      return { panes, history: { ...s.history, [id]: { back: h.back, forward: [] } } }
+    })
+  },
+  closePane(id) {
+    set((s) => {
+      if (s.panes.length <= 1 || !s.panes.some((p) => p.id === id)) return {}
+      const panes = s.panes.filter((p) => p.id !== id)
+      const history = { ...s.history }
+      delete history[id]
+      return { panes, history, focused: s.focused === id ? panes[0].id : s.focused }
+    })
   },
   navigate(id, patch) {
     set((s) => {

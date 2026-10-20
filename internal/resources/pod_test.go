@@ -65,15 +65,13 @@ func TestPodWarningPriorities(t *testing.T) {
 		{"err image pull", map[string]any{"phase": "Pending",
 			"containerStatuses": []any{map[string]any{"name": "app", "state": map[string]any{"waiting": map[string]any{"reason": "ErrImagePull"}}}}},
 			"ErrImagePull: container app"},
-		{"not ready 4m", map[string]any{"phase": "Running", "conditions": []any{readyFalse(4 * time.Minute)}}, ""},
-		{"not ready 6m", map[string]any{"phase": "Running", "conditions": []any{readyFalse(6 * time.Minute)}},
-			"Not ready for 6m: ContainersNotReady"},
-		{"completed pod is not a warning", map[string]any{"phase": "Succeeded", "conditions": []any{readyFalse(time.Hour)}}, ""},
-		{"crashloop beats not ready", map[string]any{"phase": "Running", "conditions": []any{readyFalse(time.Hour)},
+		// Not-ready is judged live in the UI from notReadySince, never here.
+		{"not ready is not a server warning", map[string]any{"phase": "Running", "conditions": []any{readyFalse(time.Hour)}}, ""},
+		{"crashloop", map[string]any{"phase": "Running", "conditions": []any{readyFalse(time.Hour)},
 			"containerStatuses": []any{map[string]any{"name": "app", "state": map[string]any{"waiting": map[string]any{"reason": "CrashLoopBackOff"}}}}},
 			"CrashLoopBackOff: container app"},
-		{"not ready beats evicted", map[string]any{"phase": "Failed", "reason": "Evicted", "message": "low on memory",
-			"conditions": []any{readyFalse(time.Hour)}}, "Not ready for 1h: ContainersNotReady"},
+		{"evicted shows on a failed pod", map[string]any{"phase": "Failed", "reason": "Evicted", "message": "low on memory",
+			"conditions": []any{readyFalse(time.Hour)}}, "Evicted: low on memory"},
 		{"evicted", map[string]any{"phase": "Failed", "reason": "Evicted", "message": "The node was low on resource: memory."},
 			"Evicted: The node was low on resource: memory."},
 		{"oom in last state", map[string]any{"phase": "Running", "containerStatuses": []any{map[string]any{"name": "app",
@@ -82,7 +80,31 @@ func TestPodWarningPriorities(t *testing.T) {
 			"OOMKilled: container app (last termination)"},
 	}
 	for _, tc := range cases {
-		if got := PodWarning(pod(tc.status), now); got != tc.want {
+		if got := PodWarning(pod(tc.status)); got != tc.want {
+			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestPodNotReadySince(t *testing.T) {
+	ts := "2026-10-20T11:00:00Z"
+	cond := func(status string) []any {
+		return []any{map[string]any{"type": "Ready", "status": status, "lastTransitionTime": ts}}
+	}
+	cases := []struct {
+		name   string
+		status map[string]any
+		want   string
+	}{
+		{"running not ready", map[string]any{"phase": "Running", "conditions": cond("False")}, ts},
+		{"pending not ready", map[string]any{"phase": "Pending", "conditions": cond("False")}, ts},
+		{"ready", map[string]any{"phase": "Running", "conditions": cond("True")}, ""},
+		{"failed pods are skipped", map[string]any{"phase": "Failed", "conditions": cond("False")}, ""},
+		{"succeeded pods are skipped", map[string]any{"phase": "Succeeded", "conditions": cond("False")}, ""},
+		{"no conditions", map[string]any{"phase": "Pending"}, ""},
+	}
+	for _, tc := range cases {
+		if got := PodNotReadySince(pod(tc.status)); got != tc.want {
 			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
 		}
 	}

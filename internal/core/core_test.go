@@ -97,6 +97,10 @@ type stubDiscovery struct {
 	mu    sync.Mutex
 	lists []*metav1.APIResourceList
 	calls atomic.Int64
+	// gvCalls counts ServerResourcesForGroupVersion; gvErr, when set, is
+	// returned by it.
+	gvCalls atomic.Int64
+	gvErr   error
 }
 
 func (s *stubDiscovery) ServerPreferredResources() ([]*metav1.APIResourceList, error) {
@@ -109,8 +113,12 @@ func (s *stubDiscovery) ServerPreferredResources() ([]*metav1.APIResourceList, e
 // ServerResourcesForGroupVersion serves one list from lists, or a 404 like
 // the real discovery client for a group version that is not served.
 func (s *stubDiscovery) ServerResourcesForGroupVersion(gv string) (*metav1.APIResourceList, error) {
+	s.gvCalls.Add(1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.gvErr != nil {
+		return nil, s.gvErr
+	}
 	for _, l := range s.lists {
 		if l.GroupVersion == gv {
 			return l, nil

@@ -2,7 +2,6 @@ package resources
 
 import (
 	"fmt"
-	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -109,17 +108,15 @@ func has(m map[string]any, path ...string) bool {
 	return ok
 }
 
-// notReadyGrace is how long a pod may report Ready=False before it warns.
-const notReadyGrace = 5 * time.Minute
-
 var warnWaitingReasons = map[string]bool{"CrashLoopBackOff": true, "ImagePullBackOff": true, "ErrImagePull": true}
 
-// PodWarning returns why a pod deserves the ⚠ marker, or "". In priority
-// order: a container in CrashLoopBackOff, ImagePullBackOff or ErrImagePull;
-// the Ready condition False for more than five minutes (as of now; never
-// for a Succeeded pod); Evicted; a container whose last termination was
-// OOMKilled. Warning events are not consulted.
-func PodWarning(u *unstructured.Unstructured, now time.Time) string {
+// PodWarning returns the server-side reasons a pod deserves the ⚠ marker,
+// or "". In priority order: a container in CrashLoopBackOff,
+// ImagePullBackOff or ErrImagePull; Evicted; a container whose last
+// termination was OOMKilled. "Ready=False for more than five minutes"
+// ranks between the first two, but depends on the clock, so the UI judges
+// it live from PodNotReadySince. Warning events are not consulted.
+func PodWarning(u *unstructured.Unstructured) string {
 	statuses := func(field string) []map[string]any {
 		raw, _, _ := unstructured.NestedSlice(u.Object, "status", field)
 		out := make([]map[string]any, 0, len(raw))
@@ -137,26 +134,6 @@ func PodWarning(u *unstructured.Unstructured, now time.Time) string {
 			return fmt.Sprintf("%s: container %s", r, cs["name"])
 		}
 	}
-	phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
-	if phase != "Succeeded" {
-		for _, c := range conditions(u) {
-			if c["type"] != "Ready" || c["status"] != "False" {
-				continue
-			}
-			s, _ := c["lastTransitionTime"].(string)
-			t, err := time.Parse(time.RFC3339, s)
-			if err != nil {
-				continue
-			}
-			if d := now.Sub(t); d > notReadyGrace {
-				msg := "Not ready for " + roughDuration(d)
-				if r, _ := c["reason"].(string); r != "" {
-					msg += ": " + r
-				}
-				return msg
-			}
-		}
-	}
 	if r, _, _ := unstructured.NestedString(u.Object, "status", "reason"); r == "Evicted" {
 		if m, _, _ := unstructured.NestedString(u.Object, "status", "message"); m != "" {
 			return "Evicted: " + m
@@ -171,13 +148,19 @@ func PodWarning(u *unstructured.Unstructured, now time.Time) string {
 	return ""
 }
 
-// roughDuration is humanDuration truncated to its largest unit (6m, 1h, 3d).
-func roughDuration(d time.Duration) string {
-	switch {
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d/time.Minute))
-	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh", int(d/time.Hour))
+// PodNotReadySince returns the lastTransitionTime (RFC 3339) of a pod's
+// Ready=False condition, or "" when it is ready, has no such condition, or
+// has finished (Failed or Succeeded pods are never ready again).
+func PodNotReadySince(u *unstructured.Unstructured) string {
+	phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
+	if phase == "Failed" || phase == "Succeeded" {
+		return ""
 	}
-	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
+	for _, c := range conditions(u) {
+		if c["type"] == "Ready" && c["status"] == "False" {
+			s, _ := c["lastTransitionTime"].(string)
+			return s
+		}
+	}
+	return ""
 }

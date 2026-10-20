@@ -162,8 +162,10 @@ export interface Row {
   containers?: ContainerState[]
   /** The controller owner reference, when there is one. */
   owner?: OwnerLink
-  /** Pod rows only: why the row shows the ⚠ marker. */
+  /** Pod rows only: server-side ⚠ reason (error waits, Evicted, OOMKilled). */
   warning?: string
+  /** Pod rows only: when Ready turned False (RFC 3339); the UI warns after 5m. */
+  notReadySince?: string
 }
 
 /** stream.Query */
