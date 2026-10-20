@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -62,6 +63,9 @@ type ManagerOptions struct {
 	// Connector builds a Conn for a context. When nil the manager builds real
 	// clients and probes /version; when set the probe is skipped.
 	Connector func(Context) (*Conn, error)
+	// WrapTransport, when set, wraps the HTTP transport of every client the
+	// manager builds (diagnostics only).
+	WrapTransport func(http.RoundTripper) http.RoundTripper
 }
 
 type flight struct {
@@ -324,6 +328,9 @@ func (m *Manager) dial(ctx context.Context, c Context) (*Conn, error) {
 	rc, err := RESTConfigFor(c)
 	if err != nil {
 		return nil, err
+	}
+	if m.opts.WrapTransport != nil {
+		rc.Wrap(m.opts.WrapTransport)
 	}
 	dyn, err := dynamic.NewForConfig(rc)
 	if err != nil {

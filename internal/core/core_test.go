@@ -869,7 +869,18 @@ func TestDebugCounts(t *testing.T) {
 	d, err = f.core.Debug(ctx)
 	require.NoError(t, err)
 	// CRD informer, cluster-wide configmaps (list) and default-namespace
-	// configmaps (object subscription).
+	// configmaps (object subscription), each with one cold-start timing.
+	require.Len(t, d.Timings, 3)
+	scopes := map[string]string{}
+	for _, st := range d.Timings {
+		require.Equal(t, "dev", st.Cluster)
+		require.False(t, st.WatchList)
+		scopes[st.GVR+"|"+st.Scope] = st.Scope
+	}
+	require.Contains(t, scopes, "apiextensions.k8s.io/v1, Resource=customresourcedefinitions|")
+	require.Contains(t, scopes, "/v1, Resource=configmaps|")
+	require.Contains(t, scopes, "/v1, Resource=configmaps|default")
+	d.Timings = nil
 	require.Equal(t, DebugInfo{ActiveInformers: 3, Subscriptions: 2, Sessions: 1}, d)
 
 	require.NoError(t, f.core.Unsubscribe(ctx, sub))

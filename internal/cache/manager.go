@@ -7,10 +7,12 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"k8s.io/client-go/dynamic/dynamicinformer"
-	"k8s.io/client-go/metadata/metadatainformer"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	toolscache "k8s.io/client-go/tools/cache"
 	"k8s.io/utils/clock"
 
@@ -33,23 +35,36 @@ type Key struct {
 type Options struct {
 	Grace time.Duration
 	Clock clock.WithTicker
+	// WatchList lets informers use WatchList (sendInitialEvents) streaming
+	// for their initial sync when the WatchListClient feature gate is on.
+	// It is off by default: kube-apiserver never compresses watch
+	// responses, so a WatchList initial sync moves ~8x the bytes of a
+	// gzip-compressed LIST (5.7k pods: 48 MB vs 6 MB), which dominates cold
+	// sync on bandwidth-limited links. See Task 27.
+	WatchList bool
 }
 
 // Manager owns the shared informers.
 type Manager struct {
-	conns func(id string) (*cluster.Conn, bool)
-	grace time.Duration
-	clock clock.WithTicker
+	conns     func(id string) (*cluster.Conn, bool)
+	grace     time.Duration
+	clock     clock.WithTicker
+	watchList bool
 
 	mu      sync.Mutex
 	entries map[Key]*entry
 	closed  bool
+
+	timings timingLog
 }
 
 type entry struct {
-	inf  toolscache.SharedIndexInformer
-	stop chan struct{}
-	refs int
+	inf    toolscache.SharedIndexInformer
+	probe  *syncProbe
+	synced atomic.Bool
+	timed  sync.Once
+	stop   chan struct{}
+	refs   int
 	// graceCancel is non-nil while the entry is in its idle grace period.
 	graceCancel chan struct{}
 
@@ -81,10 +96,11 @@ func NewManager(conns func(id string) (*cluster.Conn, bool), opts Options) *Mana
 		opts.Clock = clock.RealClock{}
 	}
 	return &Manager{
-		conns:   conns,
-		grace:   opts.Grace,
-		clock:   opts.Clock,
-		entries: map[Key]*entry{},
+		conns:     conns,
+		grace:     opts.Grace,
+		clock:     opts.Clock,
+		watchList: opts.WatchList,
+		entries:   map[Key]*entry{},
 	}
 }
 
@@ -103,9 +119,9 @@ func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 			m.mu.Unlock()
 			return nil, apierr.New(apierr.Unreachable, "cluster %q is not connected", k.Cluster)
 		}
-		e = newEntry(conn, k)
+		e = newEntry(conn, k, ssarFrom(ctx), m.watchList)
 		m.entries[k] = e
-		go e.inf.Run(e.stop)
+		e.run(k, &m.timings)
 	}
 	e.refs++
 	if e.graceCancel != nil {
@@ -116,6 +132,7 @@ func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 
 	h := &Handle{m: m, k: k, e: e}
 	if waitSynced(ctx, e) {
+		e.recordSync(k, &m.timings)
 		return h, nil
 	}
 	h.Release()
@@ -149,24 +166,70 @@ func waitSynced(ctx context.Context, e *entry) bool {
 	return toolscache.WaitForCacheSync(done, e.inf.HasSynced)
 }
 
-func newEntry(conn *cluster.Conn, k Key) *entry {
+func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool) *entry {
 	gvr := k.GVR.ToSchema()
 	indexers := toolscache.Indexers{toolscache.NamespaceIndex: toolscache.MetaNamespaceIndexFunc}
-	var inf toolscache.SharedIndexInformer
+	probe := newSyncProbe(ssar)
+	e := &entry{stop: make(chan struct{}), probe: probe}
+	var (
+		lw      *toolscache.ListWatch
+		client  any
+		example runtime.Object
+	)
 	if k.GVR.Group == "" && k.GVR.Resource == "secrets" {
 		// Secret payloads never enter the cache: metadata only.
-		inf = metadatainformer.NewFilteredMetadataInformer(conn.Metadata, gvr, k.Namespace, 0, indexers, nil).Informer()
+		ri := conn.Metadata.Resource(gvr).Namespace(k.Namespace)
+		lw = probe.listWatch(
+			func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) { return ri.List(ctx, o) },
+			ri.Watch, &e.synced)
+		client, example = conn.Metadata, &metav1.PartialObjectMetadata{}
 	} else {
-		inf = dynamicinformer.NewFilteredDynamicInformer(conn.Dynamic, gvr, k.Namespace, 0, indexers, nil).Informer()
+		ri := conn.Dynamic.Resource(gvr).Namespace(k.Namespace)
+		lw = probe.listWatch(
+			func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) { return ri.List(ctx, o) },
+			ri.Watch, &e.synced)
+		client, example = conn.Dynamic, &unstructured.Unstructured{}
 	}
-	e := &entry{inf: inf, stop: make(chan struct{})}
+	if !watchList {
+		client = noWatchList{}
+	}
+	e.inf = toolscache.NewSharedIndexInformerWithOptions(
+		toolscache.ToListWatcherWithWatchListSemantics(lw, client),
+		example,
+		toolscache.SharedIndexInformerOptions{Indexers: indexers, ObjectDescription: gvr.String()},
+	)
 	// Both setters only fail once the informer has started; it has not.
-	_ = inf.SetTransform(StripTransform)
-	_ = inf.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *toolscache.Reflector, err error) {
+	_ = e.inf.SetTransform(StripTransform)
+	_ = e.inf.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *toolscache.Reflector, err error) {
 		e.setErr(err)
 		toolscache.DefaultWatchErrorHandler(ctx, r, err)
 	})
 	return e
+}
+
+// noWatchList makes a reflector skip WatchList and sync with LIST, which
+// kube-apiserver gzip-compresses (watch responses never are).
+type noWatchList struct{}
+
+func (noWatchList) IsWatchListSemanticsUnSupported() bool { return true }
+
+// run starts e's informer and records its SyncTiming in log once synced.
+func (e *entry) run(k Key, log *timingLog) {
+	go e.inf.Run(e.stop)
+	go func() {
+		if toolscache.WaitForCacheSync(e.stop, e.inf.HasSynced) {
+			e.recordSync(k, log)
+		}
+	}()
+}
+
+// recordSync logs e's SyncTiming once, after its store has synced. Acquire
+// calls it too, so the timing is visible as soon as Acquire returns.
+func (e *entry) recordSync(k Key, log *timingLog) {
+	e.timed.Do(func() {
+		e.synced.Store(true)
+		log.add(e.probe.result(k, len(e.inf.GetStore().ListKeys())))
+	})
 }
 
 // release drops one reference to e, starting the grace timer at zero.

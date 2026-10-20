@@ -245,3 +245,40 @@ func TestShutdownStopsAllAndRejectsAcquire(t *testing.T) {
 	require.Equal(t, apierr.Internal, ae.Code)
 	f.mgr.Shutdown() // idempotent
 }
+
+func TestAcquireRecordsSyncTiming(t *testing.T) {
+	f := newFixture(t)
+	ctx := WithSSAR(context.Background(), 42*time.Millisecond)
+	h, err := f.mgr.Acquire(ctx, Key{Cluster: "c1", GVR: cmGVR})
+	require.NoError(t, err)
+	defer h.Release()
+
+	ts := f.mgr.Timings()
+	require.Len(t, ts, 1)
+	st := ts[0]
+	require.Equal(t, "c1", st.Cluster)
+	require.Equal(t, "/v1, Resource=configmaps", st.GVR)
+	require.Equal(t, "", st.Scope)
+	require.Equal(t, int64(42), st.SSAR)
+	require.Equal(t, int64(1), st.Objects)
+	require.Equal(t, 1, st.Pages)
+	require.False(t, st.WatchList)
+	require.GreaterOrEqual(t, st.Synced, st.FirstList)
+
+	// A second Acquire of the warm informer records nothing new.
+	h2, err := f.mgr.Acquire(context.Background(), Key{Cluster: "c1", GVR: cmGVR})
+	require.NoError(t, err)
+	h2.Release()
+	require.Len(t, f.mgr.Timings(), 1)
+}
+
+func TestTimingLogKeepsLast50(t *testing.T) {
+	var l timingLog
+	for i := range maxTimings + 7 {
+		l.add(SyncTiming{Objects: int64(i)})
+	}
+	got := l.list()
+	require.Len(t, got, maxTimings)
+	require.Equal(t, int64(7), got[0].Objects)
+	require.Equal(t, int64(maxTimings+6), got[maxTimings-1].Objects)
+}

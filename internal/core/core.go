@@ -205,6 +205,7 @@ func (c *Core) Debug(_ context.Context) (DebugInfo, error) {
 		ActiveInformers: c.cache.ActiveCount(),
 		Subscriptions:   c.hub.Count(),
 		Sessions:        c.sessions.Count(),
+		Timings:         c.cache.Timings(),
 	}, nil
 }
 

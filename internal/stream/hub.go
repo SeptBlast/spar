@@ -161,6 +161,7 @@ func (h *Hub) Subscribe(ctx context.Context, q Query) (string, error) {
 
 	// Resolve types and scopes for every cluster before acquiring anything.
 	scopes := map[string][]string{}
+	ssar := map[string]time.Duration{}
 	for i, c := range q.Clusters {
 		rt, cols, err := h.cols(c, q.GVR)
 		if err != nil {
@@ -170,10 +171,12 @@ func (h *Hub) Subscribe(ctx context.Context, q Query) (string, error) {
 		if !ok || kube == nil {
 			return "", apierr.New(apierr.Unreachable, "cluster %q is not connected", c)
 		}
+		start := time.Now()
 		sc, err := cache.Scopes(ctx, kube, q.GVR, rt.Namespaced, q.Namespaces)
 		if err != nil {
 			return "", apierr.FromK8s(err)
 		}
+		ssar[c] = time.Since(start)
 		scopes[c] = sc
 		s.cols[c] = cols
 		if i == 0 {
@@ -182,7 +185,7 @@ func (h *Hub) Subscribe(ctx context.Context, q Query) (string, error) {
 	}
 	for _, c := range q.Clusters {
 		for _, ns := range scopes[c] {
-			hd, err := h.cache.Acquire(ctx, cache.Key{Cluster: c, GVR: q.GVR, Namespace: ns})
+			hd, err := h.cache.Acquire(cache.WithSSAR(ctx, ssar[c]), cache.Key{Cluster: c, GVR: q.GVR, Namespace: ns})
 			if err != nil {
 				s.release()
 				return "", err

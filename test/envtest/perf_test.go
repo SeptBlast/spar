@@ -95,11 +95,18 @@ func TestPerfSnapshot10kPods(t *testing.T) {
 	var after runtime.MemStats
 	runtime.ReadMemStats(&after)
 
-	watchList := "unknown"
+	d, err = b.core.Debug(ctx)
+	require.NoError(t, err)
+	watchList, pages := "unknown", 0
+	for _, st := range d.Timings {
+		if st.GVR == "/v1, Resource=pods" {
+			watchList, pages = fmt.Sprint(st.WatchList), pages+st.Pages
+		}
+	}
 	t.Logf("cold first snapshot (informer sync + snapshot): %s", cold.Round(time.Millisecond))
 	t.Logf("warm snapshot (Subscribe to snapshot event): %s (budget %s)", elapsed.Round(time.Microsecond), perfBudget)
 	t.Logf("HeapInuse after snapshot: %.1f MiB (after GC: %.1f MiB, limit %d MiB)", heapMB, float64(after.HeapInuse)/(1<<20), perfHeapLimit>>20)
-	t.Logf("WatchList streaming: %s (KUBE_FEATURE_WatchListClient=%q requested; not detectable from the client)", watchList, os.Getenv("KUBE_FEATURE_WatchListClient"))
+	t.Logf("WatchList streaming: %s, LIST pages %d (KUBE_FEATURE_WatchListClient=%q)", watchList, pages, os.Getenv("KUBE_FEATURE_WatchListClient"))
 
 	require.Less(t, elapsed, perfBudget, "warm all-namespace snapshot of %d pods", perfPods)
 	require.Less(t, ms.HeapInuse, uint64(perfHeapLimit), "HeapInuse after snapshot")

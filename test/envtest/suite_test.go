@@ -7,6 +7,7 @@ package envtest
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -115,6 +116,10 @@ func kubeconfigFromREST(t testing.TB, cfg *rest.Config, name string) string {
 type backendOpts struct {
 	grace time.Duration
 	tags  config.ClusterTags
+	// watchList is cache.Options.WatchList.
+	watchList bool
+	// wrap, when set, wraps the HTTP transport of the backend's clients.
+	wrap func(http.RoundTripper) http.RoundTripper
 }
 
 type backend struct {
@@ -133,8 +138,9 @@ func newBackend(t testing.TB, kubeconfig, id string, o backendOpts) *backend {
 	if o.tags != (config.ClusterTags{}) {
 		cfg.Clusters[id] = o.tags
 	}
-	clusters := cluster.NewManager(cfg, []string{kubeconfig}, ev.emit, cluster.ManagerOptions{})
-	informers := cache.NewManager(func(cid string) (*cluster.Conn, bool) { return clusters.Get(cid) }, cache.Options{Grace: o.grace})
+	clusters := cluster.NewManager(cfg, []string{kubeconfig}, ev.emit, cluster.ManagerOptions{WrapTransport: o.wrap})
+	informers := cache.NewManager(func(cid string) (*cluster.Conn, bool) { return clusters.Get(cid) },
+		cache.Options{Grace: o.grace, WatchList: o.watchList})
 	c := core.New(core.Deps{
 		Config: cfg, ConfigDir: t.TempDir(), Clusters: clusters, Cache: informers, Emit: ev.emit,
 	})

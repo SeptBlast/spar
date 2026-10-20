@@ -8,6 +8,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/SeptBlast/spar/internal/cache"
 	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/config"
 	"github.com/SeptBlast/spar/internal/ops"
@@ -72,4 +73,9 @@ type DebugInfo struct {
 	ActiveInformers int `json:"activeInformers"`
 	Subscriptions   int `json:"subscriptions"`
 	Sessions        int `json:"sessions"`
+	// Timings are the cold-start stages of the last informers started.
+	Timings []SyncTiming `json:"timings"`
 }
+
+// SyncTiming is one informer's cold-start breakdown.
+type SyncTiming = cache.SyncTiming

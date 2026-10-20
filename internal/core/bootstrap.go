@@ -27,7 +27,9 @@ const (
 // $SPAR_HOME) and starts the kubeconfig watcher. The returned func shuts
 // everything down and is safe to call more than once.
 func Bootstrap(ctx context.Context, emit event.Emitter) (*Core, func(), error) {
-	// Must precede any client construction: client-go reads it once.
+	// Must precede any client construction: client-go reads it once. The
+	// informer cache still syncs with LIST unless cache.Options.WatchList
+	// is set (watch streams are not compressed; see Task 27).
 	if _, set := os.LookupEnv(watchListEnv); !set {
 		if err := os.Setenv(watchListEnv, "true"); err != nil {
 			return nil, nil, apierr.New(apierr.Internal, "set %s: %v", watchListEnv, err)
