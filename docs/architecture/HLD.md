@@ -232,7 +232,7 @@ Notes:
 
 ### 4.3 Bootstrap wiring (`core.Bootstrap`)
 
-1. Set `KUBE_FEATURE_WatchListClient=true` (unless set) before any client is built, so WatchList streaming is used where the server supports it.
+1. Set `KUBE_FEATURE_WatchListClient=true` (unless set) before any client is built. Since Task 27, each informer **opts out of WatchList by default** and syncs with one gzip LIST: watch streams aren't compressed, and on prod-01 WatchList moved 48 MB where LIST moved 6 MB (cold pods went from 24.6s to 4.3s). WatchList stays available through `cache.Options.WatchList`.
 2. `config.Dir()` → `config.Load()` → `audit.NewFileLogger(dir/audit.jsonl)`.
 3. `cluster.NewManager(cfg, sources, emit)`. Sources come from `config.kubeconfigs`, else `cluster.DefaultSources()`.
 4. `cache.NewManager(conns = clusters.Get)`.

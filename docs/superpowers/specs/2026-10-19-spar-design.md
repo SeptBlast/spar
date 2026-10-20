@@ -234,7 +234,8 @@ UI ◀── snapshot, then delta{added[], updated[], removed[]} ─────
 
 - The informer `SetTransform` strips `metadata.managedFields` and the `kubectl.kubernetes.io/last-applied-configuration` annotation.
 - **Secrets** are watched as `PartialObjectMetadata` only (metadata informer). Values are fetched on demand when the user reveals them, and never cached.
-- **WatchList streaming** is enabled when the server supports it (Kubernetes 1.32+), to reduce memory spikes during initial list.
+- **Initial sync uses a gzip-compressed LIST, not WatchList streaming** (revised 2026-10-20 after Task 27). kube-apiserver compresses LIST responses but never compresses watch streams. On prod-01, the WatchList initial sync for 5.7k pods sent **48 MB** where a LIST sent **6 MB**, and the cold load fell from 24.6s to 4.3s once LIST was used. WatchList stays available as an opt-in (`cache.Options.WatchList`) for clusters on fast local networks, where apiserver memory matters more than bandwidth.
+- **Diagnostics:** every informer start records a `SyncTiming` (SSAR, first list, synced, objects, pages, whether WatchList was used). The last 50 appear in the Debug panel.
 
 ### 4.5 Writes
 
