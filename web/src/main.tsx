@@ -1,0 +1,19 @@
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { AppShell } from '@/app/AppShell'
+import { createClusterStore } from '@/features/clusters/clusterStore'
+import { defaultTransport } from '@/transport'
+import './styles.css'
+
+const { transport, desktop } = defaultTransport()
+const clusters = createClusterStore(transport)
+void clusters.getState().start()
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <AppShell clusters={clusters} desktop={desktop} />
+  </StrictMode>,
+)
+
+// Configure the bundled Monaco off the startup path (no CDN).
+void import('@/lib/monaco')

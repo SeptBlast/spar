@@ -6,7 +6,12 @@ coverage.out
 
 # Frontend
 node_modules/
-web/dist/
+web/dist/*
+!web/dist/.gitkeep
+web/src/wailsjs/
+web/package.json.md5
+web/*.local
+cmd/spar/build/darwin/Info.dev.plist
 
 # OS / editor
 .DS_Store

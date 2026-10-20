@@ -24,8 +24,12 @@ perf:
 web:
 	npm --prefix web ci && npm --prefix web run build
 
+# The Wails CLI (v2.17.0) is installed with `go install`; fall back to
+# $(go env GOPATH)/bin when it is not on PATH.
+WAILS ?= $(or $(shell command -v wails 2>/dev/null),$(shell go env GOPATH)/bin/wails)
+
 dev:
-	cd cmd/spar && wails dev
+	cd cmd/spar && $(WAILS) dev
 
 build:
-	cd cmd/spar && wails build
+	cd cmd/spar && $(WAILS) build

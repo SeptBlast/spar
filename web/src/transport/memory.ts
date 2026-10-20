@@ -1,0 +1,43 @@
+import { SparError, toSparError, type Transport } from './transport'
+import type { ApiMethods, SparEvent } from './types'
+
+export type MemoryHandlers = { [K in keyof ApiMethods]?: ApiMethods[K] }
+
+export interface MemoryTransport extends Transport {
+  /** Every call made, as [method, ...args]. */
+  calls: unknown[][]
+  /** Push an event to every onEvent handler. */
+  emit(ev: SparEvent): void
+}
+
+/**
+ * An in-process Transport for tests and for running the UI in a plain
+ * browser (`npm run dev` outside Wails). Unhandled methods reject with
+ * `internal`.
+ */
+export function createMemoryTransport(handlers: MemoryHandlers = {}): MemoryTransport {
+  const listeners = new Set<(e: SparEvent) => void>()
+  const calls: unknown[][] = []
+  return {
+    calls,
+    emit(ev) {
+      for (const h of [...listeners]) h(ev)
+    },
+    call(m, ...args) {
+      calls.push([m, ...args])
+      const fn = handlers[m] as ((...a: unknown[]) => Promise<unknown>) | undefined
+      const p: Promise<unknown> = fn
+        ? Promise.resolve()
+            .then(() => fn(...args))
+            .catch((reason: unknown) => {
+              throw toSparError(reason)
+            })
+        : Promise.reject(new SparError('internal', `${m} is not available in this transport`))
+      return p as ReturnType<ApiMethods[typeof m]>
+    },
+    onEvent(h) {
+      listeners.add(h)
+      return () => listeners.delete(h)
+    },
+  }
+}

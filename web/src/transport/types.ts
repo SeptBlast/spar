@@ -1,0 +1,363 @@
+// Wire types mirroring the Go backend's JSON encoding exactly. Field names
+// follow the Go `json` tags; where a Go struct has no tags (stream.ObjectRef)
+// the Go field names are the JSON keys. Go nil slices and maps encode as null.
+
+/** apierr.Code — the only error codes the backend produces. */
+export type ErrorCode =
+  | 'unreachable'
+  | 'forbidden'
+  | 'conflict'
+  | 'not_found'
+  | 'invalid'
+  | 'auth_expired'
+  | 'internal'
+
+export const ERROR_CODES: readonly ErrorCode[] = [
+  'unreachable',
+  'forbidden',
+  'conflict',
+  'not_found',
+  'invalid',
+  'auth_expired',
+  'internal',
+]
+
+/** apierr.Error */
+export interface ApiError {
+  code: ErrorCode
+  message: string
+}
+
+/** cluster.State */
+export type ClusterState =
+  | 'connecting'
+  | 'ready'
+  | 'degraded'
+  | 'unreachable'
+  | 'auth_expired'
+  | 'disconnected'
+
+/** config.ClusterTags */
+export interface ClusterTags {
+  production: boolean
+  readOnly: boolean
+}
+
+/** cluster.Info */
+export interface ClusterInfo {
+  id: string
+  name: string
+  server: string
+  defaultNamespace: string
+  file: string
+  state: ClusterState
+  message?: string
+  tags: ClusterTags
+  invalid?: boolean
+}
+
+/** resources.GVR */
+export interface GVR {
+  group: string
+  version: string
+  resource: string
+}
+
+/** resources.ColumnHeader */
+export interface ColumnHeader {
+  name: string
+  type: string
+}
+
+/** resources.Cat* */
+export type ResourceCategory =
+  | 'Workloads'
+  | 'Config'
+  | 'Network'
+  | 'Storage'
+  | 'Access Control'
+  | 'Cluster'
+  | 'Custom Resources'
+  | 'Other'
+
+/** resources.ResourceType */
+export interface ResourceType {
+  gvr: GVR
+  kind: string
+  namespaced: boolean
+  verbs: string[] | null
+  category: ResourceCategory | string
+  columns: ColumnHeader[] | null
+}
+
+/** resources.Accelerator */
+export interface Accelerator {
+  vendor: string
+  family: string
+  product: string
+  memoryMiB: number
+  mig: boolean
+  resource: string
+  count: number
+  allocatable: number
+}
+
+/** resources.Status* */
+export type RowStatus = 'ok' | 'warn' | 'error' | 'pending'
+
+/** stream.Row */
+export interface Row {
+  key: string
+  uid: string
+  cluster: string
+  namespace: string
+  name: string
+  resourceVersion: string
+  cells: string[] | null
+  status: RowStatus | string
+  /** RFC 3339 timestamp. */
+  createdAt: string
+  labels: Record<string, string> | null
+  /** Set on Node rows that carry an accelerator only. */
+  accelerator?: Accelerator
+}
+
+/** stream.Query */
+export interface Query {
+  clusters: string[]
+  gvr: GVR
+  namespaces: string[]
+  labelSelector: string
+  search: string
+}
+
+/**
+ * stream.ObjectRef. The Go struct has no json tags, so its keys are the Go
+ * field names. Go decodes keys case-insensitively, but objects coming back
+ * (Object.ref) always use these capitalised keys.
+ */
+export interface ObjectRef {
+  Cluster: string
+  GVR: GVR
+  Namespace: string
+  Name: string
+}
+
+/** ops.LogsRequest */
+export interface LogsRequest {
+  cluster: string
+  namespace: string
+  pod: string
+  container: string
+  follow: boolean
+  previous: boolean
+  timestamps: boolean
+  tailLines?: number
+  sinceSeconds?: number
+}
+
+/** ops.ExecRequest */
+export interface ExecRequest {
+  cluster: string
+  namespace: string
+  pod: string
+  container: string
+  command: string[]
+}
+
+/** core.GetOptions */
+export interface GetOptions {
+  revealSecret: boolean
+}
+
+/** core.DeleteOptions */
+export interface DeleteOptions {
+  confirm: string
+}
+
+/** core.Object */
+export interface KubeObject {
+  ref: ObjectRef
+  yaml: string
+  resourceVersion: string
+  kind: string
+}
+
+/** core.EventItem */
+export interface EventItem {
+  type: string
+  reason: string
+  message: string
+  source: string
+  count: number
+  /** RFC 3339 timestamp. */
+  lastSeen: string
+}
+
+/** core.ResourceLine */
+export interface ResourceLine {
+  name: string
+  capacity: string
+  allocatable: string
+  requested: string
+  limits: string
+  requestedFraction: number
+}
+
+/** core.ResourceSummary */
+export interface ResourceSummary {
+  lines: ResourceLine[] | null
+  accelerator?: Accelerator
+}
+
+/** core.GPUInventoryRow */
+export interface GPUInventoryRow {
+  vendor: string
+  family: string
+  product: string
+  mig: boolean
+  unit: string
+  nodes: number
+  gpus: number
+  allocatable: number
+  requested: number
+  free: number
+  notReady: number
+  cordoned: number
+}
+
+/** core.ClusterSummary */
+export interface ClusterSummary {
+  totals: ResourceLine[] | null
+  gpus: GPUInventoryRow[] | null
+}
+
+/** core.DebugInfo */
+export interface DebugInfo {
+  activeInformers: number
+  subscriptions: number
+  sessions: number
+}
+
+/**
+ * core.API as bound by the Wails adapter: one method per API method, same
+ * name and arguments without ctx. Every method returns a Promise.
+ */
+export interface ApiMethods {
+  ListClusters(): Promise<ClusterInfo[] | null>
+  ConnectCluster(id: string): Promise<void>
+  SetClusterTags(id: string, tags: ClusterTags): Promise<void>
+  ListResourceTypes(clusterID: string): Promise<ResourceType[] | null>
+  Subscribe(q: Query): Promise<string>
+  SubscribeObject(ref: ObjectRef): Promise<string>
+  Unsubscribe(id: string): Promise<void>
+  Get(ref: ObjectRef, opts: GetOptions): Promise<KubeObject | null>
+  Events(ref: ObjectRef): Promise<EventItem[] | null>
+  Apply(ref: ObjectRef, yaml: string, resourceVersion: string): Promise<KubeObject | null>
+  Delete(ref: ObjectRef, opts: DeleteOptions): Promise<void>
+  OpenLogs(req: LogsRequest): Promise<string>
+  OpenExec(req: ExecRequest): Promise<string>
+  SessionInput(id: string, data: string): Promise<void>
+  SessionResize(id: string, cols: number, rows: number): Promise<void>
+  CloseSession(id: string): Promise<void>
+  NodeResources(ref: ObjectRef): Promise<ResourceSummary>
+  ClusterSummary(clusterID: string): Promise<ClusterSummary>
+  Debug(): Promise<DebugInfo>
+}
+
+export type ApiMethodName = keyof ApiMethods
+
+/** Every bound method name, kept in sync with ApiMethods by the type below. */
+export const API_METHODS = [
+  'ListClusters',
+  'ConnectCluster',
+  'SetClusterTags',
+  'ListResourceTypes',
+  'Subscribe',
+  'SubscribeObject',
+  'Unsubscribe',
+  'Get',
+  'Events',
+  'Apply',
+  'Delete',
+  'OpenLogs',
+  'OpenExec',
+  'SessionInput',
+  'SessionResize',
+  'CloseSession',
+  'NodeResources',
+  'ClusterSummary',
+  'Debug',
+] as const satisfies readonly ApiMethodName[]
+
+// Compile-time check that API_METHODS lists every ApiMethods key.
+type _AllMethodsListed = Exclude<ApiMethodName, (typeof API_METHODS)[number]> extends never
+  ? true
+  : never
+export const _allMethodsListed: _AllMethodsListed = true
+
+// ---- Push events (event.Event), discriminated on `type` -------------------
+
+export interface ClusterStateEvent {
+  type: 'cluster-state'
+  cluster: ClusterInfo
+}
+
+export interface SnapshotEvent {
+  type: 'snapshot'
+  subId: string
+  columns: ColumnHeader[] | null
+  rows: Row[] | null
+}
+
+export interface ResyncEvent {
+  type: 'resync'
+  subId: string
+  columns: ColumnHeader[] | null
+  rows: Row[] | null
+}
+
+export interface DeltaEvent {
+  type: 'delta'
+  subId: string
+  added?: Row[]
+  updated?: Row[]
+  removed?: string[]
+}
+
+export interface ObjectEvent {
+  type: 'object'
+  subId: string
+  object: Record<string, unknown>
+}
+
+export interface ObjectDeletedEvent {
+  type: 'object-deleted'
+  subId: string
+}
+
+/** Logs send `lines`; exec sends `data`. */
+export interface SessionDataEvent {
+  type: 'session-data'
+  sessionId: string
+  lines?: string[]
+  data?: string
+}
+
+export interface SessionClosedEvent {
+  type: 'session-closed'
+  sessionId: string
+  error?: ApiError
+}
+
+export type SparEvent =
+  | ClusterStateEvent
+  | SnapshotEvent
+  | ResyncEvent
+  | DeltaEvent
+  | ObjectEvent
+  | ObjectDeletedEvent
+  | SessionDataEvent
+  | SessionClosedEvent
+
+export type SparEventType = SparEvent['type']
