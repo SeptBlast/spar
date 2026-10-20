@@ -2,11 +2,11 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-10-20 15:15 IST
+- Last updated: 2026-10-20 15:47 IST
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-20 and 24 are done (21 of 33). Task 27 (cold-sync performance on real clusters) is in progress. Scope grew again on 2026-10-20 with Tasks 27-33 (cluster catalog, navigation tree, pod table and detail, resizing, settings; ADR 0007). Draft PR: https://github.com/SeptBlast/spar/pull/1
+Progress: Tasks 1-20, 24 and 27 are done (22 of 33). Task 28 (cluster catalog tree and hotbar) is in progress. Draft PR: https://github.com/SeptBlast/spar/pull/1
 
 ## 1. Status
 
@@ -38,7 +38,7 @@ Progress: Tasks 1-20 and 24 are done (21 of 33). Task 27 (cold-sync performance 
 | 24 | Accelerator model, GPU columns, resource summaries (backend) | done | daa1c69, b5a2621, 97e9524 | 2 fix rounds (MIG units; untrusted family labels; paged pod list; whole-token product matching; scheduler sidecar rule) |
 | 25 | GPU-first UI (icon, resources card, cluster overview) | not started | - | - |
 | 26 | Multiple live contexts (split panes, compare, cross-cluster diff) | not started | - | - |
-| 27 | Cold-sync performance on real clusters | in progress | - | - |
+| 27 | Cold-sync performance on real clusters | done | a0efbdb | clean. Root cause: WatchList initial sync is uncompressed (48 MB vs 6 MB gzip LIST). prod-01 cold pods 24.6s → 4.3s |
 | 28 | Cluster catalog tree and hotbar | not started | - | - |
 | 29 | Per-cluster navigation tree (incl. Applications, Device Resources) | not started | - | - |
 | 30 | Pod table: container circles, QoS, links, metrics-server usage | not started | - | - |
