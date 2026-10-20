@@ -2,11 +2,11 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-10-20 10:31 IST
+- Last updated: 2026-10-20 11:13 IST
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-18 and 24 are done (19 of 26). Task 19 (resource sidebar, live table, pane model) is in progress. Draft PR: https://github.com/SeptBlast/spar/pull/1
+Progress: Tasks 1-19 and 24 are done (20 of 26). Task 20 (detail panel, YAML editor, guarded delete) is in progress. Open concern: cold first sync on prod-01 takes 25-60s; a backend perf investigation follows Task 20. Draft PR: https://github.com/SeptBlast/spar/pull/1
 
 ## 1. Status
 
@@ -30,7 +30,7 @@ Progress: Tasks 1-18 and 24 are done (19 of 26). Task 19 (resource sidebar, live
 | 16 | Core API | done | 6a458a8, ebf3bf2 | 1 fix round (secret leak via last-applied annotation; blind overwrite; exec on read-only; tag data race) |
 | 17 | envtest integration suite and perf benchmark | done | 60c80ed, fd6f67a | 1 fix round (perf query scoped to its namespaces; env and namespace cleanup). 10k pods: warm snapshot 28-36ms, 90-98 MiB heap |
 | 18 | Desktop shell: Wails adapter, transport, scaffold, cluster rail | done | 4966052, 356bdec | 1 fix round (panic recovery at Wails boundary; removed contexts pruned; CSP; ObjectRef JSON tags) |
-| 19 | Resource sidebar and live table | not started | - | - |
+| 19 | Resource sidebar, filters, virtualised live table, pane model | done | 84a5e0e, 80c84c2 | 1 fix round (syncing state; filters respect external pane writes; per-type table reset). Live: 5.7k pods on prod-01, ~32 DOM rows |
 | 20 | Detail panel, YAML editing, delete guards | not started | - | - |
 | 21 | Bottom dock: logs and terminal | not started | - | - |
 | 22 | Command palette, keyboard, persistence, theme, debug panel | not started | - | - |
