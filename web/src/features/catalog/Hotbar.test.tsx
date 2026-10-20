@@ -86,19 +86,75 @@ describe('Hotbar', () => {
     expect(store.getState().hotbarError?.message).toBe('disk full')
   })
 
-  it('⌘⇧N focuses hotbar slot N', async () => {
+  it('⌥⌘N focuses hotbar slot N; ⌘⇧N (macOS screenshots) is not ours', async () => {
     const { t, store } = await setup(['gamma', 'gone', 'beta'])
     await act(async () => {
-      fireEvent.keyDown(window, { code: 'Digit2', key: '@', metaKey: true, shiftKey: true })
+      fireEvent.keyDown(window, { code: 'Digit2', key: '™', metaKey: true, altKey: true })
     })
     expect(t.calls).toContainEqual(['ConnectCluster', 'beta'])
     expect(store.getState().focusedCluster).toBe('beta')
-    // No slot 3: nothing happens; plain ⌘2 is not ours.
+    // No slot 3; ⌘⇧1 and plain ⌘1 are not hotbar chords.
     await act(async () => {
-      fireEvent.keyDown(window, { code: 'Digit3', key: '#', metaKey: true, shiftKey: true })
+      fireEvent.keyDown(window, { code: 'Digit3', key: '£', metaKey: true, altKey: true })
+      fireEvent.keyDown(window, { code: 'Digit1', key: '!', metaKey: true, shiftKey: true })
       fireEvent.keyDown(window, { code: 'Digit1', key: '1', metaKey: true })
     })
     expect(store.getState().focusedCluster).toBe('beta')
+    expect(t.calls.filter((c) => c[0] === 'ConnectCluster')).toHaveLength(1)
+  })
+
+  it('ignores the chord in editable targets and while a dialog is open', async () => {
+    const { t } = await setup(['alpha'])
+    const chord = { code: 'Digit1', key: '¡', metaKey: true, altKey: true }
+    const input = document.createElement('input')
+    const area = document.createElement('textarea')
+    const editable = document.createElement('div')
+    editable.setAttribute('contenteditable', 'true') // jsdom lacks the contentEditable setter
+    const monaco = document.createElement('div')
+    monaco.className = 'monaco-editor'
+    const monacoInner = document.createElement('span')
+    monaco.append(monacoInner)
+    const xterm = document.createElement('div')
+    xterm.className = 'xterm'
+    document.body.append(input, area, editable, monaco, xterm)
+    for (const el of [input, area, editable, monacoInner, xterm]) {
+      await act(async () => {
+        fireEvent.keyDown(el, chord)
+      })
+    }
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    document.body.append(dialog)
+    await act(async () => {
+      fireEvent.keyDown(window, chord)
+    })
+    expect(t.calls.some((c) => c[0] === 'ConnectCluster')).toBe(false)
+    dialog.remove()
+    await act(async () => {
+      fireEvent.keyDown(window, chord)
+    })
+    expect(t.calls).toContainEqual(['ConnectCluster', 'alpha'])
+    for (const el of [input, area, editable, monaco, xterm]) el.remove()
+  })
+
+  it('is a toolbar with one tab stop and ←/→/Home/End roving focus', async () => {
+    const { bar } = await setup(['alpha', 'beta', 'gamma'])
+    const slot = (id: string) => within(bar()).getByTestId(`hotbar-${id}`)
+    expect(slot('alpha')).toHaveAttribute('tabindex', '0')
+    expect(slot('beta')).toHaveAttribute('tabindex', '-1')
+    slot('alpha').focus()
+    fireEvent.keyDown(slot('alpha'), { key: 'ArrowRight' })
+    expect(slot('beta')).toHaveFocus()
+    expect(slot('beta')).toHaveAttribute('tabindex', '0')
+    expect(slot('alpha')).toHaveAttribute('tabindex', '-1')
+    fireEvent.keyDown(slot('beta'), { key: 'End' })
+    expect(slot('gamma')).toHaveFocus()
+    fireEvent.keyDown(slot('gamma'), { key: 'ArrowRight' })
+    expect(slot('gamma')).toHaveFocus()
+    fireEvent.keyDown(slot('gamma'), { key: 'Home' })
+    expect(slot('alpha')).toHaveFocus()
+    fireEvent.keyDown(slot('alpha'), { key: 'ArrowLeft' })
+    expect(slot('alpha')).toHaveFocus()
   })
 
   it('pins and unpins from the tree row', async () => {

@@ -10,6 +10,8 @@ func TestDetectProvider(t *testing.T) {
 	cases := []struct {
 		name, server, ctx, want string
 	}{
+		{"rancher proxied eks is generic", "https://rancher.example.com/k8s/clusters/c-m-abc123", "prod-eks", ProviderGeneric},
+		{"gke private raw ip", "https://172.16.0.2", "gke_proj_us-central1_private", ProviderGKE},
 		{"eks arn context", "https://ABCDEF.gr7.ap-south-1.eks.amazonaws.com", "arn:aws:eks:ap-south-1:123456789012:cluster/prod-uat", ProviderEKS},
 		{"eks arn only", "https://10.0.0.1", "arn:aws:eks:us-east-1:1:cluster/x", ProviderEKS},
 		{"eks govcloud arn", "https://10.0.0.1", "arn:aws-us-gov:eks:us-gov-west-1:1:cluster/x", ProviderEKS},
@@ -30,6 +32,20 @@ func TestDetectProvider(t *testing.T) {
 				t.Fatalf("DetectProvider(%q, %q) = %q, want %q", c.server, c.ctx, got, c.want)
 			}
 		})
+	}
+}
+
+// update-kubeconfig --alias renames the context but keeps the ARN as the
+// kubeconfig cluster name.
+func TestDetectProviderFromClusterName(t *testing.T) {
+	if got := DetectProviderFor(Context{Name: "uat", ClusterName: "arn:aws:eks:ap-south-1:1:cluster/uat", Server: "https://10.0.0.1"}); got != ProviderEKS {
+		t.Fatalf("aliased EKS = %q", got)
+	}
+	if got := DetectProviderFor(Context{Name: "main", ClusterName: "gke_p_z_main", Server: "https://10.0.0.2"}); got != ProviderGKE {
+		t.Fatalf("aliased GKE = %q", got)
+	}
+	if got := DetectProviderFor(Context{Name: "x", ClusterName: "x", Server: "https://10.0.0.3:6443"}); got != ProviderGeneric {
+		t.Fatalf("generic = %q", got)
 	}
 }
 

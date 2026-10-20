@@ -5,13 +5,13 @@ import { STATE_LABEL } from '@/features/clusters/health'
 import { cn } from '@/lib/utils'
 import type { ClusterInfo } from '@/transport/types'
 import { ClusterAvatar } from './ClusterAvatar'
+import { chordBlocked, hotbarSlot, isMac } from './keyboard'
 import { reorder } from './names'
 
-/** Slots reachable with ⌘⇧1–⌘⇧9. */
+/** Slots reachable with ⌥⌘1–⌥⌘9. */
 const MAX_SHORTCUT = 9
 
-const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
-const MOD = isMac ? '⌘⇧' : 'Ctrl+Shift+'
+const MOD = isMac ? '⌥⌘' : 'Ctrl+Alt+'
 
 interface HotbarProps {
   store: ClusterStore
@@ -19,8 +19,9 @@ interface HotbarProps {
 
 /**
  * Hotbar (spec §6.3): pinned clusters at the top of the catalog tree.
- * Drag (or Alt+←/→) reorders, ⌘⇧1–⌘⇧9 focuses slot N, and every change is
- * persisted through SetHotbar. Pinned IDs whose cluster no longer exists
+ * It is a toolbar with one tab stop (←/→/Home/End move focus). Drag (or
+ * Alt+←/→) reorders, ⌥⌘1–⌥⌘9 (Ctrl+Alt elsewhere) focuses slot N, and every
+ * change is persisted through SetHotbar. Pinned IDs whose cluster no longer exists
  * are hidden but kept.
  */
 export function Hotbar({ store }: HotbarProps) {
@@ -37,18 +38,18 @@ export function Hotbar({ store }: HotbarProps) {
   }, [hotbar, clusters])
   const visible = useMemo(() => pinned.map((c) => c.id), [pinned])
 
+  const [active, setActive] = useState<string | null>(null)
+  const tabStop = active && visible.includes(active) ? active : (visible[0] ?? null)
   const dragging = useRef<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const slotRefs = useRef(new Map<string, HTMLButtonElement>())
 
-  // ⌘⇧1–⌘⇧9 (Ctrl+Shift elsewhere) jumps to slot N. `code` is used because
-  // Shift changes `key` (⌘⇧1 reports "!").
+  // ⌥⌘1–⌥⌘9 jumps to slot N, except while typing or in a dialog.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (!e.shiftKey || e.altKey || !(isMac ? e.metaKey : e.metaKey || e.ctrlKey)) return
-      const m = /^Digit([1-9])$/.exec(e.code)
-      if (!m) return
-      const id = visible[Number(m[1]) - 1]
+      const n = hotbarSlot(e)
+      if (n === null || chordBlocked(e)) return
+      const id = visible[n - 1]
       if (!id) return
       e.preventDefault()
       void activate(id)
@@ -57,18 +58,34 @@ export function Hotbar({ store }: HotbarProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [visible, activate])
 
+  const focusSlot = (id: string | undefined) => {
+    if (!id) return
+    setActive(id)
+    slotRefs.current.get(id)?.focus()
+  }
+
   const move = (from: string, to: string) => {
     if (from === to) return
     void setHotbar(reorder(hotbar, visible, from, to))
   }
 
   const onSlotKey = (e: KeyboardEvent<HTMLButtonElement>, id: string) => {
-    if (!e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
-    e.preventDefault()
     const i = visible.indexOf(id)
+    if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault()
+      focusSlot(e.key === 'Home' ? visible[0] : visible.at(-1))
+      return
+    }
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    e.preventDefault()
     const j = e.key === 'ArrowLeft' ? i - 1 : i + 1
     if (j < 0 || j >= visible.length) return
+    if (!e.altKey) {
+      focusSlot(visible[j])
+      return
+    }
     move(id, visible[j])
+    setActive(id)
     // Keep focus on the moved slot after React re-renders.
     queueMicrotask(() => slotRefs.current.get(id)?.focus())
   }
@@ -95,12 +112,14 @@ export function Hotbar({ store }: HotbarProps) {
                 else slotRefs.current.delete(c.id)
               }}
               type="button"
+              tabIndex={c.id === tabStop ? 0 : -1}
+              onFocus={() => setActive(c.id)}
               draggable
               data-cluster={c.id}
               data-testid={`hotbar-${c.id}`}
               aria-label={`${c.name}, hotbar slot ${n}`}
               aria-current={focused === c.id ? 'true' : undefined}
-              aria-keyshortcuts={n <= MAX_SHORTCUT ? `${isMac ? 'Meta' : 'Control'}+Shift+${n}` : undefined}
+              aria-keyshortcuts={n <= MAX_SHORTCUT ? `${isMac ? 'Meta' : 'Control'}+Alt+${n}` : undefined}
               title={`${c.name} (${STATE_LABEL[c.state]})${shortcut}\nDrag or Alt+←/→ to reorder`}
               onClick={() => void activate(c.id)}
               onKeyDown={(e) => onSlotKey(e, c.id)}

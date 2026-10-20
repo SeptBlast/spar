@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTransport } from '@/app/spar'
+import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { formatAge, useNow } from '@/lib/age'
 import { cn } from '@/lib/utils'
 import type { ObjectRef, ResourceType } from '@/transport/types'
@@ -68,8 +69,9 @@ function splitAPIVersion(apiVersion: string): { group: string; version: string }
 function useResourceTypes(cluster: string, enabled: boolean): ResourceType[] | null {
   const transport = useTransport()
   const [types, setTypes] = useState<{ cluster: string; list: ResourceType[] } | null>(null)
+  const usable = useClusterUsable(cluster)
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || !usable) return
     let live = true
     transport.call('ListResourceTypes', cluster).then(
       (list) => live && setTypes({ cluster, list: list ?? [] }),
@@ -78,7 +80,7 @@ function useResourceTypes(cluster: string, enabled: boolean): ResourceType[] | n
     return () => {
       live = false
     }
-  }, [transport, cluster, enabled])
+  }, [transport, cluster, enabled, usable])
   return types?.cluster === cluster ? types.list : null
 }
 

@@ -114,16 +114,18 @@ func (c *Core) kubeSource(id string) (kubernetes.Interface, bool) {
 	return conn.Kube, true
 }
 
-// conn returns the live connection for id, connecting if necessary.
-func (c *Core) conn(ctx context.Context, id string) (*cluster.Conn, error) {
+// conn returns the live connection for id. It never dials: Spar contacts a
+// cluster (and runs its credential plugin) only on an explicit user action,
+// and ConnectCluster is the only path that does. A cluster that is not
+// connected is Unreachable "not connected", or NotFound when unknown.
+func (c *Core) conn(_ context.Context, id string) (*cluster.Conn, error) {
 	if conn, ok := c.clusters.Get(id); ok && conn != nil {
 		return conn, nil
 	}
-	conn, err := c.clusters.Connect(ctx, id)
-	if err != nil {
-		return nil, apierr.As(err)
+	if !c.clusters.Has(id) {
+		return nil, apierr.New(apierr.NotFound, "cluster %q not found", id)
 	}
-	return conn, nil
+	return nil, apierr.New(apierr.Unreachable, "cluster %q is not connected; connect it first", id)
 }
 
 func (c *Core) tags(id string) config.ClusterTags {
@@ -135,7 +137,7 @@ func (c *Core) ListClusters(_ context.Context) ([]cluster.Info, error) {
 	return c.clusters.List(), nil
 }
 
-// ConnectCluster connects to id.
+// ConnectCluster connects to id. It is the only call that dials a cluster.
 func (c *Core) ConnectCluster(ctx context.Context, id string) error {
 	_, err := c.clusters.Connect(ctx, id)
 	return wrap(err)

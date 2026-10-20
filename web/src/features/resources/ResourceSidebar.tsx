@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { useStore } from 'zustand'
-import { useClusterStore, useTransport } from '@/app/spar'
+import { useTransport } from '@/app/spar'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { cn } from '@/lib/utils'
 import { usePane, usePanes } from '@/state/panes'
 import { toSparError, type SparError } from '@/transport/transport'
@@ -21,8 +21,7 @@ function typeLabel(t: ResourceType, dupes: Set<string>): string {
 export function ResourceSidebar({ paneId }: { paneId: string }) {
   const transport = useTransport()
   const cluster = usePaneCluster(paneId)
-  const state = useStore(useClusterStore(), (s) => s.clusters.find((c) => c.id === cluster)?.state)
-  const ready = state === 'ready' || state === 'degraded'
+  const ready = useClusterUsable(cluster)
   const pane = usePane(paneId)
   const update = usePanes((s) => s.update)
   const [result, setResult] = useState<{ cluster: string; types: ResourceType[]; error: SparError | null } | null>(null)
@@ -55,7 +54,7 @@ export function ResourceSidebar({ paneId }: { paneId: string }) {
       ) : current?.error ? (
         <p className="p-3 text-xs text-status-error">Could not load resource types: {current.error.message}</p>
       ) : !current ? (
-        <p className="p-3 text-xs text-muted-foreground">{ready ? 'Loading resource types…' : 'Waiting for the cluster…'}</p>
+        <p className="p-3 text-xs text-muted-foreground">{ready ? 'Loading resource types…' : 'Connect the cluster to see its resource types.'}</p>
       ) : (
         <ScrollArea className="min-h-0 flex-1">
           <nav aria-label="Resource types" className="flex flex-col gap-3 py-2">

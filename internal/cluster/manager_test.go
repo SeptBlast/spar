@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -178,14 +179,15 @@ func TestReconnectBackoffDoublesToMax(t *testing.T) {
 		Clock: fc,
 		Connector: func(Context) (*Conn, error) {
 			mu.Lock()
+			defer mu.Unlock()
 			calls++
-			mu.Unlock()
+			if calls == 1 {
+				return &Conn{}, nil
+			}
 			return nil, errors.New("dial tcp: connection refused")
 		},
 	}, p)
-	if _, err := m.Connect(context.Background(), "down"); apierr.As(err).Code != apierr.Unreachable {
-		t.Fatalf("err = %v", err)
-	}
+	dropLive(t, m, "down")
 	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second,
 		16 * time.Second, 32 * time.Second, 60 * time.Second, 60 * time.Second}
 	for i := 1; i < len(want); i++ {
@@ -199,6 +201,20 @@ func TestReconnectBackoffDoublesToMax(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("delays = %v, want prefix of %v", got, want)
 		}
+	}
+}
+
+// dropLive connects id (the Connector must succeed first), then simulates
+// the live connection dropping: Degraded, and a reconnect that fails as
+// Unreachable.
+func dropLive(t *testing.T, m *Manager, id string) {
+	t.Helper()
+	if _, err := m.Connect(context.Background(), id); err != nil {
+		t.Fatalf("first connect: %v", err)
+	}
+	m.MarkDegraded(id, "watch failed")
+	if _, err := m.Connect(context.Background(), id); apierr.As(err).Code != apierr.Unreachable {
+		t.Fatalf("reconnect err = %v", err)
 	}
 }
 
@@ -216,7 +232,7 @@ func waitFor(t *testing.T, cond func() bool) {
 func TestBackoffResetsAfterSuccess(t *testing.T) {
 	fc := testingclock.NewFakeClock(time.Unix(1000, 0))
 	var mu sync.Mutex
-	fail := true
+	fail := false
 	m := newMgr(t, &recorder{}, ManagerOptions{Clock: fc, Connector: func(c Context) (*Conn, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -225,6 +241,13 @@ func TestBackoffResetsAfterSuccess(t *testing.T) {
 		}
 		return &Conn{}, nil
 	}}, writeKubeconfig(t, "f", "https://127.0.0.1:1", tokenUser))
+	if _, err := m.Connect(context.Background(), "f"); err != nil {
+		t.Fatal(err)
+	}
+	m.MarkDegraded("f", "x")
+	mu.Lock()
+	fail = true
+	mu.Unlock()
 	_, _ = m.Connect(context.Background(), "f")
 	mu.Lock()
 	fail = false
@@ -234,6 +257,81 @@ func TestBackoffResetsAfterSuccess(t *testing.T) {
 	waitFor(t, func() bool { return m.List()[0].State == Ready })
 	if len(m.retryDelays("f")) != 0 {
 		t.Fatal("delays should reset on success")
+	}
+}
+
+// A first connect that fails is never retried in the background: Spar
+// contacts a cluster only on an explicit user action.
+func TestFirstConnectFailureIsNotRetried(t *testing.T) {
+	fc := testingclock.NewFakeClock(time.Unix(1000, 0))
+	var calls atomic.Int64
+	m := newMgr(t, &recorder{}, ManagerOptions{Clock: fc, Connector: func(Context) (*Conn, error) {
+		calls.Add(1)
+		return nil, errors.New("dial tcp: connection refused")
+	}}, writeKubeconfig(t, "down", "https://127.0.0.1:1", tokenUser))
+	if _, err := m.Connect(context.Background(), "down"); apierr.As(err).Code != apierr.Unreachable {
+		t.Fatalf("err = %v", err)
+	}
+	if d := m.retryDelays("down"); len(d) != 0 || fc.HasWaiters() {
+		t.Fatalf("first-connect failure scheduled retries %v", d)
+	}
+	fc.Step(time.Hour)
+	time.Sleep(20 * time.Millisecond)
+	if calls.Load() != 1 {
+		t.Fatalf("dialled %d times", calls.Load())
+	}
+}
+
+const execUser = `    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      command: /bin/false
+      interactiveMode: Never`
+
+// A context whose credentials come from an exec plugin (or auth-provider)
+// is never retried in the background, even after it was Ready: a retry
+// would re-run the plugin, which may open a browser login.
+func TestExecAuthContextIsNeverRetried(t *testing.T) {
+	authProvider := `    auth-provider:
+      name: oidc
+      config: {idp-issuer-url: "https://idp.example"}`
+	for name, user := range map[string]string{"exec": execUser, "authprovider": authProvider} {
+		t.Run(name, func(t *testing.T) {
+			fc := testingclock.NewFakeClock(time.Unix(1000, 0))
+			var calls atomic.Int64
+			m := newMgr(t, &recorder{}, ManagerOptions{Clock: fc, Connector: func(Context) (*Conn, error) {
+				if calls.Add(1) == 1 {
+					return &Conn{}, nil
+				}
+				return nil, errors.New("dial tcp: connection refused")
+			}}, writeKubeconfig(t, name, "https://127.0.0.1:1", user))
+			if c := m.contextOf(name); !c.ExecAuth {
+				t.Fatalf("ExecAuth not detected: %+v", c)
+			}
+			dropLive(t, m, name)
+			if d := m.retryDelays(name); len(d) != 0 || fc.HasWaiters() {
+				t.Fatalf("exec-auth context scheduled retries %v", d)
+			}
+		})
+	}
+}
+
+// An exec plugin that hangs past the probe timeout is an auth problem
+// (the plugin is waiting for a login), not an unreachable server.
+func TestExecPluginTimeoutIsAuthExpired(t *testing.T) {
+	srv := versionServer(t, 200, 0)
+	user := `    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      command: /bin/sh
+      args: ["-c", "sleep 5"]
+      interactiveMode: Never`
+	m := newMgr(t, &recorder{}, ManagerOptions{ProbeTimeout: 300 * time.Millisecond},
+		writeKubeconfig(t, "hang", srv.URL, user))
+	_, err := m.Connect(context.Background(), "hang")
+	if ae := apierr.As(err); ae.Code != apierr.AuthExpired {
+		t.Fatalf("err = %v", err)
+	}
+	if m.List()[0].State != AuthExpired || len(m.retryDelays("hang")) != 0 {
+		t.Fatalf("state %v delays %v", m.List()[0].State, m.retryDelays("hang"))
 	}
 }
 
@@ -336,7 +434,7 @@ func TestHealthExecPluginHangIsBounded(t *testing.T) {
 	}
 	select {
 	case err := <-done:
-		if ae := apierr.As(err); ae.Code != apierr.Unreachable {
+		if ae := apierr.As(err); ae.Code != apierr.AuthExpired {
 			t.Fatalf("err = %v", err)
 		}
 	case <-time.After(2 * time.Second):

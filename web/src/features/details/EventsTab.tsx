@@ -2,6 +2,7 @@ import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
+import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { formatAge, useNow } from '@/lib/age'
 import { cn } from '@/lib/utils'
 import { toSparError } from '@/transport/transport'
@@ -16,9 +17,11 @@ export function EventsTab({ objRef }: { objRef: ObjectRef }) {
   const now = useNow()
   const [items, setItems] = useState<EventItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const usable = useClusterUsable(objRef.cluster)
 
   const load = useCallback(() => {
     let live = true
+    if (!usable) return () => {}
     transport.call('Events', objRef).then(
       (list) => {
         if (!live) return
@@ -30,7 +33,7 @@ export function EventsTab({ objRef }: { objRef: ObjectRef }) {
     return () => {
       live = false
     }
-  }, [transport, objRef])
+  }, [transport, objRef, usable])
 
   useEffect(() => load(), [load])
 

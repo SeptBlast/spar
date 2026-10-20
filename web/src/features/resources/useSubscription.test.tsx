@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import { SparProvider } from '@/app/SparContext'
 import { createClusterStore } from '@/features/clusters/clusterStore'
+import { clusterInfo } from '@/test/spar'
 import { createMemoryTransport, type MemoryTransport } from '@/transport/memory'
 import type { Query, Row } from '@/transport/types'
 import { useSubscription } from './useSubscription'
@@ -55,6 +56,8 @@ function backendLike() {
 
 function wrapperFor(t: MemoryTransport) {
   const clusters = createClusterStore(t)
+  // Subscriptions run only for live, ready clusters.
+  clusters.setState({ clusters: [clusterInfo('c1')], liveClusters: ['c1'], loaded: true })
   return ({ children }: { children: ReactNode }) => (
     <SparProvider transport={t} clusters={clusters}>
       {children}
@@ -187,5 +190,23 @@ describe('useSubscription', () => {
     await act(async () => resolve('sub-mine'))
     expect(result.current.state.order).toEqual(['c1/mine'])
     expect(result.current.loading).toBe(false)
+  })
+})
+
+describe('useSubscription connect gate', () => {
+  it('does not subscribe while the cluster is not live and ready', async () => {
+    const t = backendLike()
+    const clusters = createClusterStore(t)
+    clusters.setState({ clusters: [clusterInfo('c1', { state: 'disconnected' })], liveClusters: [], loaded: true })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <SparProvider transport={t} clusters={clusters}>
+        {children}
+      </SparProvider>
+    )
+    const { result } = renderHook(() => useSubscription(pods), { wrapper })
+    expect(result.current.loading).toBe(false)
+    expect(t.calls.some((c) => c[0] === 'Subscribe')).toBe(false)
+    act(() => clusters.setState({ clusters: [clusterInfo('c1')], liveClusters: ['c1'] }))
+    await waitFor(() => expect(t.calls.some((c) => c[0] === 'Subscribe')).toBe(true))
   })
 })

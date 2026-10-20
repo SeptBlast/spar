@@ -63,6 +63,18 @@ export function isConnectedState(s: ClusterState): boolean {
   return CONNECTED_STATES.has(s)
 }
 
+/**
+ * isUsable reports whether cluster-scoped calls may be made for `id`: the
+ * user made it live and the backend reports a working connection (ready, or
+ * degraded, which keeps its connection). Spar never contacts a cluster that
+ * is not usable; the UI offers an explicit Connect instead.
+ */
+export function isUsable(s: Pick<ClusterStoreState, 'clusters' | 'liveClusters'>, id: string | null | undefined): boolean {
+  if (!id || !s.liveClusters.includes(id)) return false
+  const st = s.clusters.find((c) => c.id === id)?.state
+  return st === 'ready' || st === 'degraded'
+}
+
 function upsert(list: ClusterInfo[], info: ClusterInfo): ClusterInfo[] {
   const i = list.findIndex((c) => c.id === info.id)
   if (i < 0) return [...list, info]

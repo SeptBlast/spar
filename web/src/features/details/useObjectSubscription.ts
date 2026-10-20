@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTransport } from '@/app/spar'
+import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { toSparError, type SparError } from '@/transport/transport'
 import type { ObjectDeletedEvent, ObjectEvent, ObjectRef, SparEvent } from '@/transport/types'
 
@@ -60,7 +61,8 @@ const IDLE: ObjectSubscription = { object: null, deleted: false, error: null, lo
  */
 export function useObjectSubscription(ref: ObjectRef | null): ObjectSubscription {
   const transport = useTransport()
-  const key = ref ? JSON.stringify(ref) : null
+  const usable = useClusterUsable(ref?.cluster)
+  const key = ref && usable ? JSON.stringify(ref) : null
   const [current, setCurrent] = useState<{ key: string | null } & ObjectSubscription>({ key: null, ...IDLE })
 
   useEffect(() => {

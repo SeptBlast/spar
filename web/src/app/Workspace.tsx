@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useClusterStore } from '@/app/spar'
+import { Button } from '@/components/ui/button'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { HEALTH_DOT_CLASS, shortName, STATE_LABEL } from '@/features/clusters/health'
+import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { Filters } from '@/features/resources/Filters'
 import { ResourceTable } from '@/features/resources/ResourceTable'
 import { usePaneCluster, usePaneSubscription } from '@/features/resources/useSubscription'
@@ -43,18 +45,26 @@ export function PaneView({ paneId }: { paneId: string }) {
     }
   }, [cluster, paneId, update])
 
-  const usable = info && (info.state === 'ready' || info.state === 'degraded')
+  const usable = useClusterUsable(cluster)
+  const connect = useStore(clusters, (s) => s.connect)
 
   let body
   if (!loaded) body = <Centered>Loading kubeconfig contexts…</Centered>
-  else if (connectError) body = <Centered>Could not connect: {connectError.message}</Centered>
   else if (!info)
     body = (
       <Centered>
-        {count > 0 ? `${count} contexts found. Click a cluster in the rail to connect.` : 'No kubeconfig contexts found.'}
+        {count > 0 ? `${count} contexts found. Pick a cluster in the catalog to connect.` : 'No kubeconfig contexts found.'}
       </Centered>
     )
-  else if (!usable) body = <Centered>{info.message || `${STATE_LABEL[info.state]}…`}</Centered>
+  else if (!usable)
+    body = (
+      <ConnectPlaceholder
+        name={info.name}
+        connecting={info.state === 'connecting'}
+        error={connectError?.message ?? info.message}
+        onConnect={() => void connect(info.id, { focus: false })}
+      />
+    )
   else if (!pane?.gvr) body = <Centered>Pick a resource type from the sidebar.</Centered>
   else
     body = (
@@ -117,6 +127,39 @@ export function PaneView({ paneId }: { paneId: string }) {
         />
       )}
     </section>
+  )
+}
+
+/**
+ * ConnectPlaceholder stands in for a pane whose cluster is not live and
+ * ready. Connecting is always an explicit user action.
+ */
+function ConnectPlaceholder({
+  name,
+  connecting,
+  error,
+  onConnect,
+}: {
+  name: string
+  connecting: boolean
+  error?: string
+  onConnect: () => void
+}) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
+      {error && (
+        <p role="alert" className="max-w-md break-words text-status-error">
+          Could not connect: {error}
+        </p>
+      )}
+      {connecting ? (
+        <p>Connecting…</p>
+      ) : (
+        <Button size="sm" aria-label={`Connect ${name}`} onClick={onConnect}>
+          Connect {shortName(name)}
+        </Button>
+      )}
+    </div>
   )
 }
 

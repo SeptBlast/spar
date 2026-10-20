@@ -175,6 +175,7 @@ func newFakeCluster(t *testing.T, id string, objs ...runtime.Object) *fakeCluste
 }
 
 type fixture struct {
+	dials    atomic.Int64 // Connector calls
 	core     *Core
 	audit    *memAudit
 	events   *events
@@ -185,6 +186,13 @@ type fixture struct {
 // newFixture builds a Core over three contexts: dev (untagged), prod
 // (Production) and ro (ReadOnly), each with its own fake clients.
 func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
+	t.Helper()
+	return newFixtureWith(t, true, objs...)
+}
+
+// newFixtureWith is newFixture; connect=false leaves every cluster
+// Disconnected.
+func newFixtureWith(t *testing.T, connect bool, objs ...runtime.Object) *fixture {
 	t.Helper()
 	dir := t.TempDir()
 	kc := filepath.Join(dir, "kubeconfig")
@@ -213,6 +221,7 @@ func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 	}}
 	mgr := cluster.NewManager(cfg, []string{kc}, f.events.emit, cluster.ManagerOptions{
 		Connector: func(c cluster.Context) (*cluster.Conn, error) {
+			f.dials.Add(1)
 			fc, ok := f.clusters[c.Name]
 			if !ok {
 				return nil, errors.New("no such fake cluster")
@@ -231,8 +240,10 @@ func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 		Emit:      f.events.emit,
 	})
 	t.Cleanup(func() { f.core.Shutdown(5 * time.Second) })
-	for _, n := range []string{"dev", "prod", "ro"} {
-		require.NoError(t, f.core.ConnectCluster(context.Background(), n))
+	if connect {
+		for _, n := range []string{"dev", "prod", "ro"} {
+			require.NoError(t, f.core.ConnectCluster(context.Background(), n))
+		}
 	}
 	return f
 }
@@ -1022,4 +1033,44 @@ func TestSetHotbarRaceWithManager(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+// Spar never dials implicitly: only ConnectCluster contacts a cluster.
+func TestClusterCallsNeverDialImplicitly(t *testing.T) {
+	f := newFixtureWith(t, false)
+	ctx := context.Background()
+	ref := stream.ObjectRef{Cluster: "dev", GVR: cmGVR, Namespace: "default", Name: "cm1"}
+	calls := map[string]func() error{
+		"Subscribe": func() error {
+			_, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"dev"}, GVR: cmGVR})
+			return err
+		},
+		"SubscribeObject":   func() error { _, err := f.core.SubscribeObject(ctx, ref); return err },
+		"ListResourceTypes": func() error { _, err := f.core.ListResourceTypes(ctx, "dev"); return err },
+		"Get":               func() error { _, err := f.core.Get(ctx, ref, GetOptions{}); return err },
+		"Events":            func() error { _, err := f.core.Events(ctx, ref); return err },
+		"Apply":             func() error { _, err := f.core.Apply(ctx, ref, cmYAML, "1"); return err },
+		"Delete":            func() error { return f.core.Delete(ctx, ref, DeleteOptions{}) },
+		"ClusterSummary":    func() error { _, err := f.core.ClusterSummary(ctx, "dev"); return err },
+		"OpenLogs": func() error {
+			_, err := f.core.OpenLogs(ctx, ops.LogsRequest{Cluster: "dev", Namespace: "default", Pod: "p"})
+			return err
+		},
+		"OpenExec": func() error {
+			_, err := f.core.OpenExec(ctx, ops.ExecRequest{Cluster: "dev", Namespace: "default", Pod: "p"})
+			return err
+		},
+	}
+	for name, call := range calls {
+		err := call()
+		require.Error(t, err, name)
+		require.Equal(t, apierr.Unreachable, codeOf(t, err), name)
+		require.Contains(t, msgOf(t, err), "not connected; connect it first", name)
+	}
+	require.Zero(t, f.dials.Load(), "a cluster call dialled without ConnectCluster")
+
+	require.NoError(t, f.core.ConnectCluster(ctx, "dev"))
+	require.EqualValues(t, 1, f.dials.Load())
+	_, err := f.core.ListResourceTypes(ctx, "dev")
+	require.NoError(t, err)
 }

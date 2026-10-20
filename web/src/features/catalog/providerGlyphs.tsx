@@ -6,7 +6,7 @@ import { PROVIDER_LABEL } from './names'
  * Provider glyphs (spec §6.3). These are Spar's own monogram badges, drawn
  * in-house: a three-letter monogram in a provider-specific outline. They
  * are not vendor logos (ADR 0001/0007). Generic clusters (RKE2, k3s,
- * kubeadm) get no glyph.
+ * kubeadm) get a small plain hexagon.
  */
 
 /** Outline per provider, in a 24x12 box: notched, pill, slanted. */
@@ -23,8 +23,21 @@ interface ProviderGlyphProps {
 }
 
 export function ProviderGlyph({ provider, className, ...rest }: ProviderGlyphProps) {
-  if (provider === 'generic') return null
   const label = PROVIDER_LABEL[provider]
+  if (provider === 'generic') {
+    return (
+      <svg
+        role="img"
+        aria-label={label}
+        viewBox="0 0 24 12"
+        className={cn('h-3 w-6 shrink-0', className)}
+        data-provider={provider}
+        {...rest}
+      >
+        <path d="M12 1 L16.5 3.5 V8.5 L12 11 L7.5 8.5 V3.5 Z" fill="none" stroke="currentColor" strokeWidth="1" />
+      </svg>
+    )
+  }
   return (
     <svg
       role="img"

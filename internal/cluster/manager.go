@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -88,6 +89,20 @@ type entry struct {
 	cancelRetry func()
 	backoff     time.Duration
 	delays      []time.Duration // scheduled retry delays, for tests
+	// everReady is set once the cluster has been Ready in this process.
+	// Only such a cluster (a dropped live connection) is retried in the
+	// background; a first connect that fails waits for the user.
+	everReady bool
+}
+
+// autoRetryLocked reports whether a failed connect of e may be retried in
+// the background. Spar never contacts a cluster or runs its credential
+// plugin without a user action, so: never for exec/auth-provider contexts
+// (a retry would re-run the plugin, which may open a browser login), never
+// for a cluster that was not Ready before, and only when Unreachable.
+// Callers hold m.mu.
+func (e *entry) autoRetryLocked(st State) bool {
+	return st == Unreachable && e.everReady && !e.ctx.ExecAuth
 }
 
 // Manager owns connections to every configured cluster.
@@ -141,7 +156,7 @@ func (m *Manager) infoLocked(e *entry) Info {
 	return Info{
 		ID: e.ctx.ID, Name: e.ctx.Name, Server: e.ctx.Server,
 		DefaultNamespace: e.ctx.Namespace, File: e.ctx.File, Source: e.ctx.Source,
-		Provider: DetectProvider(e.ctx.Server, e.ctx.Name),
+		Provider: DetectProviderFor(e.ctx),
 		State:    e.state, Message: e.message,
 		Tags: m.cfg.Tags(e.ctx.ID), Invalid: e.invalid,
 	}
@@ -236,6 +251,13 @@ func (m *Manager) List() []Info {
 	return out
 }
 
+// Has reports whether id is a known cluster.
+func (m *Manager) Has(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.entries[id] != nil
+}
+
 // Get returns the live connection for id when it is Ready or Degraded.
 func (m *Manager) Get(id string) (*Conn, bool) {
 	m.mu.Lock()
@@ -307,18 +329,18 @@ func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
 		e.flight = nil
 		if err == nil {
 			e.state, e.message, e.conn = Ready, "", conn
-			e.backoff, e.delays = 0, nil
+			e.backoff, e.delays, e.everReady = 0, nil, true
 		} else {
-			st, msg := classify(err)
+			st, msg := classifyFor(target, err)
 			e.state, e.message, e.conn = st, msg, nil
 			f.err = apierr.New(apierr.Code(st), "%s", msg)
-			if st == Unreachable && !m.closed {
+			if e.autoRetryLocked(st) && !m.closed {
 				m.scheduleRetryLocked(e)
 			}
 		}
 		out = append(out, m.infoLocked(e))
 	} else if err != nil {
-		st, msg := classify(err)
+		st, msg := classifyFor(target, err)
 		f.err = apierr.New(apierr.Code(st), "%s", msg)
 	}
 	if err == nil && f.err == nil {
@@ -331,6 +353,19 @@ func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
 		return nil, f.err
 	}
 	return f.conn, nil
+}
+
+// errDialTimeout marks dialBounded's own timeout.
+var errDialTimeout = errors.New("timed out")
+
+// classifyFor is classify, except that for an exec/auth-provider context a
+// dial timeout is AuthExpired: the plugin is most likely waiting for an
+// interactive login, which Spar must not keep re-triggering.
+func classifyFor(c Context, err error) (State, string) {
+	if c.ExecAuth && errors.Is(err, errDialTimeout) {
+		return AuthExpired, err.Error()
+	}
+	return classify(err)
 }
 
 // dialBounded runs dial under an outer ProbeTimeout. Exec credential plugins
@@ -353,7 +388,7 @@ func (m *Manager) dialBounded(ctx context.Context, c Context) (*Conn, error) {
 	case r := <-ch:
 		return r.conn, r.err
 	case <-t.C():
-		return nil, fmt.Errorf("timed out after %s (credential plugin or API server not responding)", m.opts.ProbeTimeout)
+		return nil, fmt.Errorf("%w after %s (credential plugin or API server not responding)", errDialTimeout, m.opts.ProbeTimeout)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -419,6 +454,16 @@ func (e *entry) stopRetryLocked() {
 		e.cancelRetry()
 		e.cancelRetry = nil
 	}
+}
+
+// contextOf returns the loaded context for id, for tests.
+func (m *Manager) contextOf(id string) Context {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.entries[id]; e != nil {
+		return e.ctx
+	}
+	return Context{}
 }
 
 // retryDelays returns the retry delays scheduled for id since the last

@@ -26,6 +26,10 @@ type Context struct {
 	User        string
 	Namespace   string
 	Server      string
+	// ExecAuth is true when the context's user gets credentials from an
+	// exec plugin or auth-provider. Spar never re-runs such a plugin on its
+	// own (no background retry): it may open a browser login.
+	ExecAuth bool
 }
 
 // SourceError reports a kubeconfig source that could not be read.
@@ -92,6 +96,9 @@ func LoadContexts(paths []string) ([]Context, []SourceError) {
 				}
 				if cl := cfg.Clusters[c.Cluster]; cl != nil {
 					ctx.Server = cl.Server
+				}
+				if u := cfg.AuthInfos[c.AuthInfo]; u != nil {
+					ctx.ExecAuth = u.Exec != nil || u.AuthProvider != nil
 				}
 				out = append(out, ctx)
 			}

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createClusterStore } from '@/features/clusters/clusterStore'
@@ -131,11 +131,13 @@ describe('ClusterTree', () => {
       info('rke2', 'ready', {}, { source: FOLDER, file: `${FOLDER}/rke2.yaml` }),
       info('aks-1', 'ready', {}, { source: FOLDER, file: `${FOLDER}/aks.yaml`, provider: 'aks' }),
     ])
-    const local = screen.getByRole('group', { name: 'Local kubeconfigs' })
-    const kube = within(local).getByRole('group', { name: 'config' })
-    const folder = within(local).getByRole('group', { name: 'clusters.d' })
-    expect(within(kube).getByText('config')).toHaveAttribute('title', KUBE)
-    expect(within(folder).getByText('clusters.d')).toHaveAttribute('title', FOLDER)
+    const local = screen.getByRole('tree', { name: 'Local kubeconfigs' })
+    const kubeItem = within(local).getByRole('treeitem', { name: 'config' })
+    const folderItem = within(local).getByRole('treeitem', { name: 'clusters.d' })
+    expect(within(kubeItem).getByText('config')).toHaveAttribute('title', KUBE)
+    expect(within(folderItem).getByText('clusters.d')).toHaveAttribute('title', FOLDER)
+    const kube = within(kubeItem).getByRole('group', { name: 'config' })
+    const folder = within(folderItem).getByRole('group', { name: 'clusters.d' })
     expect(within(kube).getByTestId('cluster-gke_p_z_main')).toBeInTheDocument()
     expect(within(folder).getByTestId('cluster-rke2')).toBeInTheDocument()
     // Each cluster appears once in the tree.
@@ -144,13 +146,14 @@ describe('ClusterTree', () => {
     expect(screen.getByTestId('provider-arn:aws:eks:ap-south-1:1:cluster/uat')).toHaveAttribute('aria-label', 'EKS')
     expect(screen.getByTestId('provider-gke_p_z_main')).toHaveAttribute('aria-label', 'GKE')
     expect(screen.getByTestId('provider-aks-1')).toHaveAttribute('aria-label', 'AKS')
-    expect(screen.queryByTestId('provider-rke2')).toBeNull()
+    // Generic clusters get the small generic glyph too.
+    expect(screen.getByTestId('provider-rke2')).toHaveAttribute('aria-label', 'Kubernetes')
 
     // Filter by provider.
     await user.type(screen.getByRole('searchbox', { name: 'Filter clusters' }), 'aks')
     expect(screen.getByTestId('cluster-aks-1')).toBeInTheDocument()
     expect(screen.queryByTestId('cluster-rke2')).toBeNull()
-    expect(screen.queryByRole('group', { name: 'config' })).toBeNull()
+    expect(screen.queryByRole('treeitem', { name: 'config' })).toBeNull()
 
     // Filter by name.
     await user.clear(screen.getByRole('searchbox', { name: 'Filter clusters' }))
@@ -194,6 +197,66 @@ describe('ClusterTree', () => {
     const { clusterColor } = await import('./color')
     expect(screen.getByTestId('avatar-a').style.color).toBe(clusterColor('a'))
     expect(screen.getByTestId('avatar-b').style.color).toBe('rgb(18, 52, 86)')
+  })
+
+  it('is a keyboard tree: one tab stop, ↑/↓/Home/End move, →/← expand/collapse, Enter activates', async () => {
+    const { t, store } = await setup([
+      info('a1', 'disconnected'),
+      info('a2', 'disconnected'),
+      info('b1', 'disconnected', {}, { source: FOLDER, file: `${FOLDER}/b1.yaml` }),
+    ])
+    const tree = screen.getByRole('tree', { name: 'Local kubeconfigs' })
+    const items = () => within(tree).getAllByRole('treeitem')
+    const item = (name: RegExp | string) => within(tree).getByRole('treeitem', { name })
+    // One tab stop.
+    expect(items().filter((el) => el.tabIndex === 0)).toHaveLength(1)
+    const src = item('config')
+    expect(src).toHaveAttribute('tabindex', '0')
+    expect(src).toHaveAttribute('aria-level', '1')
+    expect(src).toHaveAttribute('aria-expanded', 'true')
+    src.focus()
+
+    fireEvent.keyDown(src, { key: 'ArrowDown' })
+    expect(item(/^a1 /)).toHaveFocus()
+    expect(item(/^a1 /)).toHaveAttribute('aria-level', '2')
+    expect(item(/^a1 /)).toHaveAttribute('aria-expanded', 'false')
+    expect(items().filter((el) => el.tabIndex === 0)).toEqual([item(/^a1 /)])
+
+    // → expands (and makes it live), ← collapses, ← again goes to the parent.
+    await act(async () => {
+      fireEvent.keyDown(item(/^a1 /), { key: 'ArrowRight' })
+    })
+    expect(item(/^a1 /)).toHaveAttribute('aria-expanded', 'true')
+    expect(t.calls).toContainEqual(['ConnectCluster', 'a1'])
+    fireEvent.keyDown(item(/^a1 /), { key: 'ArrowLeft' })
+    expect(item(/^a1 /)).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.keyDown(item(/^a1 /), { key: 'ArrowLeft' })
+    expect(src).toHaveFocus()
+
+    // ← on an expanded source collapses it; its clusters leave the tab order.
+    fireEvent.keyDown(src, { key: 'ArrowLeft' })
+    expect(src).toHaveAttribute('aria-expanded', 'false')
+    expect(within(tree).queryByRole('treeitem', { name: /^a2 / })).toBeNull()
+    fireEvent.keyDown(src, { key: 'ArrowDown' })
+    expect(item('clusters.d')).toHaveFocus()
+    fireEvent.keyDown(item('clusters.d'), { key: 'ArrowUp' })
+    expect(src).toHaveFocus()
+    fireEvent.keyDown(src, { key: 'ArrowRight' })
+    expect(src).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.keyDown(src, { key: 'End' })
+    expect(item(/^b1 /)).toHaveFocus()
+    fireEvent.keyDown(item(/^b1 /), { key: 'Home' })
+    expect(src).toHaveFocus()
+
+    // Enter on a cluster activates it (connect + focus).
+    fireEvent.keyDown(src, { key: 'ArrowDown' })
+    fireEvent.keyDown(item(/^a1 /), { key: 'ArrowDown' })
+    await act(async () => {
+      fireEvent.keyDown(item(/^a2 /), { key: 'Enter' })
+    })
+    expect(store.getState().focusedCluster).toBe('a2')
+    expect(item(/^a2 /)).toHaveAttribute('aria-selected', 'true')
   })
 
   describe('removed contexts', () => {

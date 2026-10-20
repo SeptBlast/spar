@@ -33,6 +33,17 @@ func DetectProvider(server, contextName string) string {
 	return ProviderGeneric
 }
 
+// DetectProviderFor classifies c from its server URL, context name and
+// kubeconfig cluster name. The cluster name matters for aliased contexts:
+// `aws eks update-kubeconfig --alias` renames the context but keeps the ARN
+// as the cluster name, and likewise for gke_ names.
+func DetectProviderFor(c Context) string {
+	if p := DetectProvider(c.Server, c.Name); p != ProviderGeneric {
+		return p
+	}
+	return DetectProvider("", c.ClusterName)
+}
+
 // isEKSARN matches arn:<partition>:eks:..., covering aws, aws-cn and aws-us-gov.
 func isEKSARN(s string) bool {
 	parts := strings.SplitN(s, ":", 4)
