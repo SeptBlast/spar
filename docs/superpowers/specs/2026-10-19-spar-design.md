@@ -434,7 +434,11 @@ The cluster list is a **tree**, not a flat rail of icons. Lens is the UX referen
 - **Cluster avatar:** a Kubernetes-wheel glyph tinted by a stable colour derived from the cluster ID, so the same cluster always has the same colour in every pane. The user can override the colour in Settings.
 - **Health dot** on the right, and a **production** red ring or **read-only** lock as before.
 - **Expand a cluster** to show its navigation tree (§6.4) inline. Expanding a cluster makes it *live* (§4.10). Collapsing it does not disconnect it.
-- **Hotbar:** pin clusters to a compact bar at the top of the tree. Order is set by drag, ⌘⇧1–⌘⇧9 jumps to a pinned cluster, and the order is persisted in `~/.spar/config.yaml` under `hotbar:`.
+- **Hotbar:** pin clusters to a compact bar at the top of the tree. Order is set by drag or Alt+←/→. ⌥⌘1–⌥⌘9 jumps to a pinned cluster; ⌘⇧3/4/5 are avoided because macOS reserves them for screenshots. The order is persisted in `~/.spar/config.yaml` under `hotbar:`.
+- **Spar never contacts a cluster on its own.** It connects only after an explicit user action: clicking, expanding, a hotbar click or shortcut, or Connect/Retry.
+  - Restored panes show a *Connect* placeholder rather than connecting.
+  - Contexts whose credentials come from an exec or auth-provider plugin (SSO, browser logins) are never retried in the background.
+  - Background reconnect applies only to clusters that were connected in this session and then dropped.
 - Search box: filters clusters by name or provider.
 
 ### 6.4 Per-cluster navigation tree (added 2026-10-20)
