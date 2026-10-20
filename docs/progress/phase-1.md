@@ -2,11 +2,11 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-10-20 20:37 IST
+- Last updated: 2026-10-20 21:11 IST
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-20, 24, 27 and 28 are done (23 of 33). A follow-up fix stops informers on mid-session 401/403 so credential plugins never re-run without user action; Task 29 (navigation tree) follows. Draft PR: https://github.com/SeptBlast/spar/pull/1
+Progress: Tasks 1-20, 24, 27, 28 and 28b (mid-session 401 stops informers; credential plugins never re-run unattended) are done (23 of 33 plan tasks). Task 29 (navigation tree) is in progress. Draft PR: https://github.com/SeptBlast/spar/pull/1
 
 ## 1. Status
 
