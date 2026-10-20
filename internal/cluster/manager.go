@@ -57,6 +57,9 @@ type Conn struct {
 	Dynamic  dynamic.Interface
 	Kube     kubernetes.Interface
 	Metadata metadata.Interface
+	// ExecAuth is true when the context's user runs an exec/auth-provider
+	// credential plugin; see IsAuthError.
+	ExecAuth bool
 }
 
 // ManagerOptions tunes a Manager. Zero values select defaults.
@@ -121,7 +124,7 @@ type Manager struct {
 	closed  bool
 	// onDisconnect hooks run, outside mu, after a live connection is
 	// dropped by MarkAuthExpired. Guarded by mu.
-	onDisconnect []func(id string)
+	onDisconnect []func(id string, conn *Conn)
 
 	debounce    time.Duration // watcher debounce; zero means watchDebounce
 	reloadCount atomic.Int64  // watcher-triggered reloads, for tests
@@ -287,10 +290,11 @@ func (m *Manager) MarkDegraded(id, msg string) {
 }
 
 // OnDisconnect registers fn to run after a live connection is dropped
-// because its credentials were rejected (MarkAuthExpired). fn runs on the
+// because its credentials were rejected (MarkAuthExpired); conn is the
+// connection that was dropped. fn runs on the
 // caller's goroutine with no manager lock held, so it may call into the
 // informer cache and hub (lock order: cache.Manager.mu -> cluster.Manager.mu).
-func (m *Manager) OnDisconnect(fn func(id string)) {
+func (m *Manager) OnDisconnect(fn func(id string, conn *Conn)) {
 	m.mu.Lock()
 	m.onDisconnect = append(m.onDisconnect, fn)
 	m.mu.Unlock()
@@ -300,23 +304,26 @@ func (m *Manager) OnDisconnect(fn func(id string)) {
 // with msg: it cancels any retry timer, drops the cached Conn so Get reports
 // false, emits cluster-state and then runs the OnDisconnect hooks. It does
 // nothing for a cluster that is unknown, mid-connect or not live, so
-// repeated reports of one expiry are harmless. Reconnecting stays an
-// explicit user action (Connect).
-func (m *Manager) MarkAuthExpired(id, msg string) {
+// repeated reports of one expiry are harmless. conn is the connection the
+// failure was observed on: the call is a no-op unless it is still the
+// cluster's current one (compared under the manager lock), so a late report
+// from before a reconnect cannot expire the new connection. Reconnecting
+// stays an explicit user action (Connect).
+func (m *Manager) MarkAuthExpired(id string, conn *Conn, msg string) {
 	m.mu.Lock()
 	e := m.entries[id]
-	if m.closed || e == nil || e.conn == nil || (e.state != Ready && e.state != Degraded) {
+	if m.closed || e == nil || conn == nil || e.conn != conn || (e.state != Ready && e.state != Degraded) {
 		m.mu.Unlock()
 		return
 	}
 	e.stopRetryLocked()
 	e.state, e.message, e.conn = AuthExpired, msg, nil
 	info := m.infoLocked(e)
-	hooks := append([]func(string){}, m.onDisconnect...)
+	hooks := append([]func(string, *Conn){}, m.onDisconnect...)
 	m.mu.Unlock()
 	m.send(info)
 	for _, h := range hooks {
-		h(id)
+		h(id, conn)
 	}
 }
 
@@ -437,6 +444,9 @@ func (m *Manager) dial(ctx context.Context, c Context) (*Conn, error) {
 		if conn != nil && conn.ID == "" {
 			conn.ID = c.ID
 		}
+		if conn != nil {
+			conn.ExecAuth = c.ExecAuth
+		}
 		return conn, err
 	}
 	rc, err := RESTConfigFor(c)
@@ -461,7 +471,7 @@ func (m *Manager) dial(ctx context.Context, c Context) (*Conn, error) {
 	if err := probe(ctx, rc, m.opts.ProbeTimeout); err != nil {
 		return nil, err
 	}
-	return &Conn{ID: c.ID, REST: rc, Dynamic: dyn, Kube: kube, Metadata: meta}, nil
+	return &Conn{ID: c.ID, REST: rc, Dynamic: dyn, Kube: kube, Metadata: meta, ExecAuth: c.ExecAuth}, nil
 }
 
 // scheduleRetryLocked arms the next backoff retry for e. Callers hold m.mu.

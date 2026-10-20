@@ -113,9 +113,11 @@ func TestUnauthorizedWatchErrorMarksAuthExpiredAndStopsInformers(t *testing.T) {
 	})
 	require.True(t, found)
 
-	// No re-list after the mark: wait past the reflector's 800ms backoff.
+	// No re-list after the mark. The window must outlast the reflector's
+	// first backoff, which is 0.8s to 1.6s (the stopped-informer assertion
+	// is in the cache package).
 	n := gate.lists.Load()
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(1800 * time.Millisecond)
 	require.Equal(t, n, gate.lists.Load(), "informers must not list again after auth_expired")
 
 	// Nothing reconnects by itself, and a dropped sub is gone.
@@ -159,4 +161,61 @@ func TestForbiddenDoesNotStopCluster(t *testing.T) {
 	}
 	d, _ := f.core.Debug(ctx)
 	require.Equal(t, 2, d.Subscriptions)
+}
+
+// A 401 observed by an informer of the previous connection, after the user
+// reconnected, must not expire the new connection or stop its informers.
+func TestStaleConnAuthErrorLeavesReconnectedClusterAlone(t *testing.T) {
+	f := newFixture(t, configMap("cm1", "default", "1"))
+	gate := gateConfigMaps(f.clusters["dev"], apierrors.NewUnauthorized("token expired"))
+	ctx := context.Background()
+
+	_, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"dev"}, GVR: cmGVR}) // informer on conn A
+	require.NoError(t, err)
+	a, _ := f.core.clusters.Get("dev")
+	f.core.clusters.MarkDegraded("dev", "flaky") // a Degraded cluster is re-dialled by Connect
+	require.NoError(t, f.core.ConnectCluster(ctx, "dev"))
+	b, _ := f.core.clusters.Get("dev")
+	require.NotSame(t, a, b)
+	podSub, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"dev"}, GVR: podGVR}) // informer on conn B
+	require.NoError(t, err)
+
+	gate.trip() // conn A's configmaps informer now sees 401
+	n := gate.lists.Load()
+	require.Eventually(t, func() bool { return gate.lists.Load() > n }, 5*time.Second, 5*time.Millisecond)
+	// Give the handler time to run, then check nothing happened to B.
+	time.Sleep(200 * time.Millisecond)
+
+	require.Equal(t, cluster.Ready, f.state("dev"))
+	got, ok := f.core.clusters.Get("dev")
+	require.True(t, ok)
+	require.Same(t, b, got)
+	_, found := f.events.find(func(e event.Event) bool { return e.Type == stream.EventError && e.SubID == podSub })
+	require.False(t, found)
+	require.Positive(t, f.core.cache.ActiveCount(), "conn B's informers must keep running")
+}
+
+// If the cluster is dropped while watchCRDs is acquiring the CRD informer,
+// the handle must not be kept: a reconnect has to re-watch on a fresh one.
+func TestCRDHandleDoesNotSurviveDropDuringAcquire(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.core.afterCRDAcquire = func() {
+		conn, _ := f.core.clusters.Get("dev")
+		f.core.dropCluster("dev", conn)
+	}
+	_, err := f.core.ListResourceTypes(ctx, "dev")
+	require.NoError(t, err)
+	ct := f.core.clusterTypesFor("dev")
+	f.core.typesMu.Lock()
+	require.Nil(t, ct.handle, "handle acquired on the dropped connection was kept")
+	f.core.typesMu.Unlock()
+
+	f.core.afterCRDAcquire = nil
+	f.core.invalidate("dev")
+	_, err = f.core.ListResourceTypes(ctx, "dev")
+	require.NoError(t, err)
+	f.core.typesMu.Lock()
+	require.NotNil(t, ct.handle, "re-watch after the drop")
+	f.core.typesMu.Unlock()
 }

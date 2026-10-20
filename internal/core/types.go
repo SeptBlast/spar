@@ -12,6 +12,7 @@ import (
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/cache"
+	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/resources"
 )
 
@@ -41,9 +42,12 @@ type clusterTypes struct {
 	loadMu sync.Mutex // serialises loads; see the lock order in core.go
 
 	// Guarded by Core.typesMu.
-	set    *typeSet
-	cols   map[resources.GVR][]resources.ColumnDef
-	gen    uint64
+	set  *typeSet
+	cols map[resources.GVR][]resources.ColumnDef
+	gen  uint64
+	// epoch counts drops of the cluster (releaseCRDWatchesFor). Unlike gen
+	// it is not bumped by CRD events.
+	epoch  uint64
 	handle *cache.Handle
 	remove func()
 }
@@ -163,6 +167,9 @@ func (c *Core) typesFor(ctx context.Context, id string) (*typeSet, error) {
 func (c *Core) watchCRDs(ctx context.Context, id string, ct *clusterTypes) bool {
 	actx, cancel := context.WithTimeout(ctx, crdWatchTimeout)
 	defer cancel()
+	c.typesMu.Lock()
+	epoch := ct.epoch
+	c.typesMu.Unlock()
 	h, err := c.cache.Acquire(actx, cache.Key{Cluster: id, GVR: crdGVR})
 	if err != nil {
 		slog.Warn("core: cannot watch CRDs; resource types cached briefly", "cluster", id, "err", err)
@@ -177,19 +184,31 @@ func (c *Core) watchCRDs(ctx context.Context, id string, ct *clusterTypes) bool 
 		UpdateFunc: func(_, _ any) { c.invalidate(id) },
 		DeleteFunc: func(any) { c.invalidate(id) },
 	})
+	if c.afterCRDAcquire != nil {
+		c.afterCRDAcquire() // test seam
+	}
 	c.typesMu.Lock()
+	if ct.epoch != epoch {
+		// The cluster was dropped (credentials expired) while we were
+		// acquiring: this handle belongs to the dead connection. Do not
+		// keep it, or a reconnect would reuse a frozen informer.
+		c.typesMu.Unlock()
+		remove()
+		h.Release()
+		return false
+	}
 	ct.handle, ct.remove = h, remove
 	c.typesMu.Unlock()
 	return true
 }
 
 // releaseCRDWatches drops every CRD informer handle.
-func (c *Core) releaseCRDWatches() { c.releaseCRDWatchesFor("") }
+func (c *Core) releaseCRDWatches() { c.releaseCRDWatchesFor("", nil) }
 
 // releaseCRDWatchesFor drops the CRD informer handle of cluster id (every
 // cluster when id is empty) and, for one cluster, its cached types, so a
 // later connect starts from fresh discovery and a fresh informer.
-func (c *Core) releaseCRDWatchesFor(id string) {
+func (c *Core) releaseCRDWatchesFor(id string, conn *cluster.Conn) {
 	type watch struct {
 		h      *cache.Handle
 		remove func()
@@ -200,6 +219,9 @@ func (c *Core) releaseCRDWatchesFor(id string) {
 		if id != "" && cid != id {
 			continue
 		}
+		if id != "" && ct.handle != nil && ct.handle.Conn() != conn {
+			continue // already re-watching on a newer connection
+		}
 		if ct.handle != nil {
 			ws = append(ws, watch{ct.handle, ct.remove})
 			ct.handle, ct.remove = nil, nil
@@ -207,6 +229,7 @@ func (c *Core) releaseCRDWatchesFor(id string) {
 		if id != "" {
 			ct.set, ct.cols = nil, nil
 			ct.gen++
+			ct.epoch++
 		}
 	}
 	c.typesMu.Unlock()

@@ -70,6 +70,10 @@ type Core struct {
 	logsFn logsFunc
 	execFn execFunc
 
+	// afterCRDAcquire, when set, runs in watchCRDs between Acquire and
+	// keeping the handle (tests only).
+	afterCRDAcquire func()
+
 	typesMu sync.Mutex
 	types   map[string]*clusterTypes
 
@@ -112,10 +116,10 @@ func New(deps Deps) *Core {
 }
 
 // dropCluster is the cluster manager's disconnect hook.
-func (c *Core) dropCluster(id string) {
-	c.hub.DropCluster(id, apierr.New(apierr.AuthExpired, "credentials for cluster %q expired; reconnect to continue", id))
-	c.cache.StopCluster(id)
-	c.releaseCRDWatchesFor(id)
+func (c *Core) dropCluster(id string, conn *cluster.Conn) {
+	c.hub.DropCluster(id, conn, apierr.New(apierr.AuthExpired, "credentials for cluster %q expired; reconnect to continue", id))
+	c.cache.StopCluster(id, conn)
+	c.releaseCRDWatchesFor(id, conn)
 }
 
 // kubeSource is the hub's non-blocking typed-client lookup.

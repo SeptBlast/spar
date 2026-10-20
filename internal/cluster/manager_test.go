@@ -469,31 +469,36 @@ func TestConnectAfterCloseDoesNotResurrect(t *testing.T) {
 
 func TestMarkAuthExpiredDropsConnAndRunsHooks(t *testing.T) {
 	rec := &recorder{}
-	m := newMgr(t, rec, ManagerOptions{Connector: func(Context) (*Conn, error) { return &Conn{}, nil }},
+	var dials int
+	m := newMgr(t, rec, ManagerOptions{Connector: func(Context) (*Conn, error) { dials++; return &Conn{}, nil }},
 		writeKubeconfig(t, "ok", "https://unused.invalid", tokenUser))
 	id := m.List()[0].ID
-	var hooked []string
-	m.OnDisconnect(func(id string) {
+	var hooked []*Conn
+	m.OnDisconnect(func(id string, c *Conn) {
 		// Hooks run without the manager lock: this must not deadlock.
-		_, ok := m.Get(id)
-		if ok {
+		if _, ok := m.Get(id); ok {
 			t.Error("Get true in hook")
 		}
-		hooked = append(hooked, id)
+		hooked = append(hooked, c)
 	})
 
-	m.MarkAuthExpired(id, "ignored: not connected")
+	m.MarkAuthExpired(id, &Conn{}, "ignored: not connected")
 	if len(hooked) != 0 {
 		t.Fatal("hook ran for a cluster that was not connected")
 	}
 
-	if _, err := m.Connect(t.Context(), id); err != nil {
+	conn, err := m.Connect(t.Context(), id)
+	if err != nil {
 		t.Fatal(err)
 	}
-	m.MarkAuthExpired(id, "token expired")
-	m.MarkAuthExpired(id, "again") // idempotent
+	m.MarkAuthExpired(id, &Conn{}, "stale") // not the current Conn: no-op
+	if m.List()[0].State != Ready || len(hooked) != 0 {
+		t.Fatalf("stale conn expired the cluster: %+v", m.List()[0])
+	}
+	m.MarkAuthExpired(id, conn, "token expired")
+	m.MarkAuthExpired(id, conn, "again") // idempotent
 
-	if len(hooked) != 1 || hooked[0] != id {
+	if len(hooked) != 1 || hooked[0] != conn {
 		t.Fatalf("hooks = %v", hooked)
 	}
 	info := m.List()[0]
@@ -502,5 +507,24 @@ func TestMarkAuthExpiredDropsConnAndRunsHooks(t *testing.T) {
 	}
 	if _, ok := m.Get(id); ok {
 		t.Fatal("Conn not dropped")
+	}
+}
+
+func TestMarkAuthExpiredIgnoresReportFromReplacedConn(t *testing.T) {
+	m := newMgr(t, &recorder{}, ManagerOptions{Connector: func(Context) (*Conn, error) { return &Conn{}, nil }},
+		writeKubeconfig(t, "ok", "https://unused.invalid", tokenUser))
+	id := m.List()[0].ID
+	a, err := m.Connect(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.MarkDegraded(id, "flaky") // Degraded: Connect dials again
+	b, err := m.Connect(t.Context(), id)
+	if err != nil || a == b {
+		t.Fatalf("reconnect = %p %p, %v", a, b, err)
+	}
+	m.MarkAuthExpired(id, a, "late 401 from the old connection")
+	if got, ok := m.Get(id); !ok || got != b || m.List()[0].State != Ready {
+		t.Fatalf("new connection was expired: %+v", m.List()[0])
 	}
 }

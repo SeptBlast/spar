@@ -282,3 +282,57 @@ func TestTimingLogKeepsLast50(t *testing.T) {
 	require.Equal(t, int64(7), got[0].Objects)
 	require.Equal(t, int64(maxTimings+6), got[maxTimings-1].Objects)
 }
+
+// A 401 stops the informer for good (not merely records the error) and is
+// reported once with the connection the informer was built on.
+func TestUnauthorizedStopsInformerAndReportsConn(t *testing.T) {
+	f := newFixture(t)
+	// The LIST waits until the test holds the entry, so it cannot be gone
+	// from the map before we look.
+	hold := make(chan struct{})
+	f.dyn.PrependReactor("list", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+		<-hold
+		return true, nil, apierrors.NewUnauthorized("expired")
+	})
+	type report struct {
+		cluster string
+		conn    *cluster.Conn
+	}
+	reports := make(chan report, 8)
+	m := NewManager(func(id string) (*cluster.Conn, bool) { c, ok := f.conns[id]; return c, ok },
+		Options{OnAuthError: func(id string, c *cluster.Conn, err error) { reports <- report{id, c} }})
+	t.Cleanup(m.Shutdown)
+
+	acquired := make(chan error, 1)
+	go func() { _, err := m.Acquire(syncCtx(t), cmKey()); acquired <- err }()
+	var e *entry
+	require.Eventually(t, func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		e = m.entries[cmKey()]
+		return e != nil
+	}, 5*time.Second, time.Millisecond)
+	close(hold)
+
+	select {
+	case r := <-reports:
+		require.Equal(t, "c1", r.cluster)
+		require.Same(t, f.conns["c1"], r.conn)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no auth report")
+	}
+	require.Error(t, <-acquired)
+	require.Eventually(t, e.inf.IsStopped, 5*time.Second, time.Millisecond, "informer still running")
+	require.Zero(t, m.ActiveCount())
+}
+
+func TestStopClusterOnlyStopsThatConn(t *testing.T) {
+	f := newFixture(t)
+	h, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	defer h.Release()
+	f.mgr.StopCluster("c1", &cluster.Conn{}) // some other connection
+	require.Equal(t, 1, f.mgr.ActiveCount())
+	f.mgr.StopCluster("c1", f.conns["c1"])
+	require.Zero(t, f.mgr.ActiveCount())
+}

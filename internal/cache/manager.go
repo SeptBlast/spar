@@ -43,8 +43,10 @@ type Options struct {
 	// sync on bandwidth-limited links. See Task 27.
 	WatchList bool
 	// OnAuthError is called when an informer's LIST or WATCH fails with a
-	// 401 or an exec credential plugin error (cluster.IsAuthError). The
-	// manager has by then stopped every informer of that cluster. It runs on
+	// 401 or an exec credential plugin error (cluster.IsAuthError). conn is the
+	// connection the failing informer was built on; the callback must act on
+	// it only if it is still current (cluster.Manager.MarkAuthExpired does).
+	// The manager has by then stopped every informer built on conn. It runs on
 	// the informer's goroutine with no cache lock held, and may be called
 	// once per informer that failed before it was stopped.
 	//
@@ -52,7 +54,7 @@ type Options struct {
 	// expired credentials. It is only recorded for that informer's GVR (it
 	// fails that Acquire) and the cluster and its other informers keep
 	// running.
-	OnAuthError func(cluster string, err error)
+	OnAuthError func(cluster string, conn *cluster.Conn, err error)
 }
 
 // Manager owns the shared informers.
@@ -61,7 +63,7 @@ type Manager struct {
 	grace     time.Duration
 	clock     clock.WithTicker
 	watchList bool
-	onAuth    func(cluster string, err error)
+	onAuth    func(cluster string, conn *cluster.Conn, err error)
 
 	mu      sync.Mutex
 	entries map[Key]*entry
@@ -76,6 +78,7 @@ type entry struct {
 	synced atomic.Bool
 	timed  sync.Once
 	stop   chan struct{}
+	conn   *cluster.Conn // the connection the informer was built on
 	refs   int
 	// graceCancel is non-nil while the entry is in its idle grace period.
 	graceCancel chan struct{}
@@ -183,7 +186,7 @@ func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onA
 	gvr := k.GVR.ToSchema()
 	indexers := toolscache.Indexers{toolscache.NamespaceIndex: toolscache.MetaNamespaceIndexFunc}
 	probe := newSyncProbe(ssar)
-	e := &entry{stop: make(chan struct{}), probe: probe}
+	e := &entry{stop: make(chan struct{}), probe: probe, conn: conn}
 	var (
 		lw      *toolscache.ListWatch
 		client  any
@@ -215,9 +218,10 @@ func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onA
 	_ = e.inf.SetTransform(StripTransform)
 	_ = e.inf.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *toolscache.Reflector, err error) {
 		e.setErr(err)
-		if cluster.IsAuthError(err) {
+		if cluster.IsAuthError(err, conn.ExecAuth) {
 			// Stop re-listing: with an exec user client-go would re-run
-			// the credential plugin on the next 401.
+			// the credential plugin on the next 401. (client-go has already
+			// refreshed once for this 401; that single run is unavoidable.)
 			onAuth(err)
 			return
 		}
@@ -286,31 +290,29 @@ func (m *Manager) expire(k Key, e *entry, cancel chan struct{}) {
 	delete(m.entries, k)
 }
 
-// authFailed handles a credential failure of an informer that was built on
-// conn. A report from a stale connection (already stopped, or the user has
-// since reconnected) is ignored. Otherwise every informer of the cluster is
-// stopped at once, without waiting for the grace period, and then OnAuthError
-// runs. No cache lock is held while calling out; conns takes the cluster
-// manager's lock (cache -> cluster order is respected since mu is released).
+// authFailed handles a credential failure of an informer built on conn.
+// Every informer built on that same connection is stopped at once, without
+// waiting for the grace period, and then OnAuthError runs. Informers of a
+// newer connection (the user reconnected) are untouched, and the callback
+// receives conn so the cluster manager can make the same check atomically
+// under its own lock. No cache lock is held while calling out.
 func (m *Manager) authFailed(clusterID string, conn *cluster.Conn, err error) {
-	if cur, ok := m.conns(clusterID); !ok || cur != conn {
-		return
-	}
-	m.StopCluster(clusterID)
+	m.StopCluster(clusterID, conn)
 	if m.onAuth != nil {
-		m.onAuth(clusterID, err)
+		m.onAuth(clusterID, conn, err)
 	}
 }
 
-// StopCluster stops every informer of the cluster immediately, ignoring
-// references and the grace period. Handles already held stay valid but
-// frozen: their stores keep the last data, Release is a no-op, and new
-// Acquire calls build fresh informers. Idempotent.
-func (m *Manager) StopCluster(clusterID string) {
+// StopCluster stops every informer of the cluster that was built on conn,
+// immediately, ignoring references and the grace period. Handles already held
+// stay valid but frozen: their stores keep the last data, Release is a no-op,
+// and new Acquire calls build fresh informers. Idempotent (it runs both from
+// authFailed and from Core's disconnect hook).
+func (m *Manager) StopCluster(clusterID string, conn *cluster.Conn) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, e := range m.entries {
-		if k.Cluster != clusterID {
+		if k.Cluster != clusterID || e.conn != conn {
 			continue
 		}
 		if e.graceCancel != nil {
@@ -354,6 +356,9 @@ type Handle struct {
 	e    *entry
 	once sync.Once
 }
+
+// Conn is the connection the informer was built on.
+func (h *Handle) Conn() *cluster.Conn { return h.e.conn }
 
 // Store is the informer's (shared, read-only) object store.
 func (h *Handle) Store() toolscache.Store { return h.e.inf.GetStore() }

@@ -226,11 +226,14 @@ func newFixtureWith(t *testing.T, connect bool, objs ...runtime.Object) *fixture
 			if !ok {
 				return nil, errors.New("no such fake cluster")
 			}
-			return fc.conn, nil
+			// A new *Conn per dial, as in production, so the stale-Conn
+			// guards are exercised across reconnects.
+			cp := *fc.conn
+			return &cp, nil
 		},
 	})
 	cm := cache.NewManager(func(id string) (*cluster.Conn, bool) { return mgr.Get(id) }, cache.Options{
-		OnAuthError: func(id string, err error) { mgr.MarkAuthExpired(id, err.Error()) },
+		OnAuthError: func(id string, conn *cluster.Conn, err error) { mgr.MarkAuthExpired(id, conn, err.Error()) },
 	})
 	f.core = New(Deps{
 		Config:    cfg,

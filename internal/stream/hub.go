@@ -18,6 +18,7 @@ import (
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/cache"
+	clusterpkg "github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/event"
 	"github.com/SeptBlast/spar/internal/resources"
 )
@@ -286,16 +287,17 @@ func (h *Hub) Count() int {
 	return len(h.subs)
 }
 
-// DropCluster terminates every subscription that reads from cluster: each
+// DropCluster terminates every subscription that reads from cluster through
+// conn (subscriptions on a newer connection are kept): each
 // gets a terminal "error" event carrying err, is removed from the hub and
 // releases its handles. A later Unsubscribe of such an id is not_found. A
 // subscription spanning several clusters is terminated as a whole. Safe to
 // call with no subscriptions and more than once.
-func (h *Hub) DropCluster(cluster string, err *apierr.Error) {
+func (h *Hub) DropCluster(cluster string, conn *clusterpkg.Conn, err *apierr.Error) {
 	var dropped []*subscription
 	h.mu.Lock()
 	for id, s := range h.subs {
-		if s.reads(cluster) {
+		if s.reads(cluster, conn) {
 			dropped = append(dropped, s)
 			delete(h.subs, id)
 		}
@@ -311,9 +313,9 @@ func (h *Hub) DropCluster(cluster string, err *apierr.Error) {
 	}
 }
 
-func (s *subscription) reads(cluster string) bool {
+func (s *subscription) reads(cluster string, conn *clusterpkg.Conn) bool {
 	for _, src := range s.sources {
-		if src.cluster == cluster {
+		if src.cluster == cluster && src.h.Conn() == conn {
 			return true
 		}
 	}

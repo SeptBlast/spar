@@ -61,7 +61,7 @@ func Bootstrap(ctx context.Context, emit event.Emitter) (*Core, func(), error) {
 		// A 401 (or exec plugin failure) moves the cluster to auth_expired
 		// and Core's disconnect hook stops its informers. Never retried
 		// unattended: the user reconnects explicitly.
-		OnAuthError: func(id string, err error) { clusters.MarkAuthExpired(id, err.Error()) },
+		OnAuthError: func(id string, conn *cluster.Conn, err error) { clusters.MarkAuthExpired(id, conn, err.Error()) },
 	})
 	c := New(Deps{
 		Config:    cfg,

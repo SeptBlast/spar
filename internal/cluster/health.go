@@ -43,7 +43,8 @@ func classify(err error) (State, string) {
 }
 
 func isExecCredentialError(msg string) bool {
-	return strings.Contains(msg, "getting credentials") || strings.Contains(msg, "exec plugin")
+	return strings.Contains(msg, "getting credentials") || strings.Contains(msg, "exec plugin") ||
+		strings.Contains(msg, "exec: executable")
 }
 
 // IsAuthError reports whether err means the cluster's credentials are no
@@ -51,9 +52,22 @@ func isExecCredentialError(msg string) bool {
 // failure. A 403 is deliberately not one: Forbidden is RBAC (this identity
 // may not do that one thing), not expired credentials, so it must never
 // take a whole cluster out of service.
-func IsAuthError(err error) bool {
+//
+// execAuth says the context's user gets credentials from an exec plugin.
+// client-go reports a failing plugin as "getting credentials: ..." in token
+// mode but, in client-certificate mode (the failure surfaces from the TLS
+// GetClientCertificate callback), as "exec: executable X failed ..." or
+// another "exec: ..." message. For an exec user every "exec: " error is
+// therefore a credential error.
+//
+// Note: client-go's exec round tripper refreshes credentials once per 401
+// before the error reaches Spar, so one plugin run at the moment of expiry
+// is unavoidable; what Spar prevents is every run after it.
+func IsAuthError(err error, execAuth bool) bool {
 	if err == nil {
 		return false
 	}
-	return apierrors.IsUnauthorized(err) || isExecCredentialError(err.Error())
+	msg := err.Error()
+	return apierrors.IsUnauthorized(err) || isExecCredentialError(msg) ||
+		(execAuth && strings.Contains(msg, "exec: "))
 }

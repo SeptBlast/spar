@@ -106,6 +106,6 @@ func TestEnvtestRevokedCredentialsMarkAuthExpired(t *testing.T) {
 	require.Equal(t, apierr.AuthExpired, got.Code)
 
 	n := rv.lists.Load()
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(1800 * time.Millisecond) // > reflector first backoff (0.8-1.6s)
 	require.Equal(t, n, rv.lists.Load(), "no LIST after auth_expired")
 }
