@@ -32,6 +32,8 @@
 | Error transport | Wails rejects with `error.Error()`. Core errors serialise to JSON `{"code":"…","message":"…"}`, which the UI decodes |
 | Added 2026-10-20 (user request) | **GPU-first** (spec §4.9, §6.1) and **multiple live contexts** (spec §4.10, §6.2) are Phase 1 scope. They are delivered as Tasks 24–26. |
 | Execution order | 1–16 → **24** → 17 → 18 → 19 → 20 → **25** → 21 → 22 → **26** → 23. Task 19 builds the workspace as panes from the start, so Task 26 adds splitting without a rewrite. |
+| Added 2026-10-20 (second user request) | Cluster catalog and hotbar (§6.3), per-cluster navigation tree incl. Device Resources/DRA (§6.4), Pod table with container circles, QoS, links and metrics-server usage (§6.5), rich Pod detail (§6.6), resizable layout, themes and in-app settings/kubeconfig editing (§6.7), plus a cold-sync perf fix. Delivered as Tasks 27–33. GitOps (Argo CD/Flux, §6.8), Security Center (§6.9) and cloud account discovery go to Phase 2. |
+| Execution order (revised) | … 19 → 20 → **27** → **28** → **29** → **30** → **31** → 25 → 21 → **32** → 22 → **33** → 26 → 23 |
 
 ## Global Constraints
 
@@ -879,7 +881,7 @@ type DebugInfo struct{ ActiveInformers, Subscriptions, Sessions int }
   - `kind create cluster --config test/e2e/kind.yaml && make test-e2e` → PASS.
   - `npx --prefix web playwright test` → PASS.
   - Push the branch; the CI run is green.
-- [ ] **Step 5: Phase 1 acceptance walkthrough** (spec §11.1, criteria 1–10) against your real kubeconfig. Record the result of each criterion in the PR description.
+- [ ] **Step 5: Phase 1 acceptance walkthrough** (spec §11.1, criteria 1–13) against your real kubeconfig. Record the result of each criterion in the PR description.
 - [ ] **Step 6: Commit** `test: kind e2e, playwright smoke and CI; docs: development guide`
 
 ---
@@ -1011,6 +1013,219 @@ Runs after Task 22. Spec §4.10, §6.2.
 
 ---
 
+### Task 27: Cold-sync performance on real clusters (backend)
+
+Runs after Task 20. On prod-01, the first load of about 5.7k pods took 25–60s, while envtest loads 10k pods cold in 539ms. Find the cause and fix it.
+
+**Files:**
+- Create: `internal/cache/timing.go` (debug timings)
+- Create: `test/live/coldsync_test.go` (`//go:build live`; reads `SPAR_LIVE_CONTEXT` and is skipped when that's unset)
+- Modify: whatever the measurements show is responsible (expected: `internal/cache`, `internal/cluster`, `internal/core`)
+
+**Interfaces:**
+- `core.API.Debug` gains `Timings []SyncTiming{Cluster, GVR, Scope string; SSAR, FirstList, Synced, Objects int64 /*ms, count*/; Pages int; WatchList bool}`, one per informer start, keeping the last 50.
+- The cold load is broken into stages, each measured: SSAR scope checks, reflector LIST (pages and bytes), whether WatchList streaming was used, the transform, the store, and row building in the hub.
+
+- [ ] **Step 1: Measure.** Run `go test -tags live -run ColdSync ./test/live/` against `SPAR_LIVE_CONTEXT=<prod-01 context>`. It logs the timing for each stage for pods, replicasets and nodes (read-only). Record the numbers in the report.
+- [ ] **Step 2: Fix the dominant stage.** Candidates, pick based on the evidence:
+  - Set the reflector's list page size (`WatchListPageSize`).
+  - Enable WatchList where the server supports it, and verify it's actually used.
+  - Cache SSAR scope results per (cluster, GVR) for 60s.
+  - Set the REST client's QPS/Burst (the client-go default of 5/10 throttles discovery and SSAR).
+  - Request protobuf content type for built-in types.
+- [ ] **Step 3: Regression test.** Add an envtest test for the specific fix, for example asserting a QPS above 5 or that the SSAR cache is hit on re-subscribe.
+- [ ] **Step 4: Re-measure.** Re-run Step 1. Target: a cold Pods load on prod-01 under 10s, or a documented network-bound floor with evidence. Record before and after.
+- [ ] **Step 5: Commit.** Message: `perf(cache): <the specific fix> — cold pods sync <before>s → <after>s on a 5.7k-pod cluster`.
+
+---
+
+### Task 28: Cluster catalog tree and hotbar (spec §6.3)
+
+Runs after Task 27.
+
+**Files:**
+- Create: `internal/cluster/provider.go`, `internal/cluster/provider_test.go`
+- Create: `web/src/features/catalog/ClusterTree.tsx`, `ClusterAvatar.tsx`, `Hotbar.tsx`, `providerGlyphs.tsx`, `color.ts`
+- Modify: `internal/cluster/manager.go` (`Info.Provider`, `Info.Source`), `internal/config/config.go` (`Hotbar []string`, `ClusterTags.Color string`), `web/src/features/clusters/clusterStore.ts`, `web/src/app/AppShell.tsx` (replace ClusterRail with ClusterTree; keep ClusterRail tests green or migrate them)
+
+**Interfaces:**
+- `cluster.DetectProvider(server, contextName string) string` returns `eks|gke|aks|generic`.
+- `Info.Provider` is that string. `Info.Source` is the kubeconfig file or folder it came from.
+- `config.Config.Hotbar []string` and `ClusterTags.Color string` round-trip through Save/Load.
+- `color.ts`: `clusterColor(id) → oklch string`. It's stable for a given ID and passes AA contrast in both themes. A colour override wins when set.
+- `ClusterTree`:
+  - groups by `Source` under "Local kubeconfigs";
+  - shows a disabled "Cloud accounts (Phase 2)" group;
+  - has a search filter;
+  - middle-truncates long ARNs and shows the full name in a tooltip;
+  - expanding a cluster makes it live and renders a slot for Task 29's navigation tree.
+- `Hotbar`: drag to reorder, ⌘⇧1–⌘⇧9 to jump, and changes persist through `SetHotbar(ids)`. Add `core.API.SetHotbar` and bind it in Wails.
+
+- [ ] **Step 1: Write failing tests.**
+  - Go: `TestDetectProvider` (EKS ARN, `*.eks.amazonaws.com`, `gke_` prefix, `*.azmk8s.io`, RKE2 → generic); `TestHotbarRoundTrip`.
+  - Web: `ClusterTree groups by source and filters`, `clusterColor is stable and distinct`, `Hotbar reorder persists via SetHotbar`, `long ARN is middle-truncated with full title`.
+- [ ] **Step 2: Run** the Go and web tests → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS. Check with `make dev`: your 26 contexts are grouped, EKS/GKE/AKS glyphs show, and the hotbar works.
+- [ ] **Step 5: Commit.** Message: `feat(ui): cluster catalog tree with provider detection, stable colours and hotbar`.
+
+---
+
+### Task 29: Per-cluster navigation tree (spec §6.4, Phase 1 entries)
+
+Runs after Task 28. It replaces the flat ResourceSidebar.
+
+**Files:**
+- Create: `web/src/features/nav/NavTree.tsx`, `navModel.ts`, `ApplicationsView.tsx`
+- Modify: `web/src/features/resources/ResourceSidebar.tsx` (fold into NavTree or delete, and migrate its tests), `internal/resources/registry.go` (category for `resource.k8s.io` → `Device Resources`, Gateway API → Network)
+
+**Interfaces:**
+- `navModel.ts`: `buildNav(types: ResourceType[]): NavNode[]`. It's pure.
+  - It follows the fixed order of spec §6.4, Phase 1 entries only.
+  - An entry is included only if its GVR, or any GVR in its group, is in discovery.
+  - Custom Resources are grouped by API group, then kind.
+  - Device Resources contains the DRA kinds that are present.
+- `NavTree`: expand state is per cluster in the workspace store, and selecting an entry opens it in the focused pane.
+- `ApplicationsView`:
+  - groups Deployments, StatefulSets and DaemonSets (from subscriptions) by `app.kubernetes.io/part-of` → `app.kubernetes.io/name` → `app`;
+  - rolls health up to ok/warn/error;
+  - clicking a workload opens it.
+
+- [ ] **Step 1: Write failing tests:**
+  - `buildNav hides absent APIs and keeps spec order`
+  - `Device Resources appears only with resource.k8s.io kinds`
+  - `Custom Resources grouped by API group`
+  - `ApplicationsView groups by part-of then name and rolls up health`
+  - Go: `TestCategoryDRAAndGatewayAPI`
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS. Check with `make dev` on prod-01.
+- [ ] **Step 5: Commit.** Message: `feat(ui): per-cluster navigation tree with discovery-driven entries, Applications and Device Resources`.
+
+---
+
+### Task 30: Pod table — container circles, QoS, links, metrics-server usage (spec §6.5)
+
+Runs after Task 29.
+
+**Files:**
+- Modify: `internal/stream/query.go` (`Row.Containers`, `Row.Owner`), `internal/resources/columns_builtin.go` (Pod columns per §6.5), `internal/resources/status.go`
+- Create: `internal/core/metrics.go`, `internal/core/metrics_test.go`
+- Create: `web/src/features/resources/cells/ContainerDots.tsx`, `LinkCell.tsx`, `WarningCell.tsx`, `web/src/features/resources/usePodMetrics.ts`
+- Modify: `web/src/features/resources/ResourceTable.tsx`, `web/src/transport/types.ts`
+
+**Interfaces:**
+- `type ContainerState struct{ Name string; Init bool; State string /*running|waiting|terminated*/; Ready bool; Reason string; ExitCode int32; Restarts int32 }`, with JSON lowerCamel.
+- `Row.Containers []ContainerState` is set for pods only: init containers first, in spec order.
+- `Row.Owner *OwnerLink{Kind, Name string}` is the controller ownerRef.
+- `Row.Warning string` is non-empty for a failing condition or a known bad state such as CrashLoopBackOff or ImagePullBackOff.
+- Pod builtin columns: `Ready, Status, Restarts, GPUs, Node, QoS, Controlled By`. The Containers, CPU and Memory cells are rendered on the client from structured fields.
+- `core.API.PodMetrics(ctx, cluster string, namespaces []string) (map[string]Usage, error)`, where `Usage{CPU, Memory string}` and the key is `namespace/name`.
+  - It reads `metrics.k8s.io/v1beta1` PodMetrics and sums the containers.
+  - If the API is missing it returns `not_found` with the message "metrics-server is not installed".
+- `usePodMetrics(paneId)` polls every 30s while the Pods table is visible.
+- `ContainerDots`: one circle per container with the colour rules from §6.5. Init containers are separated by a thin divider, and each circle has a tooltip.
+- Link cells for Namespace, Controlled By and Node open the target in the same pane and push back history.
+
+- [ ] **Step 1: Write failing tests:**
+  - Go: `TestRowContainersInitFirstWithStates`, `TestPodWarningCrashLoop`, `TestQoSColumn`, `TestControlledByOwner`, `TestPodMetricsSumsContainers`, `TestPodMetricsMissingAPIIsNotFound`.
+  - Web: `ContainerDots colours and order`, `LinkCell navigates`, `metrics columns empty with notice when not_found`.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `go test -race ./internal/...` and the web tests → PASS. Check with `make dev` on prod-01 Pods.
+- [ ] **Step 5: Commit.** Message: `feat: pod table with container status circles, QoS, owner/node links and metrics-server usage`.
+
+---
+
+### Task 31: Rich Pod detail renderer (spec §6.6)
+
+Runs after Task 30.
+
+**Files:**
+- Create: `web/src/features/details/overviews/PodOverview.tsx`, `PropertiesTable.tsx`, `Collapsible.tsx`, `VolumesSection.tsx`, `ContainerSection.tsx`, `ProbeChips.tsx`, `DetailActions.tsx`, `overviews/registry.ts`
+- Modify: `web/src/features/details/DetailPanel.tsx` (kind-specific Overview via the registry, with a generic fallback)
+
+**Interfaces:**
+- `overviews/registry.ts`: `overviewFor(kind) → Component | null`, with Pod registered.
+- `PodOverview({ obj, ref, events })` renders the sections of spec §6.6 in order: Properties, Pod Volumes, Init Containers, Containers, Events.
+  - Times are shown as relative plus absolute, in the local timezone.
+  - `valueFrom` env vars show only the reference.
+  - Port **Forward…** buttons are disabled with the tooltip "Port-forward arrives in Phase 2".
+  - The metrics slot shows current usage from `PodMetrics` and keeps a placeholder for Phase 3 charts.
+- `DetailActions`: Logs, Shell, Edit, Delete, Copy name, Copy kubectl. It respects the read-only and production guards from Task 20.
+
+- [ ] **Step 1: Write failing tests:**
+  - `PodOverview renders properties, volumes grouped by type, init and main containers`
+  - `env valueFrom secretKeyRef shows reference only`
+  - `probe chips show handler and thresholds`
+  - `Forward disabled with phase tooltip`
+  - `actions disabled on read-only`
+  - Use a fixture modelled on a real Istio-injected pod: istio-init plus main plus istio-proxy, with probes, ports and 6 volume types.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS. Check with `make dev` on a prod-01 pod.
+- [ ] **Step 5: Commit.** Message: `feat(ui): rich pod detail with properties, volumes, containers, probes and actions`.
+
+---
+
+### Task 32: Resizable columns, detail panel and dock (spec §6.7)
+
+Runs after Task 21, the dock.
+
+**Files:**
+- Create: `web/src/features/layout/Splitter.tsx`, `web/src/features/layout/useResizable.ts`
+- Modify: `ResourceTable.tsx` (column resize with TanStack column sizing; double-click to auto-fit), `state/panes.ts` (`columnWidths: Record<string, number>` per gvr), `AppShell.tsx` / `Workspace.tsx` (detail and dock splitters), `features/dock/dockStore.ts` (height)
+
+**Interfaces:**
+- `Splitter({ orientation, min, max, value, onChange, onCollapse })` supports keyboard (arrow keys move 16px, Enter toggles collapse) and has `role="separator"` with the aria values set.
+- Sizes persist through the workspace store (Task 22 saves them).
+
+- [ ] **Step 1: Write failing tests:**
+  - `column resize updates pane columnWidths`
+  - `double-click auto-fits`
+  - `detail splitter clamps to min/max and collapses`
+  - `dock height persists`
+  - `splitter is keyboard accessible`
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS.
+- [ ] **Step 5: Commit.** Message: `feat(ui): resizable columns, detail panel and dock`.
+
+---
+
+### Task 33: Settings and in-app config editing (spec §6.7)
+
+Runs after Task 22, which adds themes, the palette and persistence.
+
+**Files:**
+- Create: `internal/core/settings.go`, `internal/core/settings_test.go`, `internal/cluster/kubeconfig_edit.go`, `internal/cluster/kubeconfig_edit_test.go`
+- Create: `web/src/features/settings/SettingsDialog.tsx`, `KubeconfigEditor.tsx`
+- Modify: `internal/core/api.go`, `internal/transport/wails/app.go`, `web/src/features/palette/commands.ts` (Open Settings, ⌘,)
+
+**Interfaces:**
+- `core.API` gains:
+  - `GetSettings() (Settings, error)` and `SaveSettings(Settings) error`.
+    - `Settings{KubeconfigSources []string; Clusters map[string]ClusterTags; Hotbar []string; Theme string; InformerGraceSeconds, LogBufferLines, MetricsPollSeconds int}`.
+    - Saving validates, applies live (reloading sources and restarting nothing else) and writes atomically.
+  - `ListKubeconfigFiles() ([]string, error)`: only files under the configured sources.
+  - `ReadKubeconfig(path) (string, error)` and `WriteKubeconfig(path, content string) error`.
+    - The path must be under a configured source, or the call returns `forbidden`.
+    - Content is validated with `clientcmd.Load`; invalid content returns `invalid` with the parse error.
+    - The previous file is written to `<path>.bak` with mode 0600, then the new one is written atomically with mode 0600.
+    - Each write gets an audit entry with verb `kubeconfig-write`.
+  - `RenameContext(path, old, new)`, `DeleteContext(path, name)` and `SetContextNamespace(path, name, ns)` go through the same write path.
+- `SettingsDialog` has tabs: General (theme and intervals), Kubeconfig sources, Clusters (tags and colour), Hotbar, Kubeconfig files (opens `KubeconfigEditor` with the Monaco Editor from `lib/monaco`).
+
+- [ ] **Step 1: Write failing tests:**
+  - Go: `TestWriteKubeconfigRejectsOutsideSources`, `TestWriteKubeconfigRejectsInvalid`, `TestWriteKubeconfigKeepsBak0600`, `TestRenameDeleteContext`, `TestSaveSettingsAppliesSourcesLive`, `TestKubeconfigWriteAudited`.
+  - Web: `SettingsDialog saves and applies theme`, `KubeconfigEditor shows invalid error and keeps text`.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS. Check with `make dev`: edit a temp kubeconfig source, and confirm the watcher reloads the cluster list.
+- [ ] **Step 5: Commit.** Message: `feat: in-app settings and safe kubeconfig editing with validation, backup and audit`.
+
+---
+
 ## Spec coverage map
 
 | Spec | Task(s) |
@@ -1037,4 +1252,11 @@ Runs after Task 22. Spec §4.10, §6.2.
 | §4.9 accelerators (GPU-first) | 24 (backend), 25 (UI) |
 | §4.10 / §6.2 multiple live contexts, compare, cross-cluster diff | 16 (multi-cluster header check), 19 (pane model), 26 |
 | §6.1 GPU-first presentation | 25 |
+| §6.3 cluster catalog, hotbar | 28 |
+| §6.4 navigation tree, Applications, Device Resources | 29 |
+| §6.5 Pod table (circles, QoS, links, metrics-server) | 30 |
+| §6.6 Pod detail | 31 |
+| §6.7 resizing, themes, settings, kubeconfig editing | 32, 22 (themes), 33 |
+| Cold-sync performance on real clusters | 27 |
+| §6.8 GitOps, §6.9 Security Center, cloud discovery | Phase 2 plan |
 | §11.1 acceptance criteria | 23 Step 5 |

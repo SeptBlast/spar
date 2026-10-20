@@ -416,6 +416,146 @@ Long-running operations are **sessions**. Each has an ID and is multiplexed over
   - A cluster-level compare of the GPU inventory is part of the cluster overview.
 - **Object diff across clusters:** select an object in one pane and choose *Compare with…*, then pick the same kind in another live cluster (matched by namespace and name, or picked manually). A Monaco diff of the two YAMLs opens, with `status`, `metadata.managedFields`, `resourceVersion`, `uid`, `creationTimestamp` and `generation` stripped so that only meaningful differences remain.
 
+### 6.3 Cluster catalog and hotbar (added 2026-10-20)
+
+The cluster list is a **tree**, not a flat rail of icons. Lens is the UX reference only; Spar's code and icons are its own (ADR 0001).
+
+- **Groups**
+  - **Local kubeconfigs**: one group per kubeconfig file or folder source. Each cluster appears once.
+  - **Cloud accounts**: AKS, EKS and GKE. Clusters are discovered through the user's own `az`, `aws` and `gcloud` credentials. This is **Phase 2** and **not paywalled**. Until then the group shows *Connect cloud account…* as disabled.
+- **Provider detection** comes from the context's server URL or name, without any cloud call:
+  - `arn:aws:eks:` or `*.eks.amazonaws.com` → EKS
+  - `gke_` or `*.gke.goog` → GKE
+  - `*.azmk8s.io` → AKS
+  - otherwise **Generic** (RKE2/k3s/kubeadm)
+  
+  Each cluster row shows a small provider glyph. Long ARN names are shortened in the middle (`arn:aws:eks:ap-south-1:…/cluster/prod-uat`), and the full name is shown on hover.
+- **Cluster avatar:** a Kubernetes-wheel glyph tinted by a stable colour derived from the cluster ID, so the same cluster always has the same colour in every pane. The user can override the colour in Settings.
+- **Health dot** on the right, and a **production** red ring or **read-only** lock as before.
+- **Expand a cluster** to show its navigation tree (§6.4) inline. Expanding a cluster makes it *live* (§4.10). Collapsing it does not disconnect it.
+- **Hotbar:** pin clusters to a compact bar at the top of the tree. Order is set by drag, ⌘⇧1–⌘⇧9 jumps to a pinned cluster, and the order is persisted in `~/.spar/config.yaml` under `hotbar:`.
+- Search box: filters clusters by name or provider.
+
+### 6.4 Per-cluster navigation tree (added 2026-10-20)
+
+Every expanded cluster has the same top-level navigation. **Entries appear only when their API group exists on the cluster.** Discovery decides, so a cluster without Argo CD has no Argo CD entry.
+
+| Entry | Contents | Phase |
+|---|---|---|
+| **Overview** | Cluster summary: CPU, Memory, Ephemeral and GPU totals, GPU inventory, NotReady/cordoned nodes, warning events (§6.1) | 1 |
+| **Applications** | Workloads grouped by `app.kubernetes.io/part-of` → `app.kubernetes.io/name` (falling back to `app`), with health rolled up | 1 |
+| **Nodes** | Node table with the accelerator icon (§6.1) | 1 |
+| **Workloads ▸** | Pods, Deployments, DaemonSets, StatefulSets, ReplicaSets, Jobs, CronJobs | 1 |
+| **Config ▸** | ConfigMaps, Secrets, ResourceQuotas, LimitRanges, HPAs, PDBs, PriorityClasses, RuntimeClasses, Leases, webhook configurations | 1 |
+| **Network ▸** | Services, Endpoints/EndpointSlices, Ingresses, IngressClasses, NetworkPolicies, Gateway API routes when present | 1 |
+| **Storage ▸** | PVCs, PVs, StorageClasses, VolumeAttachments, CSI drivers and nodes | 1 |
+| **Device Resources ▸** | Dynamic Resource Allocation (`resource.k8s.io`): DeviceClasses, ResourceSlices, ResourceClaims, ResourceClaimTemplates. Shown with GPU vendor and family where the driver publishes them (GPU-first) | 1 |
+| **Namespaces** | Namespace table with an all-namespace toggle | 1 |
+| **Events** | Cluster-wide events, warnings first | 1 |
+| **Helm ▸** | Releases, Charts | 2 |
+| **GitOps ▸ Argo CD / Flux** | §6.8 | 2 |
+| **Security ▸** | §6.9 | 2 |
+| **Access Control ▸** | ServiceAccounts, Roles, RoleBindings, ClusterRoles, ClusterRoleBindings | 1 |
+| **Custom Resources ▸** | CRDs grouped by API group, then kind | 1 |
+| **Cost** | Per-namespace and per-workload request cost, using a configurable price per CPU, GiB and GPU type | 3 |
+
+- Tree state (which nodes are expanded) is kept per cluster and persisted.
+- Selecting an entry opens it in the focused pane.
+
+### 6.5 Workload tables: Pods (added 2026-10-20)
+
+The Pod table shows these columns by default, in this order:
+
+**☐, Name, ⚠, Namespace, CPU, Memory, Containers, Restarts, Controlled By, Node, QoS, Age, Status**
+
+- **⚠** is a warning icon when the pod has a recent Warning event or a failing condition. Hovering it shows the reason.
+- **Namespace**, **Controlled By** and **Node** are **links**. They open the target in the same pane and keep the back history.
+- **Containers** shows one **circle** per container, in pod-spec order, with init containers first and visually separated.
+  - Colours: green = running and ready; amber = running but not ready, or waiting (ContainerCreating, PodInitializing); red = terminated with an error, CrashLoopBackOff or an image pull error; grey = completed or terminated with exit code 0 (init containers that are done).
+  - Hovering a circle shows the name, state, reason, exit code and restarts.
+  - The circles come from a structured `containers` array on the row (`{name, init, state, ready, reason, exitCode, restarts}`), not from parsing text.
+- **QoS** is `status.qosClass` (Guaranteed, Burstable, BestEffort).
+- **CPU and Memory** show current usage from **metrics-server** (`metrics.k8s.io`), polled every 30s while the table is visible.
+  - The columns are empty when metrics-server is missing, and a one-line notice says so.
+  - This basic usage lookup is part of **Phase 1**. Charts and Prometheus history stay in Phase 3.
+
+### 6.6 Pod detail (added 2026-10-20)
+
+The detail panel uses kind-specific renderers. Pod is the first rich one, and Deployment, Node and Service follow the same pattern.
+
+- **Header action bar:**
+  - Logs, Shell (Attach in Phase 2), Edit YAML, Delete, Copy name, Copy `kubectl` command.
+  - Port-forward, debug container and node shell appear in Phase 2.
+  - Guards apply: read-only and production rules disable or confirm these actions.
+- **Metrics:** reserved at the top. In Phase 1 it shows current CPU and memory from metrics-server. Phase 3 adds time-range charts (1h/6h/24h/7d) for CPU, memory, network, filesystem and GPU.
+- **Properties:**
+  - Created, shown as relative time plus absolute time with timezone.
+  - Name; Namespace (link).
+  - Labels and Annotations: collapsible, with the count shown when collapsed.
+  - Controlled By (link); Status (coloured); Node (link); Pod IP; Pod IPs; Service Account (link); QoS Class.
+  - Conditions, as chips that are greyed when false.
+  - Tolerations and Node Affinities: collapsible, showing counts and rules.
+- **Pod Volumes:** grouped by volume type (EmptyDir, ConfigMap, Secret, Projected, DownwardAPI, PVC with link, HostPath, CSI). Each group is collapsible and shows its count.
+- **Init Containers** and **Containers**: one section per container, with a status circle next to the name. Each section shows:
+  - Status, plus Last Status with reason, exit code, started and finished times.
+  - Image.
+  - Ports, each with a **Forward…** button. The button is enabled in Phase 2; until then it is disabled with an explanation.
+  - Environment: collapsible, with the count. `valueFrom` shows the reference (ConfigMap or Secret key) and never the secret value.
+  - Mounts, showing path, source volume and ro/rw.
+  - Liveness, Readiness and Startup probes, shown as chips: handler, delay, timeout, period, success and failure thresholds.
+  - Command, Arguments, Requests and Limits (including accelerators, §4.9).
+  - A per-container metrics slot, filled in Phase 3.
+- **Events**, newest first. When there are none it says "No events found".
+- Tabs: **Overview | YAML | Events**. The rich renderer is the Overview tab.
+
+### 6.7 Layout, resizing and settings (added 2026-10-20)
+
+- **Resizable everything:**
+  - Table columns can be resized by dragging and auto-fit by double-click.
+  - Column widths are persisted per resource type, and per pane when panes are linked.
+  - The detail panel width and dock height are resizable, with collapse snaps. Sizes are persisted per workspace.
+- **Themes:** Light, Dark and System. System follows the OS appearance and updates live when it changes. Both themes meet WCAG AA contrast. The status and accelerator colours have light and dark variants.
+- **Settings, in the app** (⌘,):
+  - **Spar settings**, which edit `~/.spar/config.yaml`:
+    - kubeconfig sources (add or remove a file or folder);
+    - per-cluster tags (production, read-only) and colour;
+    - hotbar order; theme; informer grace period; log buffer size; metrics poll interval.
+    - Settings are validated, applied live, and saved atomically.
+  - **Kubeconfig editor:** opens a kubeconfig file from a configured source in Monaco, with YAML schema hints.
+    - On save, Spar validates it with `clientcmd`.
+    - Spar refuses to save invalid content.
+    - It writes atomically, keeping a `.bak` copy of the previous version.
+    - The file watcher (§4.7) reloads it.
+    - Common actions are also available as buttons: rename context, delete context, set default namespace.
+    - Only files under configured sources can be edited.
+
+### 6.8 GitOps: Argo CD and Flux (Phase 2, added 2026-10-20)
+
+Built in, and never paywalled. Views appear when the CRDs exist.
+
+- **Argo CD:**
+  - Applications and ApplicationSets, with sync status, health, revision, target cluster/namespace, last sync and operation state.
+  - A resource tree for each Application, showing its managed resources and their sync and health.
+  - Read-only by default. *Sync* and *Refresh* actions are guarded, audited, and respect the cluster's read-only tag.
+- **Flux:** Kustomizations, HelmReleases, GitRepositories, OCIRepositories and HelmRepositories, with Ready condition, revision, last applied time and suspend state. *Reconcile now* and *Suspend/Resume* are guarded and audited.
+- **Drift:** objects reported out of sync or not ready are listed with the controller's message.
+
+### 6.9 Security Center (Phase 2, added 2026-10-20)
+
+Built in, and never paywalled.
+
+- **Built-in posture checks.** They run on the informer cache, with no agent installed. Checks include:
+  - privileged or root containers, and hostPath, hostNetwork or hostPID;
+  - missing resource limits; `latest` image tags; missing probes;
+  - Secrets used as env vars; wildcard RBAC; cluster-admin bindings;
+  - default ServiceAccount token automount;
+  - namespaces without a NetworkPolicy;
+  - Pod Security Admission level per namespace.
+  
+  Each finding has a severity, the object (as a link), why it matters and a suggested fix (shown as a diff, never auto-applied).
+- **Vulnerability reports:** if the Trivy Operator CRDs are present (`VulnerabilityReport`, `ConfigAuditReport`, `ExposedSecretReport`, `RbacAssessmentReport`), Spar shows them per workload and per image, with severity counts. Spar does not run scanners itself in Phase 2.
+- The Security Center feeds the AI layer (§7): *Explain this finding* and *Suggest fix*.
+
 ---
 
 ## 7. AI layer (Phase 4)
@@ -558,8 +698,8 @@ All backend errors crossing `core.API` carry a stable `code` (`unreachable`, `fo
 | # | Phase | Contents |
 |---|---|---|
 | **1** | **Core (desktop)** | Kubeconfig and contexts, health, discovery and columns, informer cache and hub, tables for any GVR, namespace/label/search filters, detail panel (overview, YAML, events), YAML edit with conflict handling, delete, single-pod logs, shell, ⌘K palette, cluster tags (production, read-only), audit log, **GPU-first accelerator display (§4.9, §6.1)**, **multiple live contexts with split panes, compare and cross-cluster diff (§4.10, §6.2)** |
-| 2 | Ops | Multi-pod logs, port-forward with reconnect, scale/rollout/CronJob actions, cordon/drain with preview, node shell, debug containers, Helm |
-| 3 | Metrics | metrics-server, Prometheus/Mimir (tenant header), DCGM GPU metrics, charts |
+| 2 | Ops | Multi-pod logs, port-forward with reconnect, scale/rollout/CronJob actions, cordon/drain with preview, node shell, debug containers, Helm, **cloud account discovery (AKS/EKS/GKE, §6.3)**, **GitOps: Argo CD and Flux (§6.8)**, **Security Center (§6.9)** |
+| 3 | Metrics | Prometheus/Mimir (tenant header), DCGM GPU metrics, charts (pod, container and node), **Cost view (§6.4)**. Basic metrics-server usage moved to Phase 1 (§6.5) |
 | 4 | AI | Providers, context builder, redaction, Diagnose, Explain, Ask, suggested fixes, AI policy |
 | 5 | Server mode | WebSocket transport, OIDC / trusted proxy, impersonation + SubjectAccessReview, cluster registry with Vault, Helm chart |
 | 6 | Polish | Cross-cluster saved views, extension API, signed releases, auto-update |
@@ -584,6 +724,16 @@ Each phase gets its own implementation plan. `core.API` is designed for all phas
     - At least 3 clusters are live at once in split panes, each with independent filters and its own production/read-only guards.
     - Compare mode shows the same resource type across clusters, merged or side by side.
     - The cross-cluster YAML diff of a same-named Deployment works.
+11. **Cluster catalog and navigation** (§6.3, §6.4):
+    - The cluster tree groups your kubeconfig contexts by source, shows EKS, GKE and AKS provider glyphs and stable colours, and supports a pinned hotbar.
+    - Expanding a cluster shows its navigation tree. Only entries whose APIs exist on that cluster appear, including Device Resources on DRA-enabled clusters.
+12. **Pods and Pod detail** (§6.5, §6.6):
+    - The Pod table shows container status circles, QoS, links for Controlled By, Node and Namespace, and metrics-server CPU and Memory.
+    - Pod detail matches §6.6: properties, volumes, init containers and containers with probes and ports, and events.
+13. **Layout and settings** (§6.7):
+    - Columns, the detail panel and the dock are resizable, and their sizes persist.
+    - Light, Dark and System themes follow the OS.
+    - Spar settings and a kubeconfig file can be edited in the app. Invalid kubeconfig content is refused, and a `.bak` copy is kept.
 
 ---
 
