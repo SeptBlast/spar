@@ -229,7 +229,9 @@ func newFixtureWith(t *testing.T, connect bool, objs ...runtime.Object) *fixture
 			return fc.conn, nil
 		},
 	})
-	cm := cache.NewManager(func(id string) (*cluster.Conn, bool) { return mgr.Get(id) }, cache.Options{})
+	cm := cache.NewManager(func(id string) (*cluster.Conn, bool) { return mgr.Get(id) }, cache.Options{
+		OnAuthError: func(id string, err error) { mgr.MarkAuthExpired(id, err.Error()) },
+	})
 	f.core = New(Deps{
 		Config:    cfg,
 		ConfigDir: dir,

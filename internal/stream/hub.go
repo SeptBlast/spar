@@ -35,6 +35,8 @@ const (
 	EventResync        = "resync"
 	EventObject        = "object"
 	EventObjectDeleted = "object-deleted"
+	// EventError terminates a subscription; Event.Error carries the cause.
+	EventError = "error"
 )
 
 // ColumnSource resolves a resource type and its extra table columns on a cluster.
@@ -282,6 +284,40 @@ func (h *Hub) Count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.subs)
+}
+
+// DropCluster terminates every subscription that reads from cluster: each
+// gets a terminal "error" event carrying err, is removed from the hub and
+// releases its handles. A later Unsubscribe of such an id is not_found. A
+// subscription spanning several clusters is terminated as a whole. Safe to
+// call with no subscriptions and more than once.
+func (h *Hub) DropCluster(cluster string, err *apierr.Error) {
+	var dropped []*subscription
+	h.mu.Lock()
+	for id, s := range h.subs {
+		if s.reads(cluster) {
+			dropped = append(dropped, s)
+			delete(h.subs, id)
+		}
+	}
+	h.mu.Unlock()
+	for _, s := range dropped {
+		s.mu.Lock()
+		if !s.stopped {
+			s.emit(event.Event{Type: EventError, SubID: s.id, Error: err})
+		}
+		s.mu.Unlock()
+		s.stop()
+	}
+}
+
+func (s *subscription) reads(cluster string) bool {
+	for _, src := range s.sources {
+		if src.cluster == cluster {
+			return true
+		}
+	}
+	return false
 }
 
 // Close stops every subscription; later subscribe calls fail. Idempotent.

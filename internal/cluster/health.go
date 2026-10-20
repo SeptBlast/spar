@@ -35,9 +35,25 @@ func classify(err error) (State, string) {
 	if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) {
 		return AuthExpired, msg
 	}
-	if strings.Contains(msg, "getting credentials") || strings.Contains(msg, "exec plugin") {
+	if isExecCredentialError(msg) {
 		return AuthExpired, msg
 	}
 	// Timeouts, dial and other network errors, and anything unrecognised.
 	return Unreachable, msg
+}
+
+func isExecCredentialError(msg string) bool {
+	return strings.Contains(msg, "getting credentials") || strings.Contains(msg, "exec plugin")
+}
+
+// IsAuthError reports whether err means the cluster's credentials are no
+// longer valid: a 401 from the API server or an exec credential plugin
+// failure. A 403 is deliberately not one: Forbidden is RBAC (this identity
+// may not do that one thing), not expired credentials, so it must never
+// take a whole cluster out of service.
+func IsAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return apierrors.IsUnauthorized(err) || isExecCredentialError(err.Error())
 }

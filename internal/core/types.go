@@ -184,17 +184,29 @@ func (c *Core) watchCRDs(ctx context.Context, id string, ct *clusterTypes) bool 
 }
 
 // releaseCRDWatches drops every CRD informer handle.
-func (c *Core) releaseCRDWatches() {
+func (c *Core) releaseCRDWatches() { c.releaseCRDWatchesFor("") }
+
+// releaseCRDWatchesFor drops the CRD informer handle of cluster id (every
+// cluster when id is empty) and, for one cluster, its cached types, so a
+// later connect starts from fresh discovery and a fresh informer.
+func (c *Core) releaseCRDWatchesFor(id string) {
 	type watch struct {
 		h      *cache.Handle
 		remove func()
 	}
 	c.typesMu.Lock()
 	var ws []watch
-	for _, ct := range c.types {
+	for cid, ct := range c.types {
+		if id != "" && cid != id {
+			continue
+		}
 		if ct.handle != nil {
 			ws = append(ws, watch{ct.handle, ct.remove})
 			ct.handle, ct.remove = nil, nil
+		}
+		if id != "" {
+			ct.set, ct.cols = nil, nil
+			ct.gen++
 		}
 	}
 	c.typesMu.Unlock()

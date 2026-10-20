@@ -140,7 +140,8 @@ func newBackend(t testing.TB, kubeconfig, id string, o backendOpts) *backend {
 	}
 	clusters := cluster.NewManager(cfg, []string{kubeconfig}, ev.emit, cluster.ManagerOptions{WrapTransport: o.wrap})
 	informers := cache.NewManager(func(cid string) (*cluster.Conn, bool) { return clusters.Get(cid) },
-		cache.Options{Grace: o.grace, WatchList: o.watchList})
+		cache.Options{Grace: o.grace, WatchList: o.watchList,
+			OnAuthError: func(cid string, err error) { clusters.MarkAuthExpired(cid, err.Error()) }})
 	c := core.New(core.Deps{
 		Config: cfg, ConfigDir: t.TempDir(), Clusters: clusters, Cache: informers, Emit: ev.emit,
 	})

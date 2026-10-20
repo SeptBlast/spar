@@ -119,6 +119,9 @@ type Manager struct {
 	entries map[string]*entry
 	order   []string
 	closed  bool
+	// onDisconnect hooks run, outside mu, after a live connection is
+	// dropped by MarkAuthExpired. Guarded by mu.
+	onDisconnect []func(id string)
 
 	debounce    time.Duration // watcher debounce; zero means watchDebounce
 	reloadCount atomic.Int64  // watcher-triggered reloads, for tests
@@ -281,6 +284,40 @@ func (m *Manager) MarkDegraded(id, msg string) {
 	info := m.infoLocked(e)
 	m.mu.Unlock()
 	m.send(info)
+}
+
+// OnDisconnect registers fn to run after a live connection is dropped
+// because its credentials were rejected (MarkAuthExpired). fn runs on the
+// caller's goroutine with no manager lock held, so it may call into the
+// informer cache and hub (lock order: cache.Manager.mu -> cluster.Manager.mu).
+func (m *Manager) OnDisconnect(fn func(id string)) {
+	m.mu.Lock()
+	m.onDisconnect = append(m.onDisconnect, fn)
+	m.mu.Unlock()
+}
+
+// MarkAuthExpired moves a live (Ready or Degraded) cluster to AuthExpired
+// with msg: it cancels any retry timer, drops the cached Conn so Get reports
+// false, emits cluster-state and then runs the OnDisconnect hooks. It does
+// nothing for a cluster that is unknown, mid-connect or not live, so
+// repeated reports of one expiry are harmless. Reconnecting stays an
+// explicit user action (Connect).
+func (m *Manager) MarkAuthExpired(id, msg string) {
+	m.mu.Lock()
+	e := m.entries[id]
+	if m.closed || e == nil || e.conn == nil || (e.state != Ready && e.state != Degraded) {
+		m.mu.Unlock()
+		return
+	}
+	e.stopRetryLocked()
+	e.state, e.message, e.conn = AuthExpired, msg, nil
+	info := m.infoLocked(e)
+	hooks := append([]func(string){}, m.onDisconnect...)
+	m.mu.Unlock()
+	m.send(info)
+	for _, h := range hooks {
+		h(id)
+	}
 }
 
 // Connect establishes (or returns) the connection for id. Concurrent calls

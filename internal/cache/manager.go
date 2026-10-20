@@ -42,6 +42,17 @@ type Options struct {
 	// gzip-compressed LIST (5.7k pods: 48 MB vs 6 MB), which dominates cold
 	// sync on bandwidth-limited links. See Task 27.
 	WatchList bool
+	// OnAuthError is called when an informer's LIST or WATCH fails with a
+	// 401 or an exec credential plugin error (cluster.IsAuthError). The
+	// manager has by then stopped every informer of that cluster. It runs on
+	// the informer's goroutine with no cache lock held, and may be called
+	// once per informer that failed before it was stopped.
+	//
+	// 403 Forbidden is not reported here: it is RBAC on one resource, not
+	// expired credentials. It is only recorded for that informer's GVR (it
+	// fails that Acquire) and the cluster and its other informers keep
+	// running.
+	OnAuthError func(cluster string, err error)
 }
 
 // Manager owns the shared informers.
@@ -50,6 +61,7 @@ type Manager struct {
 	grace     time.Duration
 	clock     clock.WithTicker
 	watchList bool
+	onAuth    func(cluster string, err error)
 
 	mu      sync.Mutex
 	entries map[Key]*entry
@@ -100,6 +112,7 @@ func NewManager(conns func(id string) (*cluster.Conn, bool), opts Options) *Mana
 		grace:     opts.Grace,
 		clock:     opts.Clock,
 		watchList: opts.WatchList,
+		onAuth:    opts.OnAuthError,
 		entries:   map[Key]*entry{},
 	}
 }
@@ -119,7 +132,7 @@ func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 			m.mu.Unlock()
 			return nil, apierr.New(apierr.Unreachable, "cluster %q is not connected", k.Cluster)
 		}
-		e = newEntry(conn, k, ssarFrom(ctx), m.watchList)
+		e = newEntry(conn, k, ssarFrom(ctx), m.watchList, func(err error) { m.authFailed(k.Cluster, conn, err) })
 		m.entries[k] = e
 		e.run(k, &m.timings)
 	}
@@ -166,7 +179,7 @@ func waitSynced(ctx context.Context, e *entry) bool {
 	return toolscache.WaitForCacheSync(done, e.inf.HasSynced)
 }
 
-func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool) *entry {
+func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onAuth func(error)) *entry {
 	gvr := k.GVR.ToSchema()
 	indexers := toolscache.Indexers{toolscache.NamespaceIndex: toolscache.MetaNamespaceIndexFunc}
 	probe := newSyncProbe(ssar)
@@ -202,6 +215,12 @@ func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool) *en
 	_ = e.inf.SetTransform(StripTransform)
 	_ = e.inf.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *toolscache.Reflector, err error) {
 		e.setErr(err)
+		if cluster.IsAuthError(err) {
+			// Stop re-listing: with an exec user client-go would re-run
+			// the credential plugin on the next 401.
+			onAuth(err)
+			return
+		}
 		toolscache.DefaultWatchErrorHandler(ctx, r, err)
 	})
 	return e
@@ -265,6 +284,42 @@ func (m *Manager) expire(k Key, e *entry, cancel chan struct{}) {
 	e.graceCancel = nil
 	close(e.stop)
 	delete(m.entries, k)
+}
+
+// authFailed handles a credential failure of an informer that was built on
+// conn. A report from a stale connection (already stopped, or the user has
+// since reconnected) is ignored. Otherwise every informer of the cluster is
+// stopped at once, without waiting for the grace period, and then OnAuthError
+// runs. No cache lock is held while calling out; conns takes the cluster
+// manager's lock (cache -> cluster order is respected since mu is released).
+func (m *Manager) authFailed(clusterID string, conn *cluster.Conn, err error) {
+	if cur, ok := m.conns(clusterID); !ok || cur != conn {
+		return
+	}
+	m.StopCluster(clusterID)
+	if m.onAuth != nil {
+		m.onAuth(clusterID, err)
+	}
+}
+
+// StopCluster stops every informer of the cluster immediately, ignoring
+// references and the grace period. Handles already held stay valid but
+// frozen: their stores keep the last data, Release is a no-op, and new
+// Acquire calls build fresh informers. Idempotent.
+func (m *Manager) StopCluster(clusterID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, e := range m.entries {
+		if k.Cluster != clusterID {
+			continue
+		}
+		if e.graceCancel != nil {
+			close(e.graceCancel)
+			e.graceCancel = nil
+		}
+		close(e.stop)
+		delete(m.entries, k)
+	}
 }
 
 // ActiveCount is the number of running informers, including those in grace.

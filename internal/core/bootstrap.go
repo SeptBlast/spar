@@ -57,7 +57,12 @@ func Bootstrap(ctx context.Context, emit event.Emitter) (*Core, func(), error) {
 	}
 	clusters := cluster.NewManager(cfg, sources, emit, cluster.ManagerOptions{})
 	// Called under cache.Manager's mutex: Get only, never Connect.
-	informers := cache.NewManager(func(id string) (*cluster.Conn, bool) { return clusters.Get(id) }, cache.Options{})
+	informers := cache.NewManager(func(id string) (*cluster.Conn, bool) { return clusters.Get(id) }, cache.Options{
+		// A 401 (or exec plugin failure) moves the cluster to auth_expired
+		// and Core's disconnect hook stops its informers. Never retried
+		// unattended: the user reconnects explicitly.
+		OnAuthError: func(id string, err error) { clusters.MarkAuthExpired(id, err.Error()) },
+	})
 	c := New(Deps{
 		Config:    cfg,
 		ConfigDir: dir,

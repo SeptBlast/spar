@@ -26,7 +26,9 @@ import (
 //
 // cache.Manager calls its conns func while holding its own mutex, so that
 // func must only use the non-blocking cluster.Manager.Get, never Connect.
-// Core.typesMu is a leaf: nothing is called on the cache, hub or cluster
+// cluster.Manager.MarkAuthExpired runs its OnDisconnect hooks (which call the
+// hub and the cache) only after releasing cluster.Manager.mu, so the order
+// above is never inverted. Core.typesMu is a leaf: nothing is called on the cache, hub or cluster
 // manager while it is held. Cluster tags and the hotbar live in the cluster
 // manager (Tags/SetTags, Hotbar/SetHotbar, under cluster.Manager.mu); Core
 // keeps no config of its own.
@@ -102,7 +104,18 @@ func New(deps Deps) *Core {
 	if c.hub == nil {
 		c.hub = stream.NewHub(c.cache, c.columnSource, c.kubeSource, emit, stream.HubOptions{})
 	}
+	// A cluster whose credentials expire is dropped by the cluster manager;
+	// tell the hub (terminal error event) and the cache (stop informers).
+	// Registered here, so no manager lock is held when they run.
+	c.clusters.OnDisconnect(c.dropCluster)
 	return c
+}
+
+// dropCluster is the cluster manager's disconnect hook.
+func (c *Core) dropCluster(id string) {
+	c.hub.DropCluster(id, apierr.New(apierr.AuthExpired, "credentials for cluster %q expired; reconnect to continue", id))
+	c.cache.StopCluster(id)
+	c.releaseCRDWatchesFor(id)
 }
 
 // kubeSource is the hub's non-blocking typed-client lookup.

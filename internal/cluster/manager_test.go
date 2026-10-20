@@ -466,3 +466,41 @@ func TestConnectAfterCloseDoesNotResurrect(t *testing.T) {
 		t.Fatalf("resurrected: %+v events %d->%d", m.List(), n, len(rec.states()))
 	}
 }
+
+func TestMarkAuthExpiredDropsConnAndRunsHooks(t *testing.T) {
+	rec := &recorder{}
+	m := newMgr(t, rec, ManagerOptions{Connector: func(Context) (*Conn, error) { return &Conn{}, nil }},
+		writeKubeconfig(t, "ok", "https://unused.invalid", tokenUser))
+	id := m.List()[0].ID
+	var hooked []string
+	m.OnDisconnect(func(id string) {
+		// Hooks run without the manager lock: this must not deadlock.
+		_, ok := m.Get(id)
+		if ok {
+			t.Error("Get true in hook")
+		}
+		hooked = append(hooked, id)
+	})
+
+	m.MarkAuthExpired(id, "ignored: not connected")
+	if len(hooked) != 0 {
+		t.Fatal("hook ran for a cluster that was not connected")
+	}
+
+	if _, err := m.Connect(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	m.MarkAuthExpired(id, "token expired")
+	m.MarkAuthExpired(id, "again") // idempotent
+
+	if len(hooked) != 1 || hooked[0] != id {
+		t.Fatalf("hooks = %v", hooked)
+	}
+	info := m.List()[0]
+	if info.State != AuthExpired || info.Message != "token expired" {
+		t.Fatalf("info = %+v", info)
+	}
+	if _, ok := m.Get(id); ok {
+		t.Fatal("Conn not dropped")
+	}
+}
