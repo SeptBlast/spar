@@ -2,11 +2,11 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-10-20 02:28 IST
+- Last updated: 2026-10-20 05:03 IST
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-16 are done (16 of 26). Task 24 (GPU accelerator backend) is in progress. Scope grew on 2026-10-20 to add GPU-first display and multiple live contexts (Tasks 24-26, ADR 0006).
+Progress: Tasks 1-17 and 24 are done (18 of 26). Task 18 (desktop shell, first UI task) is in progress. HLD diagrams are in docs/architecture/
 
 ## 1. Status
 
@@ -28,14 +28,14 @@ Progress: Tasks 1-16 are done (16 of 26). Task 24 (GPU accelerator backend) is i
 | 14 | Log streaming | done | e69b35e, 58f7448 | 1 fix round (long-line cut could split a UTF-8 character) |
 | 15 | Exec | done | 6b3ca60, 1747176 | 1 fix round (bash→sh retry lost first keystroke and resizes; exit codes; 404 retry) |
 | 16 | Core API | done | 6a458a8, ebf3bf2 | 1 fix round (secret leak via last-applied annotation; blind overwrite; exec on read-only; tag data race) |
-| 17 | envtest integration suite and performance benchmark | not started | - | - |
+| 17 | envtest integration suite and perf benchmark | done | 60c80ed, fd6f67a | 1 fix round (perf query scoped to its namespaces; env and namespace cleanup). 10k pods: warm snapshot 28-36ms, 90-98 MiB heap |
 | 18 | Desktop shell: Wails adapter, web embed, frontend scaffold, cluster rail | not started | - | - |
 | 19 | Resource sidebar and live table | not started | - | - |
 | 20 | Detail panel, YAML editing, delete guards | not started | - | - |
 | 21 | Bottom dock: logs and terminal | not started | - | - |
 | 22 | Command palette, keyboard, persistence, theme, debug panel | not started | - | - |
 | 23 | kind e2e, Playwright smoke, CI, developer docs | not started | - | - |
-| 24 | Accelerator model, GPU columns, resource summaries (backend) | in progress | - | - |
+| 24 | Accelerator model, GPU columns, resource summaries (backend) | done | daa1c69, b5a2621, 97e9524 | 2 fix rounds (MIG units; untrusted family labels; paged pod list; whole-token product matching; scheduler sidecar rule) |
 | 25 | GPU-first UI (icon, resources card, cluster overview) | not started | - | - |
 | 26 | Multiple live contexts (split panes, compare, cross-cluster diff) | not started | - | - |
 
