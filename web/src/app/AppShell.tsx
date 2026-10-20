@@ -2,9 +2,13 @@ import { PanelBottom, PanelRight } from 'lucide-react'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { Workspace } from '@/app/Workspace'
 import { Button } from '@/components/ui/button'
+import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { ClusterRail } from '@/features/clusters/ClusterRail'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
+import { DetailPanel } from '@/features/details/DetailPanel'
 import { ResourceSidebar } from '@/features/resources/ResourceSidebar'
+import { usePaneCluster } from '@/features/resources/useSubscription'
+import { cn } from '@/lib/utils'
 import { usePanes } from '@/state/panes'
 
 /** Wails v2 treats elements with this CSS variable as a window drag region. */
@@ -31,8 +35,9 @@ interface AppShellProps {
 /**
  * The window layout (spec §6): cluster rail | resource sidebar | workspace
  * (pane container) | detail panel, with the bottom dock under the workspace.
- * The sidebar follows the focused pane (state/panes.ts). The detail panel
- * and dock are placeholders that Tasks 20 and 21 fill. Components below
+ * The sidebar and detail panel follow the focused pane (state/panes.ts).
+ * The dock is a placeholder that Task 21 fills. A production cluster in the
+ * focused pane puts a red accent border on the shell. Components below
  * reach the transport and cluster store through SparProvider.
  */
 export function AppShell({ clusters, desktop }: AppShellProps) {
@@ -40,9 +45,14 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   const [detailOpen, setDetailOpen] = useState(true)
   const [dockOpen, setDockOpen] = useState(true)
   const focusedPane = usePanes((s) => s.focused)
+  const { production } = useClusterGuards(usePaneCluster(focusedPane))
 
   return (
-    <div className="flex h-full flex-col">
+    <div
+      data-testid="app-shell"
+      data-production={production || undefined}
+      className={cn('flex h-full flex-col', production && 'border-2 border-production')}
+    >
       <header
         style={dragRegion}
         className="flex h-9 shrink-0 items-center border-b bg-rail pr-2 pl-20 text-xs text-muted-foreground"
@@ -95,7 +105,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
                 data-region="detail"
                 className="flex w-[360px] shrink-0 flex-col border-l bg-background"
               >
-                <Placeholder title="Details">Select an object to see its overview, YAML and events.</Placeholder>
+                <DetailPanel paneId={focusedPane} />
               </aside>
             )}
           </div>

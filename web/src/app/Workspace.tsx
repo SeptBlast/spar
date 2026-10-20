@@ -1,12 +1,14 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useClusterStore } from '@/app/spar'
+import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { HEALTH_DOT_CLASS, shortName, STATE_LABEL } from '@/features/clusters/health'
 import { Filters } from '@/features/resources/Filters'
 import { ResourceTable } from '@/features/resources/ResourceTable'
 import { usePaneCluster, usePaneSubscription } from '@/features/resources/useSubscription'
 import { cn } from '@/lib/utils'
 import { usePane, usePanes } from '@/state/panes'
+import type { ObjectRef } from '@/transport/types'
 
 /**
  * The workspace pane container (spec §6.2). Task 19 renders exactly one
@@ -29,6 +31,7 @@ export function PaneView({ paneId }: { paneId: string }) {
   const pane = usePane(paneId)
   const update = usePanes((s) => s.update)
   const { state, error, loading } = usePaneSubscription(paneId)
+  const [bulkDelete, setBulkDelete] = useState<ObjectRef[] | null>(null)
 
   // Namespaces and selection belong to a cluster: reset them when the
   // pane's cluster changes.
@@ -72,6 +75,8 @@ export function PaneView({ paneId }: { paneId: string }) {
             state={state}
             loading={loading}
             onSelect={(ref) => update(paneId, { selection: ref })}
+            readOnly={info.tags.readOnly}
+            onDeleteSelected={setBulkDelete}
           />
         )}
       </>
@@ -102,6 +107,15 @@ export function PaneView({ paneId }: { paneId: string }) {
         )}
       </div>
       {body}
+      {bulkDelete && info && (
+        <ConfirmDeleteDialog
+          open
+          targets={bulkDelete}
+          production={info.tags.production}
+          readOnly={info.tags.readOnly}
+          onOpenChange={(o) => !o && setBulkDelete(null)}
+        />
+      )}
     </section>
   )
 }

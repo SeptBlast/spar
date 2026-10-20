@@ -1,0 +1,132 @@
+import { Trash2, X } from 'lucide-react'
+import { createElement, lazy, Suspense, useState, type ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
+import { GuardedButton } from '@/features/actions/GuardedButton'
+import { useClusterGuards } from '@/features/actions/useClusterGuards'
+import { usePane, usePanes } from '@/state/panes'
+import type { ObjectRef } from '@/transport/types'
+import { EventsTab } from './EventsTab'
+import { Overview } from './Overview'
+import { overviewFor } from './overviews'
+import { resourceVersionOf, useObjectSubscription } from './useObjectSubscription'
+
+// Monaco is large: load the editor chunk on first use, off the startup path.
+const YamlEditor = lazy(() => import('@/features/editor/YamlEditor').then((m) => ({ default: m.YamlEditor })))
+
+/**
+ * DetailPanel shows the selected object of a pane (spec §6.4): Overview,
+ * YAML and Events tabs over a live SubscribeObject subscription. It is
+ * remounted per selection (key), so editor state and revealed Secret values
+ * never outlive the selection.
+ */
+export function DetailPanel({ paneId }: { paneId: string }) {
+  const selection = usePane(paneId)?.selection ?? null
+  if (!selection) {
+    return (
+      <>
+        <PanelHeader title="Details" />
+        <p className="p-3 text-xs text-muted-foreground">Select an object to see its overview, YAML and events.</p>
+      </>
+    )
+  }
+  return <ObjectDetails key={JSON.stringify(selection)} paneId={paneId} objRef={selection} />
+}
+
+function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }) {
+  const update = usePanes((s) => s.update)
+  const { readOnly, production } = useClusterGuards(objRef.cluster)
+  const { object, deleted, error } = useObjectSubscription(objRef)
+  const [tab, setTab] = useState('overview')
+  const [deleting, setDeleting] = useState(false)
+  const select = (ref: ObjectRef | null) => update(paneId, { selection: ref })
+  const kindOverview = overviewFor(objRef)
+  const kind = typeof object?.kind === 'string' ? object.kind : objRef.gvr.resource
+
+  return (
+    <>
+      <PanelHeader title={objRef.name} subtitle={objRef.namespace ? `${kind} · ${objRef.namespace}` : kind}>
+        <GuardedButton
+          variant="ghost"
+          size="xs"
+          className="text-status-error"
+          readOnly={readOnly}
+          disabled={deleted}
+          onClick={() => setDeleting(true)}
+        >
+          <Trash2 aria-hidden />
+          Delete
+        </GuardedButton>
+        <Button variant="ghost" size="icon-xs" aria-label="Close details" onClick={() => select(null)}>
+          <X />
+        </Button>
+      </PanelHeader>
+
+      {deleted && (
+        <p role="status" className="border-b bg-status-error/10 px-3 py-1.5 text-xs font-medium text-status-error">
+          This object was deleted
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="border-b px-3 py-1.5 text-xs text-status-error">
+          {error.code === 'not_found' ? 'This object no longer exists.' : error.message}
+        </p>
+      )}
+
+      <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1 gap-0">
+        <TabsList variant="line" className="w-full justify-start border-b px-2">
+          <TabsTrigger value="overview" className="flex-none text-xs">
+            Overview
+          </TabsTrigger>
+          <TabsTrigger value="yaml" className="flex-none text-xs">
+            YAML
+          </TabsTrigger>
+          <TabsTrigger value="events" className="flex-none text-xs">
+            Events
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="overview" className="min-h-0 overflow-auto">
+          {kindOverview ? (
+            createElement(kindOverview, { objRef, object, onSelect: select })
+          ) : (
+            <Overview objRef={objRef} object={object} onSelect={select} />
+          )}
+        </TabsContent>
+        {/* Kept mounted so unsaved edits survive switching tabs. */}
+        <TabsContent value="yaml" forceMount hidden={tab !== 'yaml'} className="flex min-h-0 flex-col">
+          <Suspense fallback={<p className="p-3 text-xs text-muted-foreground">Loading editor…</p>}>
+            <YamlEditor objRef={objRef} serverRV={resourceVersionOf(object)} deleted={deleted} readOnly={readOnly} />
+          </Suspense>
+        </TabsContent>
+        <TabsContent value="events" className="min-h-0 overflow-auto">
+          <EventsTab objRef={objRef} />
+        </TabsContent>
+      </Tabs>
+
+      {deleting && (
+        <ConfirmDeleteDialog
+          open
+          targets={[objRef]}
+          production={production}
+          readOnly={readOnly}
+          onOpenChange={setDeleting}
+        />
+      )}
+    </>
+  )
+}
+
+function PanelHeader({ title, subtitle, children }: { title: string; subtitle?: string; children?: ReactNode }) {
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-1 border-b px-3">
+      <div className="min-w-0 flex-1 truncate text-xs">
+        <span className="font-semibold" title={title}>
+          {title}
+        </span>
+        {subtitle && <span className="ml-2 text-muted-foreground">{subtitle}</span>}
+      </div>
+      {children}
+    </div>
+  )
+}

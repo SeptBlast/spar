@@ -12,8 +12,8 @@ import {
   type Updater,
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowUp, Columns3, LoaderCircle } from 'lucide-react'
-import { useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, Columns3, LoaderCircle, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -23,6 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { GuardedButton } from '@/features/actions/GuardedButton'
 import { formatAge, useNow } from '@/lib/age'
 import { cn } from '@/lib/utils'
 import { usePane, usePanes } from '@/state/panes'
@@ -59,15 +60,22 @@ interface ResourceTableProps {
   /** The subscription has not delivered its first snapshot yet. */
   loading?: boolean
   onSelect(ref: ObjectRef): void
+  /** The cluster is read-only: bulk delete is disabled. */
+  readOnly?: boolean
+  /**
+   * Bulk delete of the checked rows that still exist. Without it the table
+   * has no bulk delete button.
+   */
+  onDeleteSelected?(refs: ObjectRef[]): void
 }
 
 /**
  * The live resource table of a pane: virtualised rows (TanStack Table +
  * Virtual), sortable headers, a column-visibility menu, a status stripe per
  * row, an Age column on one shared 1s clock, and a checkbox column for
- * multi-select (bulk actions arrive in Task 20). Rows are keyed by row.key.
+ * multi-select with a bulk delete. Rows are keyed by row.key.
  */
-export function ResourceTable({ paneId, state, loading = false, onSelect }: ResourceTableProps) {
+export function ResourceTable({ paneId, state, loading = false, onSelect, readOnly = false, onDeleteSelected }: ResourceTableProps) {
   const pane = usePane(paneId)
   const update = usePanes((s) => s.update)
   const gvr = pane?.gvr ?? null
@@ -81,6 +89,16 @@ export function ResourceTable({ paneId, state, loading = false, onSelect }: Reso
     [hidden],
   )
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+
+  // Rows removed on the server leave the selection, so a recreated object
+  // with the same key is not silently re-selected.
+  useEffect(() => {
+    setRowSelection((sel) => {
+      const keys = Object.keys(sel)
+      const kept = keys.filter((k) => state.byKey.has(k))
+      return kept.length === keys.length ? sel : Object.fromEntries(kept.map((k) => [k, sel[k]]))
+    })
+  }, [state.byKey])
 
   const setSorting = (u: Updater<SortingState>) => {
     const next = typeof u === 'function' ? u(sorting) : u
@@ -190,7 +208,17 @@ export function ResourceTable({ paneId, state, loading = false, onSelect }: Reso
   }
 
   const syncing = `Syncing ${gvr?.resource ?? 'resources'}…`
-  const selectedCount = Object.keys(rowSelection).filter((k) => state.byKey.has(k)).length
+  // Only selected rows that still exist (a row may have been removed since).
+  const selectedRows: Row[] = []
+  for (const k of Object.keys(rowSelection)) {
+    const r = rowSelection[k] ? state.byKey.get(k) : undefined
+    if (r) selectedRows.push(r)
+  }
+  const selectedCount = selectedRows.length
+  const deleteSelected = () => {
+    if (!gvr || !onDeleteSelected || selectedRows.length === 0) return
+    onDeleteSelected(selectedRows.map((r) => ({ cluster: r.cluster, gvr, namespace: r.namespace, name: r.name })))
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -205,6 +233,18 @@ export function ResourceTable({ paneId, state, loading = false, onSelect }: Reso
             {rows.length} {rows.length === 1 ? 'item' : 'items'}
             {selectedCount > 0 && ` · ${selectedCount} selected`}
           </span>
+        )}
+        {onDeleteSelected && selectedCount > 0 && (
+          <GuardedButton
+            variant="ghost"
+            size="xs"
+            className="text-status-error"
+            readOnly={readOnly}
+            onClick={deleteSelected}
+          >
+            <Trash2 aria-hidden />
+            Delete selected ({selectedCount})
+          </GuardedButton>
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

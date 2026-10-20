@@ -149,4 +149,30 @@ describe('ResourceTable', () => {
     expect(screen.getByRole('columnheader', { name: /Restarts/ })).toHaveAttribute('aria-sort', 'descending')
     expect(firstCellTexts()).toEqual(['pod-00002', 'pod-00001'])
   })
+  it('bulk delete passes only selected rows that still exist', async () => {
+    const onDeleteSelected = vi.fn()
+    const { rerender } = render(
+      <ResourceTable paneId="pane-1" state={stateOf([row(1, '0'), row(2, '0'), row(3, '0')])} onSelect={() => {}} onDeleteSelected={onDeleteSelected} />,
+    )
+    expect(screen.queryByRole('button', { name: /Delete selected/ })).toBeNull()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select pod-00001' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select pod-00002' }))
+    // pod-00002 is removed on the server while still selected.
+    rerender(
+      <ResourceTable paneId="pane-1" state={stateOf([row(1, '0'), row(3, '0')])} onSelect={() => {}} onDeleteSelected={onDeleteSelected} />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
+    expect(onDeleteSelected).toHaveBeenCalledWith([
+      { cluster: 'c1', gvr: { group: '', version: 'v1', resource: 'pods' }, namespace: 'default', name: 'pod-00001' },
+    ])
+  })
+
+  it('bulk delete is disabled on a read-only cluster', async () => {
+    const onDeleteSelected = vi.fn()
+    render(<ResourceTable paneId="pane-1" state={stateOf([row(1, '0')])} onSelect={() => {}} readOnly onDeleteSelected={onDeleteSelected} />)
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select pod-00001' }))
+    const b = screen.getByRole('button', { name: 'Delete selected (1)' })
+    expect(b).toBeDisabled()
+    expect(b.closest('[title]')).toHaveAttribute('title', 'Cluster is read-only')
+  })
 })
