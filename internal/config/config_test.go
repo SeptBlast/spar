@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/SeptBlast/spar/internal/apierr"
@@ -80,5 +82,31 @@ func TestLoadMalformedReturnsInvalid(t *testing.T) {
 	}
 	if e := apierr.As(err); e == nil || e.Code != apierr.Invalid {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestHotbarRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	c := &Config{Hotbar: []string{"arn:aws:eks:ap-south-1:1:cluster/prod-uat", "gke_p_z_main", "gone"}}
+	c.SetTags("prod-01", ClusterTags{Production: true, Color: "oklch(0.6 0.15 200)"})
+	if err := c.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "hotbar:") || !strings.Contains(string(b), "color: oklch(0.6 0.15 200)") {
+		t.Fatalf("config.yaml lacks hotbar/color keys:\n%s", b)
+	}
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Hotbar, c.Hotbar) {
+		t.Fatalf("hotbar = %v, want %v", got.Hotbar, c.Hotbar)
+	}
+	if tg := got.Tags("prod-01"); tg.Color != "oklch(0.6 0.15 200)" || !tg.Production {
+		t.Fatalf("tags = %+v", tg)
 	}
 }

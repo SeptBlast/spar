@@ -56,5 +56,8 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    // color.test.ts reads the theme tokens from styles.css?raw; CSS outside
+    // this list is stubbed to an empty string under Vitest.
+    css: { include: [/src\/styles\.css/] },
   },
 })

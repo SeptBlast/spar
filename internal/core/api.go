@@ -21,6 +21,8 @@ type API interface {
 	ListClusters(ctx context.Context) ([]cluster.Info, error)
 	ConnectCluster(ctx context.Context, id string) error
 	SetClusterTags(ctx context.Context, id string, tags config.ClusterTags) error
+	GetHotbar(ctx context.Context) ([]string, error)
+	SetHotbar(ctx context.Context, ids []string) error
 	ListResourceTypes(ctx context.Context, clusterID string) ([]resources.ResourceType, error)
 	Subscribe(ctx context.Context, q stream.Query) (string, error)
 	SubscribeObject(ctx context.Context, ref stream.ObjectRef) (string, error)

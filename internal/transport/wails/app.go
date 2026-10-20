@@ -188,6 +188,16 @@ func (a *App) SetClusterTags(id string, tags config.ClusterTags) error {
 	return call0(a, func(ctx context.Context, api core.API) error { return api.SetClusterTags(ctx, id, tags) })
 }
 
+// GetHotbar binds core.API.GetHotbar.
+func (a *App) GetHotbar() ([]string, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]string, error) { return api.GetHotbar(ctx) })
+}
+
+// SetHotbar binds core.API.SetHotbar.
+func (a *App) SetHotbar(ids []string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.SetHotbar(ctx, ids) })
+}
+
 // ListResourceTypes binds core.API.ListResourceTypes.
 func (a *App) ListResourceTypes(clusterID string) ([]resources.ResourceType, error) {
 	return call1(a, func(ctx context.Context, api core.API) ([]resources.ResourceType, error) {

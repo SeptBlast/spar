@@ -17,12 +17,17 @@ const fileName = "config.yaml"
 type ClusterTags struct {
 	Production bool `json:"production"`
 	ReadOnly   bool `json:"readOnly"`
+	// Color overrides the cluster's derived avatar colour (any CSS colour).
+	Color string `json:"color,omitempty"`
 }
 
 // Config is the on-disk user configuration.
 type Config struct {
 	Kubeconfigs []string               `json:"kubeconfigs"`
 	Clusters    map[string]ClusterTags `json:"clusters"`
+	// Hotbar is the pinned cluster IDs in display order. Entries for
+	// clusters that no longer exist are kept and hidden by the UI.
+	Hotbar []string `json:"hotbar,omitempty"`
 }
 
 // Dir returns $SPAR_HOME or ~/.spar, creating it with mode 0700.

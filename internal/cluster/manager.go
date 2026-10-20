@@ -34,15 +34,19 @@ const (
 
 // Info is the UI-facing description of a cluster.
 type Info struct {
-	ID               string             `json:"id"`
-	Name             string             `json:"name"`
-	Server           string             `json:"server"`
-	DefaultNamespace string             `json:"defaultNamespace"`
-	File             string             `json:"file"`
-	State            State              `json:"state"`
-	Message          string             `json:"message,omitempty"`
-	Tags             config.ClusterTags `json:"tags"`
-	Invalid          bool               `json:"invalid,omitempty"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Server           string `json:"server"`
+	DefaultNamespace string `json:"defaultNamespace"`
+	File             string `json:"file"`
+	// Source is the configured kubeconfig file or folder the context came from.
+	Source string `json:"source"`
+	// Provider is DetectProvider's verdict: eks, gke, aks or generic.
+	Provider string             `json:"provider"`
+	State    State              `json:"state"`
+	Message  string             `json:"message,omitempty"`
+	Tags     config.ClusterTags `json:"tags"`
+	Invalid  bool               `json:"invalid,omitempty"`
 }
 
 // Conn holds the clients for one connected cluster.
@@ -136,8 +140,9 @@ func NewManager(cfg *config.Config, sources []string, emit event.Emitter, opts M
 func (m *Manager) infoLocked(e *entry) Info {
 	return Info{
 		ID: e.ctx.ID, Name: e.ctx.Name, Server: e.ctx.Server,
-		DefaultNamespace: e.ctx.Namespace, File: e.ctx.File,
-		State: e.state, Message: e.message,
+		DefaultNamespace: e.ctx.Namespace, File: e.ctx.File, Source: e.ctx.Source,
+		Provider: DetectProvider(e.ctx.Server, e.ctx.Name),
+		State:    e.state, Message: e.message,
 		Tags: m.cfg.Tags(e.ctx.ID), Invalid: e.invalid,
 	}
 }
@@ -174,6 +179,43 @@ func (m *Manager) SetTags(id string, t config.ClusterTags, persist func(*config.
 		}
 	}
 	return m.infoLocked(e), true, nil
+}
+
+// Hotbar returns a copy of the pinned cluster IDs, read under the manager
+// lock. It may name clusters that no longer exist; the UI hides those.
+func (m *Manager) Hotbar() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.cfg.Hotbar...)
+}
+
+// SetHotbar replaces the pinned cluster IDs (empty and duplicate IDs
+// dropped, first occurrence wins) under the manager lock, calls persist
+// (when non-nil) with the updated config while still holding it and rolls
+// the change back if persist fails. Unknown IDs are kept so a context that
+// is temporarily missing keeps its slot. This is the only writer of the
+// config's hotbar once a Manager owns it.
+func (m *Manager) SetHotbar(ids []string, persist func(*config.Config) error) error {
+	next := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		next = append(next, id)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev := m.cfg.Hotbar
+	m.cfg.Hotbar = next
+	if persist != nil {
+		if err := persist(m.cfg); err != nil {
+			m.cfg.Hotbar = prev
+			return err
+		}
+	}
+	return nil
 }
 
 func (m *Manager) send(infos ...Info) {

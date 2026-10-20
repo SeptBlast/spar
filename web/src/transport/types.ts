@@ -41,7 +41,12 @@ export type ClusterState =
 export interface ClusterTags {
   production: boolean
   readOnly: boolean
+  /** Avatar colour override (any CSS colour); absent means derived. */
+  color?: string
 }
+
+/** cluster.DetectProvider result. */
+export type ClusterProvider = 'eks' | 'gke' | 'aks' | 'generic'
 
 /** cluster.Info */
 export interface ClusterInfo {
@@ -50,6 +55,9 @@ export interface ClusterInfo {
   server: string
   defaultNamespace: string
   file: string
+  /** The configured kubeconfig file or folder the context came from. */
+  source: string
+  provider: ClusterProvider
   state: ClusterState
   message?: string
   tags: ClusterTags
@@ -243,6 +251,8 @@ export interface ApiMethods {
   ListClusters(): Promise<ClusterInfo[] | null>
   ConnectCluster(id: string): Promise<void>
   SetClusterTags(id: string, tags: ClusterTags): Promise<void>
+  GetHotbar(): Promise<string[] | null>
+  SetHotbar(ids: string[]): Promise<void>
   ListResourceTypes(clusterID: string): Promise<ResourceType[] | null>
   Subscribe(q: Query): Promise<string>
   SubscribeObject(ref: ObjectRef): Promise<string>
@@ -268,6 +278,8 @@ export const API_METHODS = [
   'ListClusters',
   'ConnectCluster',
   'SetClusterTags',
+  'GetHotbar',
+  'SetHotbar',
   'ListResourceTypes',
   'Subscribe',
   'SubscribeObject',

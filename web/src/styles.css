@@ -81,6 +81,11 @@
   --status-pending: oklch(0.62 0.15 250);
   --status-idle: oklch(0.7 0 0);
   --production: oklch(0.58 0.22 27);
+
+  /* Cluster avatar colour: hue from the cluster ID (catalog/color.ts); L/C
+     fixed so every hue is in sRGB and passes AA on --rail and --sidebar. */
+  --cluster-l: 0.5;
+  --cluster-c: 0.08;
 }
 
 .dark {
@@ -115,6 +120,9 @@
   --status-pending: oklch(0.72 0.13 250);
   --status-idle: oklch(0.55 0 0);
   --production: oklch(0.68 0.2 25);
+
+  --cluster-l: 0.72;
+  --cluster-c: 0.1;
 }
 
 @layer base {

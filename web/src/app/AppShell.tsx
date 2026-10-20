@@ -3,7 +3,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { Workspace } from '@/app/Workspace'
 import { Button } from '@/components/ui/button'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
-import { ClusterRail } from '@/features/clusters/ClusterRail'
+import { ClusterTree } from '@/features/catalog/ClusterTree'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { DetailPanel } from '@/features/details/DetailPanel'
 import { ResourceSidebar } from '@/features/resources/ResourceSidebar'
@@ -33,7 +33,7 @@ interface AppShellProps {
 }
 
 /**
- * The window layout (spec §6): cluster rail | resource sidebar | workspace
+ * The window layout (spec §6, §6.3): cluster catalog tree | resource sidebar | workspace
  * (pane container) | detail panel, with the bottom dock under the workspace.
  * The sidebar and detail panel follow the focused pane (state/panes.ts).
  * The dock is a placeholder that Task 21 fills. A production cluster in the
@@ -84,7 +84,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <ClusterRail store={clusters} />
+        <ClusterTree store={clusters} />
 
         <aside
           aria-label="Resources"

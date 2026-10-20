@@ -975,3 +975,51 @@ func TestBootstrap(t *testing.T) {
 	require.Equal(t, "false", os.Getenv("KUBE_FEATURE_WatchListClient"))
 	shutdown()
 }
+
+func TestSetHotbarPersists(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	got, err := f.core.GetHotbar(ctx)
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	require.NoError(t, f.core.SetHotbar(ctx, []string{"prod", "dev", "prod"}))
+	got, err = f.core.GetHotbar(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"prod", "dev"}, got)
+
+	saved, err := config.Load(f.dir)
+	require.NoError(t, err)
+	require.Equal(t, []string{"prod", "dev"}, saved.Hotbar)
+	// Persisting the hotbar keeps the tags already in the config.
+	require.True(t, saved.Tags("prod").Production)
+}
+
+func TestSetHotbarRaceWithManager(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range 25 {
+				if (i+j)%2 == 0 {
+					assert.NoError(t, f.core.SetHotbar(ctx, []string{"dev", "prod"}))
+				} else {
+					assert.NoError(t, f.core.SetClusterTags(ctx, "dev", config.ClusterTags{Color: "red"}))
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			_, _ = f.core.GetHotbar(ctx)
+			_, _ = f.core.ListClusters(ctx)
+			f.core.clusters.Reload()
+		}
+	}()
+	wg.Wait()
+}

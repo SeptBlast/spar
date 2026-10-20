@@ -3,13 +3,13 @@ import { toSparError, type SparError, type Transport } from '@/transport/transpo
 import type { ClusterInfo, ClusterState } from '@/transport/types'
 
 /**
- * Cluster rail state (spec §6.2). Several clusters can be live at once:
+ * Cluster catalog state (spec §6.2, §6.3). Several clusters can be live at once:
  * `liveClusters` is the live set, `focusedCluster` the one the workspace is
  * showing. Cluster state (`clusters[].state`) only changes from backend data
  * (ListClusters and cluster-state events), never optimistically.
  */
 export interface ClusterStoreState {
-  /** Rail order: as ListClusters returned it, new contexts appended. */
+  /** Catalog order: as ListClusters returned it, new contexts appended. */
   clusters: ClusterInfo[]
   /** Clusters the user has made live, in the order they were added. */
   liveClusters: string[]
@@ -18,6 +18,15 @@ export interface ClusterStoreState {
   connectErrors: Record<string, SparError | undefined>
   loadError: SparError | null
   loaded: boolean
+  /**
+   * Pinned cluster IDs in hotbar order (spec §6.3), as persisted. May name
+   * clusters that no longer exist; the hotbar hides those but keeps them.
+   */
+  hotbar: string[]
+  /** Last GetHotbar/SetHotbar error; cleared on the next successful save. */
+  hotbarError: SparError | null
+  /** Clusters expanded in the catalog tree. Collapsing does not disconnect. */
+  expanded: string[]
 
   /**
    * Subscribe to cluster-state events, then load. Returns an unsubscribe.
@@ -37,6 +46,12 @@ export interface ClusterStoreState {
   /** Remove from the live set (Task 26 ⌘-click toggle off). */
   dropLive(id: string): void
   focus(id: string | null): void
+  /** Expand or collapse a cluster in the tree; expanding makes it live. */
+  setExpanded(id: string, open: boolean): void
+  /** Replace the hotbar and persist it; rolls back if SetHotbar fails. */
+  setHotbar(ids: string[]): Promise<void>
+  pin(id: string): Promise<void>
+  unpin(id: string): Promise<void>
 }
 
 export type ClusterStore = StoreApi<ClusterStoreState>
@@ -69,7 +84,7 @@ export function createClusterStore(transport: Transport): ClusterStore {
 
     // A context removed from kubeconfig ends with a "disconnected"
     // cluster-state and then disappears from ListClusters. Coalesce bursts of
-    // such events into one reload that replaces the rail.
+    // such events into one reload that replaces the list.
     const schedulePrune = () => {
       clearTimeout(pruneTimer)
       pruneTimer = setTimeout(() => {
@@ -78,6 +93,18 @@ export function createClusterStore(transport: Transport): ClusterStore {
       }, PRUNE_REFRESH_MS)
     }
 
+    const loadHotbar = async () => {
+      try {
+        const ids = (await transport.call('GetHotbar')) ?? []
+        set({ hotbar: ids, hotbarError: null })
+      } catch (e) {
+        set({ hotbarError: toSparError(e) })
+      }
+    }
+
+    // Serialise hotbar saves so they reach the backend in order.
+    let hotbarSave: Promise<void> = Promise.resolve()
+
     return {
       clusters: [],
       liveClusters: [],
@@ -85,6 +112,9 @@ export function createClusterStore(transport: Transport): ClusterStore {
       connectErrors: {},
       loadError: null,
       loaded: false,
+      hotbar: [],
+      hotbarError: null,
+      expanded: [],
 
       async start() {
         const off = transport.onEvent((ev) => {
@@ -102,7 +132,7 @@ export function createClusterStore(transport: Transport): ClusterStore {
           })
           if (info.state === 'disconnected') schedulePrune()
         })
-        await get().refresh()
+        await Promise.all([get().refresh(), loadHotbar()])
         return () => {
           off()
           clearTimeout(pruneTimer)
@@ -129,7 +159,15 @@ export function createClusterStore(transport: Transport): ClusterStore {
               if (isConnectedState(c.state) && !live.includes(c.id)) live.push(c.id)
             }
             const focused = s.focusedCluster && ids.has(s.focusedCluster) ? s.focusedCluster : null
-            return { clusters: merged, liveClusters: live, focusedCluster: focused, loadError: null, loaded: true }
+            const expanded = s.expanded.filter((id) => ids.has(id))
+            return {
+              clusters: merged,
+              liveClusters: live,
+              focusedCluster: focused,
+              expanded: expanded.length === s.expanded.length ? s.expanded : expanded,
+              loadError: null,
+              loaded: true,
+            }
           })
         } catch (e) {
           set({ loadError: toSparError(e), loaded: true })
@@ -168,6 +206,41 @@ export function createClusterStore(transport: Transport): ClusterStore {
 
       focus(id) {
         set({ focusedCluster: id })
+      },
+
+      setExpanded(id, open) {
+        set((s) => {
+          const has = s.expanded.includes(id)
+          if (open === has) return {}
+          return { expanded: open ? [...s.expanded, id] : s.expanded.filter((x) => x !== id) }
+        })
+        if (open && !get().liveClusters.includes(id)) void get().connect(id, { focus: false })
+      },
+
+      setHotbar(ids) {
+        const prev = get().hotbar
+        const next = [...new Set(ids.filter(Boolean))]
+        set({ hotbar: next })
+        hotbarSave = hotbarSave.then(async () => {
+          try {
+            await transport.call('SetHotbar', next)
+            set({ hotbarError: null })
+          } catch (e) {
+            // Roll back only if nothing newer has replaced this order.
+            set((s) => (s.hotbar === next ? { hotbar: prev, hotbarError: toSparError(e) } : { hotbarError: toSparError(e) }))
+          }
+        })
+        return hotbarSave
+      },
+
+      pin(id) {
+        const h = get().hotbar
+        return h.includes(id) ? Promise.resolve() : get().setHotbar([...h, id])
+      },
+
+      unpin(id) {
+        const h = get().hotbar
+        return h.includes(id) ? get().setHotbar(h.filter((x) => x !== id)) : Promise.resolve()
       },
     }
   })

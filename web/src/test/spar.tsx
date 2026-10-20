@@ -14,6 +14,8 @@ export function clusterInfo(id: string, over: Partial<ClusterInfo> = {}): Cluste
     server: `https://${id}.example:6443`,
     defaultNamespace: 'team-a',
     file: '/home/u/.kube/config',
+    source: '/home/u/.kube/config',
+    provider: 'generic',
     state: 'ready',
     tags: { production: false, readOnly: false },
     ...over,

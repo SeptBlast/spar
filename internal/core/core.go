@@ -27,8 +27,9 @@ import (
 // cache.Manager calls its conns func while holding its own mutex, so that
 // func must only use the non-blocking cluster.Manager.Get, never Connect.
 // Core.typesMu is a leaf: nothing is called on the cache, hub or cluster
-// manager while it is held. Cluster tags live in the cluster manager
-// (Tags/SetTags, under cluster.Manager.mu); Core keeps no config of its own.
+// manager while it is held. Cluster tags and the hotbar live in the cluster
+// manager (Tags/SetTags, Hotbar/SetHotbar, under cluster.Manager.mu); Core
+// keeps no config of its own.
 
 // Deps are the collaborators of a Core.
 type Deps struct {
@@ -152,6 +153,22 @@ func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterT
 		return apierr.As(err)
 	}
 	c.emit(event.Event{Type: "cluster-state", Cluster: &info})
+	return nil
+}
+
+// GetHotbar returns the pinned cluster IDs in order. It may include IDs of
+// clusters that no longer exist; the UI hides them.
+func (c *Core) GetHotbar(_ context.Context) ([]string, error) {
+	return c.clusters.Hotbar(), nil
+}
+
+// SetHotbar replaces and persists the pinned cluster IDs. Like
+// SetClusterTags it goes through the cluster manager, which owns the config
+// and serialises every read and write under its lock.
+func (c *Core) SetHotbar(_ context.Context, ids []string) error {
+	if err := c.clusters.SetHotbar(ids, func(cfg *config.Config) error { return cfg.Save(c.dir) }); err != nil {
+		return apierr.As(err)
+	}
 	return nil
 }
 

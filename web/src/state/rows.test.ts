@@ -159,6 +159,8 @@ describe('acceptsEvent (useSubscription filter)', () => {
           server: '',
           defaultNamespace: 'default',
           file: '',
+          source: '',
+          provider: 'generic',
           state: 'ready',
           tags: { production: false, readOnly: false },
         },

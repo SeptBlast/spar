@@ -11,5 +11,8 @@ export { SparError, toSparError } from './transport'
  */
 export function defaultTransport(): { transport: Transport; desktop: boolean } {
   if (hasWails()) return { transport: createWailsTransport(), desktop: true }
-  return { transport: createMemoryTransport({ ListClusters: async () => [] }), desktop: false }
+  return {
+    transport: createMemoryTransport({ ListClusters: async () => [], GetHotbar: async () => [] }),
+    desktop: false,
+  }
 }

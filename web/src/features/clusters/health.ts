@@ -27,13 +27,3 @@ export function shortName(name: string): string {
   const slash = name.lastIndexOf('/')
   return slash >= 0 && slash < name.length - 1 ? name.slice(slash + 1) : name
 }
-
-/** Two-character rail monogram. */
-export function monogram(name: string): string {
-  const words = shortName(name)
-    .split(/[^A-Za-z0-9]+/)
-    .filter(Boolean)
-  if (words.length === 0) return '?'
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase()
-  return (words[0][0] + words[1][0]).toUpperCase()
-}

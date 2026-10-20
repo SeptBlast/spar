@@ -16,9 +16,12 @@ import (
 
 // Context is one kubeconfig context discovered from a source file.
 type Context struct {
-	ID          string // unique across all sources
-	Name        string // context name as written in File
-	File        string
+	ID   string // unique across all sources
+	Name string // context name as written in File
+	File string
+	// Source is the configured path that produced the context: File for a
+	// file source, the folder for a folder source.
+	Source      string
 	ClusterName string
 	User        string
 	Namespace   string
@@ -84,7 +87,7 @@ func LoadContexts(paths []string) ([]Context, []SourceError) {
 			for _, n := range names {
 				c := cfg.Contexts[n]
 				ctx := Context{
-					Name: n, File: f, ClusterName: c.Cluster, User: c.AuthInfo, Namespace: c.Namespace,
+					Name: n, File: f, Source: p, ClusterName: c.Cluster, User: c.AuthInfo, Namespace: c.Namespace,
 					ID: uniqueID(used, n, filepath.Base(f)),
 				}
 				if cl := cfg.Clusters[c.Cluster]; cl != nil {
