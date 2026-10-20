@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { HEALTH_DOT_CLASS, shortName, STATE_LABEL } from '@/features/clusters/health'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
+import { ApplicationsView } from '@/features/nav/ApplicationsView'
+import { ClusterOverview } from '@/features/overview/ClusterOverview'
 import { Filters } from '@/features/resources/Filters'
 import { ResourceTable } from '@/features/resources/ResourceTable'
 import { usePaneCluster, usePaneSubscription } from '@/features/resources/useSubscription'
@@ -22,7 +24,11 @@ export function Workspace() {
   return <PaneView paneId={paneId} />
 }
 
-/** One pane: cluster header (name + production accent), filters and the live table. */
+/**
+ * One pane: cluster header (name + production accent), then the pane's view
+ * (spec §6.4): the cluster Overview, Applications, or filters and the live
+ * table of a resource type.
+ */
 export function PaneView({ paneId }: { paneId: string }) {
   const clusters = useClusterStore()
   const cluster = usePaneCluster(paneId)
@@ -65,7 +71,9 @@ export function PaneView({ paneId }: { paneId: string }) {
         onConnect={() => void connect(info.id, { focus: false })}
       />
     )
-  else if (!pane?.gvr) body = <Centered>Pick a resource type from the sidebar.</Centered>
+  else if (pane?.view === 'overview') body = <ClusterOverview paneId={paneId} />
+  else if (pane?.view === 'applications') body = <ApplicationsView paneId={paneId} />
+  else if (!pane?.gvr) body = <Centered>Pick an entry in the cluster's navigation tree.</Centered>
   else
     body = (
       <>

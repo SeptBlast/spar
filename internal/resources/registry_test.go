@@ -2,6 +2,7 @@ package resources
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -132,6 +133,35 @@ func TestCategoryMapping(t *testing.T) {
 		if got := Category(tt.group, tt.kind, tt.crd); got != tt.want {
 			t.Errorf("Category(%q,%q,%v)=%q want %q", tt.group, tt.kind, tt.crd, got, tt.want)
 		}
+	}
+}
+
+// TestCategoryDRAAndGatewayAPI: Kubernetes DRA (resource.k8s.io) is Device
+// Resources and Gateway API is Network, even though Gateway API kinds are
+// served by CRDs.
+func TestCategoryDRAAndGatewayAPI(t *testing.T) {
+	tests := []struct {
+		group, kind string
+		crd         bool
+		want        string
+	}{
+		{"resource.k8s.io", "DeviceClass", false, "Device Resources"},
+		{"resource.k8s.io", "ResourceSlice", false, "Device Resources"},
+		{"resource.k8s.io", "ResourceClaim", false, "Device Resources"},
+		{"resource.k8s.io", "ResourceClaimTemplate", false, "Device Resources"},
+		{"gateway.networking.k8s.io", "Gateway", true, "Network"},
+		{"gateway.networking.k8s.io", "HTTPRoute", true, "Network"},
+		{"gateway.networking.k8s.io", "GatewayClass", false, "Network"},
+		{"example.com", "ResourceClaim", true, "Custom Resources"},
+	}
+	for _, tt := range tests {
+		if got := Category(tt.group, tt.kind, tt.crd); got != tt.want {
+			t.Errorf("Category(%q,%q,%v)=%q want %q", tt.group, tt.kind, tt.crd, got, tt.want)
+		}
+	}
+	i, j := slices.Index(categoryOrder, CatStorage), slices.Index(categoryOrder, CatDevice)
+	if i < 0 || j != i+1 {
+		t.Errorf("categoryOrder %v: Device Resources must follow Storage", categoryOrder)
 	}
 }
 

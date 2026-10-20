@@ -6,7 +6,8 @@ import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { ClusterTree } from '@/features/catalog/ClusterTree'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { DetailPanel } from '@/features/details/DetailPanel'
-import { ResourceSidebar } from '@/features/resources/ResourceSidebar'
+import { NavTree } from '@/features/nav/NavTree'
+import { usePanesFollowCatalog } from '@/features/nav/usePanesFollowCatalog'
 import { usePaneCluster } from '@/features/resources/useSubscription'
 import { cn } from '@/lib/utils'
 import { usePanes } from '@/state/panes'
@@ -33,9 +34,10 @@ interface AppShellProps {
 }
 
 /**
- * The window layout (spec §6, §6.3): cluster catalog tree | resource sidebar | workspace
- * (pane container) | detail panel, with the bottom dock under the workspace.
- * The sidebar and detail panel follow the focused pane (state/panes.ts).
+ * The window layout (spec §6, §6.3, §6.4): cluster catalog tree (with each
+ * expanded cluster's navigation tree) | workspace (pane container) | detail
+ * panel, with the bottom dock under the workspace. The detail panel follows
+ * the focused pane (state/panes.ts).
  * The dock is a placeholder that Task 21 fills. A production cluster in the
  * focused pane puts a red accent border on the shell. Components below
  * reach the transport and cluster store through SparProvider.
@@ -46,6 +48,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   const [dockOpen, setDockOpen] = useState(true)
   const focusedPane = usePanes((s) => s.focused)
   const { production } = useClusterGuards(usePaneCluster(focusedPane))
+  usePanesFollowCatalog(clusters)
 
   return (
     <div
@@ -84,15 +87,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <ClusterTree store={clusters} />
-
-        <aside
-          aria-label="Resources"
-          data-region="sidebar"
-          className="flex w-56 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground"
-        >
-          <ResourceSidebar paneId={focusedPane} />
-        </aside>
+        <ClusterTree store={clusters} renderNav={renderNav} />
 
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1">
@@ -123,6 +118,8 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
     </div>
   )
 }
+
+const renderNav = (clusterId: string) => <NavTree clusterId={clusterId} />
 
 function Placeholder({ title, children }: { title: string; children: ReactNode }) {
   return (

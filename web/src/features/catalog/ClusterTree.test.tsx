@@ -42,7 +42,7 @@ async function setup(clusters: ClusterInfo[], handlers: MemoryHandlers = {}) {
   await act(async () => {
     stop = await store.getState().start()
   })
-  render(<ClusterTree store={store} renderNav={(id) => <div>nav for {id}</div>} />)
+  render(<ClusterTree store={store} renderNav={(id) => <li role="presentation">nav for {id}</li>} />)
   return { t, store, stop }
 }
 

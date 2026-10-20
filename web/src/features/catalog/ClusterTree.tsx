@@ -1,5 +1,5 @@
 import { ChevronRight, Cloud, Pin, PinOff, Search } from 'lucide-react'
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { STATE_LABEL } from '@/features/clusters/health'
@@ -9,12 +9,14 @@ import { ClusterAvatar, HealthDot } from './ClusterAvatar'
 import { Hotbar } from './Hotbar'
 import { middleTruncate, PROVIDER_LABEL, sourceLabel } from './names'
 import { ProviderGlyph } from './providerGlyphs'
+import { firstChildTreeItem, TreeFocusContext, type TreeFocus } from './treeContext'
 
 interface ClusterTreeProps {
   store: ClusterStore
   /**
-   * Renders the navigation tree of an expanded cluster (spec §6.4, Task 29).
-   * Without it the slot shows a placeholder.
+   * Renders the navigation tree of an expanded cluster (spec §6.4): <li>
+   * treeitems for the cluster's role=group, joined to this tree through
+   * TreeFocusContext. Without it the slot shows a placeholder.
    */
   renderNav?: (clusterId: string) => ReactNode
   className?: string
@@ -54,6 +56,8 @@ type Item = { key: string; kind: 'source'; source: string } | { key: string; kin
 
 const srcKey = (source: string) => `s:${source}`
 const clusterKey = (id: string) => `c:${id}`
+/** Keys of items nested in a cluster's navigation (not sources or clusters). */
+const isNestedKey = (key: string) => !key.startsWith('s:') && !key.startsWith('c:')
 
 /**
  * ClusterTree is the cluster catalog (spec §6.3): a hotbar of pinned
@@ -63,8 +67,11 @@ const clusterKey = (id: string) => `c:${id}`
  * shows its navigation tree; collapsing does not disconnect.
  *
  * Keyboard (WAI-ARIA tree): one tab stop; ↑/↓ move, Home/End jump, →
- * expands (or enters a source), ← collapses (or goes to the parent), Enter
- * or Space activates a cluster or toggles a source, P pins/unpins.
+ * expands (or enters a source or an expanded cluster's navigation), ←
+ * collapses (or goes to the parent), Enter or Space activates a cluster or
+ * toggles a source, P pins/unpins. ↑/↓/Home/End walk every visible
+ * treeitem in document order, so the nested navigation tree is seamless;
+ * its own →/←/Enter are handled by its items.
  */
 export function ClusterTree({ store, renderNav, className }: ClusterTreeProps) {
   const clusters = useStore(store, (s) => s.clusters)
@@ -74,7 +81,8 @@ export function ClusterTree({ store, renderNav, className }: ClusterTreeProps) {
   const [query, setQuery] = useState('')
   const [collapsedSources, setCollapsedSources] = useState<ReadonlySet<string>>(new Set())
   const [active, setActive] = useState<string | null>(null)
-  const itemRefs = useRef(new Map<string, HTMLLIElement>())
+  // Mutable registry of mounted treeitems, read only in handlers.
+  const [itemEls] = useState(() => new Map<string, HTMLLIElement>())
   const q = query.trim().toLowerCase()
   const groups = useMemo(() => groupBySource(clusters.filter((c) => matches(c, q))), [clusters, q])
 
@@ -90,7 +98,9 @@ export function ClusterTree({ store, renderNav, className }: ClusterTreeProps) {
 
   const keys = items.map((i) => i.key)
   const preferred = active ?? (focusedCluster ? clusterKey(focusedCluster) : null)
-  const tabStop = preferred && keys.includes(preferred) ? preferred : (keys[0] ?? null)
+  // A nested (navigation) item is not in `keys`; it holds the tab stop only
+  // while mounted, because unmounting clears `active` (see register).
+  const tabStop = preferred && (keys.includes(preferred) || isNestedKey(preferred)) ? preferred : (keys[0] ?? null)
 
   const toggleSource = (source: string, open?: boolean) =>
     setCollapsedSources((prev) => {
@@ -105,38 +115,52 @@ export function ClusterTree({ store, renderNav, className }: ClusterTreeProps) {
   const focusItem = (key: string | undefined) => {
     if (!key) return
     setActive(key)
-    itemRefs.current.get(key)?.focus()
+    itemEls.get(key)?.focus()
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
     const el = e.target as HTMLElement
-    // Only keys pressed on a treeitem itself; content such as the
-    // navigation slot handles its own keys.
+    // Only keys pressed on a treeitem itself.
     if (el.getAttribute('role') !== 'treeitem') return
-    const key = el.dataset.key
-    const i = keys.indexOf(key ?? '')
+    // Every visible treeitem, nested navigation included, in display order.
+    const visible = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="treeitem"]')]
+    const at = visible.indexOf(el)
+    const move = (target: HTMLElement | undefined) => {
+      if (!target) return
+      if (target.dataset.key) setActive(target.dataset.key)
+      target.focus()
+    }
+    switch (e.key) {
+      case 'ArrowDown':
+        move(visible[at + 1])
+        e.preventDefault()
+        return
+      case 'ArrowUp':
+        move(visible[at - 1])
+        e.preventDefault()
+        return
+      case 'Home':
+        move(visible[0])
+        e.preventDefault()
+        return
+      case 'End':
+        move(visible.at(-1))
+        e.preventDefault()
+        return
+    }
+    // The rest applies to sources and clusters; nested items handle their own.
+    const i = keys.indexOf(el.dataset.key ?? '')
     const item = items[i]
     if (!item) return
     const { activate, setExpanded, pin, unpin } = store.getState()
     let handled = true
     switch (e.key) {
-      case 'ArrowDown':
-        focusItem(keys[i + 1])
-        break
-      case 'ArrowUp':
-        focusItem(keys[i - 1])
-        break
-      case 'Home':
-        focusItem(keys[0])
-        break
-      case 'End':
-        focusItem(keys.at(-1))
-        break
       case 'ArrowRight':
         if (item.kind === 'source') {
           if (collapsedSources.has(item.source)) toggleSource(item.source, true)
           else if (items[i + 1]?.kind === 'cluster') focusItem(keys[i + 1])
         } else if (!expanded.includes(item.id)) setExpanded(item.id, true)
+        else move(firstChildTreeItem(el) ?? undefined)
         break
       case 'ArrowLeft':
         if (item.kind === 'source') toggleSource(item.source, false)
@@ -162,10 +186,27 @@ export function ClusterTree({ store, renderNav, className }: ClusterTreeProps) {
     if (handled) e.preventDefault()
   }
 
-  const register = (key: string) => (el: HTMLLIElement | null) => {
-    if (el) itemRefs.current.set(key, el)
-    else itemRefs.current.delete(key)
+  // One stable ref callback per key, so React calls it only on mount and
+  // unmount. A nested item that held the tab stop and goes away (its
+  // cluster collapsed) hands it back, so the tree keeps exactly one.
+  const [refCallbacks] = useState(() => new Map<string, (el: HTMLLIElement | null) => void>())
+  const register = (key: string) => {
+    let cb = refCallbacks.get(key)
+    if (!cb) {
+      cb = (el) => {
+        if (el) {
+          itemEls.set(key, el)
+          return
+        }
+        itemEls.delete(key)
+        if (isNestedKey(key)) setActive((a) => (a === key ? null : a))
+      }
+      refCallbacks.set(key, cb)
+    }
+    return cb
   }
+
+  const treeFocus: TreeFocus = { tabStop, setActive, register }
 
   return (
     <nav aria-label="Clusters" className={cn('flex h-full w-64 shrink-0 flex-col border-r bg-rail', className)}>
@@ -190,38 +231,40 @@ export function ClusterTree({ store, renderNav, className }: ClusterTreeProps) {
         <section aria-labelledby="catalog-local" className="pb-2">
           <GroupHeading id="catalog-local">Local kubeconfigs</GroupHeading>
           {groups.length > 0 && (
-            <ul role="tree" aria-label="Local kubeconfigs" onKeyDown={onKeyDown}>
-              {groups.map((g) => {
-                const key = srcKey(g.source)
-                const open = !collapsedSources.has(g.source)
-                return (
-                  <SourceItem
-                    key={g.source}
-                    group={g}
-                    open={open}
-                    tabIndex={tabStop === key ? 0 : -1}
-                    itemRef={register(key)}
-                    onFocus={() => setActive(key)}
-                    onToggle={() => toggleSource(g.source)}
-                  >
-                    {g.clusters.map((c) => {
-                      const ck = clusterKey(c.id)
-                      return (
-                        <ClusterItem
-                          key={c.id}
-                          info={c}
-                          store={store}
-                          renderNav={renderNav}
-                          tabIndex={tabStop === ck ? 0 : -1}
-                          itemRef={register(ck)}
-                          onFocus={() => setActive(ck)}
-                        />
-                      )
-                    })}
-                  </SourceItem>
-                )
-              })}
-            </ul>
+            <TreeFocusContext value={treeFocus}>
+              <ul role="tree" aria-label="Local kubeconfigs" onKeyDown={onKeyDown}>
+                {groups.map((g) => {
+                  const key = srcKey(g.source)
+                  const open = !collapsedSources.has(g.source)
+                  return (
+                    <SourceItem
+                      key={g.source}
+                      group={g}
+                      open={open}
+                      tabIndex={tabStop === key ? 0 : -1}
+                      itemRef={register(key)}
+                      onFocus={() => setActive(key)}
+                      onToggle={() => toggleSource(g.source)}
+                    >
+                      {g.clusters.map((c) => {
+                        const ck = clusterKey(c.id)
+                        return (
+                          <ClusterItem
+                            key={c.id}
+                            info={c}
+                            store={store}
+                            renderNav={renderNav}
+                            tabIndex={tabStop === ck ? 0 : -1}
+                            itemRef={register(ck)}
+                            onFocus={() => setActive(ck)}
+                          />
+                        )
+                      })}
+                    </SourceItem>
+                  )
+                })}
+              </ul>
+            </TreeFocusContext>
           )}
           {loadError && (
             <p role="alert" className="px-3 py-1 text-[11px] text-destructive">
@@ -419,21 +462,21 @@ function ClusterItem({
         <HealthDot info={info} testId={`health-dot-${id}`} className="ml-0.5" />
       </div>
       {expanded && (
-        <div
+        <ul
           role="group"
           aria-label={`${name} navigation`}
           data-testid={`cluster-nav-${id}`}
           onClick={stop}
-          className="py-0.5 pl-10"
+          className="py-0.5 pl-8"
         >
           {renderNav ? (
             renderNav(id)
           ) : (
-            <p className="py-1 pr-2 text-[11px] text-muted-foreground">
-              {live ? 'Browse resources in the Resources sidebar.' : 'Connecting…'}
-            </p>
+            <li role="presentation" className="py-1 pr-2 text-[11px] text-muted-foreground">
+              {live ? 'Navigation unavailable.' : 'Connecting…'}
+            </li>
           )}
-        </div>
+        </ul>
       )}
     </li>
   )

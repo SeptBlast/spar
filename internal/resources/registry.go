@@ -54,13 +54,14 @@ const (
 	CatConfig    = "Config"
 	CatNetwork   = "Network"
 	CatStorage   = "Storage"
+	CatDevice    = "Device Resources"
 	CatAccess    = "Access Control"
 	CatCluster   = "Cluster"
 	CatCustom    = "Custom Resources"
 	CatOther     = "Other"
 )
 
-var categoryOrder = []string{CatWorkloads, CatConfig, CatNetwork, CatStorage, CatAccess, CatCluster, CatCustom, CatOther}
+var categoryOrder = []string{CatWorkloads, CatConfig, CatNetwork, CatStorage, CatDevice, CatAccess, CatCluster, CatCustom, CatOther}
 
 // kindCategory is the single source of truth for built-in kind categories.
 var kindCategory = func() map[string]string {
@@ -82,9 +83,20 @@ var kindCategory = func() map[string]string {
 	return m
 }()
 
-// Category returns the sidebar category for a kind. CRDs are always
-// Custom Resources. group is currently unused but kept for disambiguation.
-func Category(_ /*group*/, kind string, isCRD bool) string {
+// groupCategory files whole API groups, ahead of the CRD check: Gateway API
+// is served by CRDs but belongs under Network, and Kubernetes Dynamic
+// Resource Allocation (resource.k8s.io) is Device Resources (spec §6.4).
+var groupCategory = map[string]string{
+	"resource.k8s.io":           CatDevice,
+	"gateway.networking.k8s.io": CatNetwork,
+}
+
+// Category returns the sidebar category for a kind. Gateway API and DRA go
+// by API group; other CRDs are always Custom Resources.
+func Category(group, kind string, isCRD bool) string {
+	if c, ok := groupCategory[group]; ok {
+		return c
+	}
 	if isCRD {
 		return CatCustom
 	}

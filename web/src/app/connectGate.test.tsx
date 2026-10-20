@@ -2,7 +2,7 @@ import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { DetailPanel } from '@/features/details/DetailPanel'
-import { ResourceSidebar } from '@/features/resources/ResourceSidebar'
+import { NavTree } from '@/features/nav/NavTree'
 import { usePanes } from '@/state/panes'
 import { clusterInfo, fakeLayout, renderWithSpar } from '@/test/spar'
 import { SparError } from '@/transport/transport'
@@ -28,7 +28,9 @@ describe('connect gate', () => {
     })
     const { t, clusters } = await renderWithSpar(
       <>
-        <ResourceSidebar paneId="pane-1" />
+        <ul role="group">
+          <NavTree clusterId="c1" />
+        </ul>
         <Workspace />
         <DetailPanel paneId="pane-1" />
       </>,

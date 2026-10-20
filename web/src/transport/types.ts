@@ -83,6 +83,7 @@ export type ResourceCategory =
   | 'Config'
   | 'Network'
   | 'Storage'
+  | 'Device Resources'
   | 'Access Control'
   | 'Cluster'
   | 'Custom Resources'
