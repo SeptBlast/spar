@@ -1,6 +1,6 @@
 // Wire types mirroring the Go backend's JSON encoding exactly. Field names
-// follow the Go `json` tags; where a Go struct has no tags (stream.ObjectRef)
-// the Go field names are the JSON keys. Go nil slices and maps encode as null.
+// follow the Go `json` tags. Go nil slices and maps encode as null; fields
+// tagged omitempty are optional here and absent means empty.
 
 /** apierr.Code — the only error codes the backend produces. */
 export type ErrorCode =
@@ -131,16 +131,12 @@ export interface Query {
   search: string
 }
 
-/**
- * stream.ObjectRef. The Go struct has no json tags, so its keys are the Go
- * field names. Go decodes keys case-insensitively, but objects coming back
- * (Object.ref) always use these capitalised keys.
- */
+/** stream.ObjectRef */
 export interface ObjectRef {
-  Cluster: string
-  GVR: GVR
-  Namespace: string
-  Name: string
+  cluster: string
+  gvr: GVR
+  namespace: string
+  name: string
 }
 
 /** ops.LogsRequest */
@@ -306,15 +302,19 @@ export interface ClusterStateEvent {
 export interface SnapshotEvent {
   type: 'snapshot'
   subId: string
-  columns: ColumnHeader[] | null
-  rows: Row[] | null
+  /** omitempty: absent when there are no columns; treat as empty. */
+  columns?: ColumnHeader[]
+  /** omitempty: absent for an empty result; treat as empty. */
+  rows?: Row[]
 }
 
 export interface ResyncEvent {
   type: 'resync'
   subId: string
-  columns: ColumnHeader[] | null
-  rows: Row[] | null
+  /** omitempty: absent when there are no columns; treat as empty. */
+  columns?: ColumnHeader[]
+  /** omitempty: absent for an empty result; treat as empty. */
+  rows?: Row[]
 }
 
 export interface DeltaEvent {

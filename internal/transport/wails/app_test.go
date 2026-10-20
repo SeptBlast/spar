@@ -182,3 +182,45 @@ func TestStartupBootstrapFailureSurfacesOnCalls(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// A panicking backend method must still reject with the JSON error contract.
+func TestAppPanicIsInternalJSON(t *testing.T) {
+	a := NewWithAPI(&stubAPI{}) // Debug is unimplemented: nil interface panics
+	a.Startup(context.Background())
+	_, err := a.Debug()
+	if err == nil {
+		t.Fatal("expected error from panicking method")
+	}
+	var got apierr.Error
+	if jerr := json.Unmarshal([]byte(err.Error()), &got); jerr != nil {
+		t.Fatalf("error is not JSON: %q: %v", err.Error(), jerr)
+	}
+	if got.Code != apierr.Internal {
+		t.Fatalf("got %+v", got)
+	}
+	// call0 path too.
+	if err := a.Unsubscribe("s"); err == nil || json.Unmarshal([]byte(err.Error()), &got) != nil || got.Code != apierr.Internal {
+		t.Fatalf("call0 panic: %v", err)
+	}
+}
+
+func TestEmitterNoopAfterShutdown(t *testing.T) {
+	n := 0
+	orig := eventsEmit
+	eventsEmit = func(context.Context, string, ...any) { n++ }
+	t.Cleanup(func() { eventsEmit = orig })
+
+	var emit event.Emitter
+	a := New(func(_ context.Context, e event.Emitter) (core.API, func(), error) {
+		emit = e
+		// Backend shutdown may still emit (e.g. session-closed).
+		return &stubAPI{}, func() { emit(event.Event{Type: "session-closed"}) }, nil
+	})
+	a.Startup(context.Background())
+	emit(event.Event{Type: "cluster-state"})
+	a.Shutdown(context.Background())
+	emit(event.Event{Type: "cluster-state"})
+	if n != 1 {
+		t.Fatalf("emitted %d events, want 1 (none after Shutdown)", n)
+	}
+}

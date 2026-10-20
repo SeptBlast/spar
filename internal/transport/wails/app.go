@@ -7,7 +7,10 @@ package wails
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"runtime/debug"
 	"sync"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -50,6 +53,9 @@ type App struct {
 	bootErr  error
 	shutdown func()
 	stopOnce sync.Once
+	// stopped silences the emitter once Shutdown begins: the Wails context
+	// is going away and the backend may still emit while it stops.
+	stopped atomic.Bool
 }
 
 // New returns an App that builds its backend with boot during Startup.
@@ -71,7 +77,12 @@ func (a *App) Startup(ctx context.Context) {
 	if a.boot == nil {
 		return
 	}
-	api, shutdown, err := a.boot(ctx, func(ev event.Event) { eventsEmit(ctx, EventChannel, ev) })
+	api, shutdown, err := a.boot(ctx, func(ev event.Event) {
+		if a.stopped.Load() {
+			return
+		}
+		eventsEmit(ctx, EventChannel, ev)
+	})
 	if err != nil {
 		a.bootErr = err
 		return
@@ -82,6 +93,7 @@ func (a *App) Startup(ctx context.Context) {
 // Shutdown is the Wails OnShutdown hook. It is safe to call more than once.
 func (a *App) Shutdown(context.Context) {
 	a.stopOnce.Do(func() {
+		a.stopped.Store(true)
 		a.mu.RLock()
 		stop := a.shutdown
 		a.mu.RUnlock()
@@ -118,8 +130,20 @@ func wrap(err error) error {
 	return errors.New(apierr.As(err).Error())
 }
 
+// panicErr logs a recovered panic and returns it as an Internal JSON error,
+// so the JS promise still rejects with the error contract.
+func panicErr(r any) error {
+	slog.Error("wails: panic in bound call", "panic", r, "stack", string(debug.Stack()))
+	return errors.New(apierr.New(apierr.Internal, "panic: %v", r).Error())
+}
+
 // call0 runs an API method with no result besides error.
-func call0(a *App, f func(context.Context, core.API) error) error {
+func call0(a *App, f func(context.Context, core.API) error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = panicErr(r)
+		}
+	}()
 	ctx, api, err := a.backend()
 	if err != nil {
 		return err
@@ -128,14 +152,20 @@ func call0(a *App, f func(context.Context, core.API) error) error {
 }
 
 // call1 runs an API method with one result.
-func call1[T any](a *App, f func(context.Context, core.API) (T, error)) (T, error) {
-	var zero T
+func call1[T any](a *App, f func(context.Context, core.API) (T, error)) (v T, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			var zero T
+			v, err = zero, panicErr(r)
+		}
+	}()
 	ctx, api, err := a.backend()
 	if err != nil {
-		return zero, err
+		return v, err
 	}
-	v, err := f(ctx, api)
+	v, err = f(ctx, api)
 	if err != nil {
+		var zero T
 		return zero, wrap(err)
 	}
 	return v, nil

@@ -103,3 +103,14 @@ func TestBuildRowCarriesAcceleratorForNodesOnly(t *testing.T) {
 	b, _ = json.Marshal(BuildRow("c", pod, nil))
 	require.NotContains(t, string(b), "accelerator")
 }
+
+// ObjectRef crosses the Wails boundary; its JSON keys are camelCase.
+func TestObjectRefJSONKeysAreCamelCase(t *testing.T) {
+	ref := ObjectRef{Cluster: "c", GVR: resources.GVR{Version: "v1", Resource: "pods"}, Namespace: "ns", Name: "p"}
+	b, err := json.Marshal(ref)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"cluster":"c","gvr":{"group":"","version":"v1","resource":"pods"},"namespace":"ns","name":"p"}`, string(b))
+	var back ObjectRef
+	require.NoError(t, json.Unmarshal(b, &back))
+	require.Equal(t, ref, back)
+}

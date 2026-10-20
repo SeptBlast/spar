@@ -52,10 +52,10 @@ type HubOptions struct {
 
 // ObjectRef names one object for a detail subscription.
 type ObjectRef struct {
-	Cluster   string
-	GVR       resources.GVR
-	Namespace string
-	Name      string
+	Cluster   string        `json:"cluster"`
+	GVR       resources.GVR `json:"gvr"`
+	Namespace string        `json:"namespace"`
+	Name      string        `json:"name"`
 }
 
 // Hub turns shared informers into per-subscription UI event streams: a

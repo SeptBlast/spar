@@ -76,3 +76,15 @@ describe('wails transport', () => {
     expect(handlers.size).toBe(0)
   })
 })
+
+describe('wire types', () => {
+  it('ObjectRef uses camelCase keys', () => {
+    const ref: import('./types').ObjectRef = {
+      cluster: 'c',
+      gvr: { group: '', version: 'v1', resource: 'pods' },
+      namespace: 'ns',
+      name: 'p',
+    }
+    expect(Object.keys(ref)).toEqual(['cluster', 'gvr', 'namespace', 'name'])
+  })
+})

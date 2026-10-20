@@ -19,7 +19,11 @@ export interface ClusterStoreState {
   loadError: SparError | null
   loaded: boolean
 
-  /** Subscribe to cluster-state events, then load. Returns an unsubscribe. */
+  /**
+   * Subscribe to cluster-state events, then load. Returns an unsubscribe.
+   * A "disconnected" event drops the cluster from the live set and schedules
+   * a debounced refresh that prunes contexts removed from kubeconfig.
+   */
   start(): Promise<() => void>
   /** Reload from ListClusters. */
   refresh(): Promise<void>
@@ -52,11 +56,27 @@ function upsert(list: ClusterInfo[], info: ClusterInfo): ClusterInfo[] {
   return next
 }
 
+/** Debounce for the reload that prunes contexts removed from kubeconfig. */
+export const PRUNE_REFRESH_MS = 250
+
 export function createClusterStore(transport: Transport): ClusterStore {
   return createStore<ClusterStoreState>()((set, get) => {
-    // Clusters reported by events before ListClusters resolved; their state
-    // is newer than the list's.
+    // Clusters reported by events while a ListClusters call is in flight;
+    // their state is newer than the list's.
     let seenFromEvents = new Map<string, ClusterInfo>()
+    let inFlight = 0
+    let pruneTimer: ReturnType<typeof setTimeout> | undefined
+
+    // A context removed from kubeconfig ends with a "disconnected"
+    // cluster-state and then disappears from ListClusters. Coalesce bursts of
+    // such events into one reload that replaces the rail.
+    const schedulePrune = () => {
+      clearTimeout(pruneTimer)
+      pruneTimer = setTimeout(() => {
+        pruneTimer = undefined
+        void get().refresh()
+      }, PRUNE_REFRESH_MS)
+    }
 
     return {
       clusters: [],
@@ -70,21 +90,36 @@ export function createClusterStore(transport: Transport): ClusterStore {
         const off = transport.onEvent((ev) => {
           if (ev.type !== 'cluster-state' || !ev.cluster) return
           const info = ev.cluster
-          if (!get().loaded) seenFromEvents.set(info.id, info)
-          set((s) => ({ clusters: upsert(s.clusters, info) }))
+          if (!get().loaded || inFlight > 0) seenFromEvents.set(info.id, info)
+          set((s) => {
+            const clusters = upsert(s.clusters, info)
+            if (info.state !== 'disconnected') return { clusters }
+            return {
+              clusters,
+              liveClusters: s.liveClusters.filter((id) => id !== info.id),
+              focusedCluster: s.focusedCluster === info.id ? null : s.focusedCluster,
+            }
+          })
+          if (info.state === 'disconnected') schedulePrune()
         })
         await get().refresh()
-        return off
+        return () => {
+          off()
+          clearTimeout(pruneTimer)
+          pruneTimer = undefined
+        }
       },
 
       async refresh() {
+        inFlight++
         try {
           const list = (await transport.call('ListClusters')) ?? []
           const merged = list.map((c) => seenFromEvents.get(c.id) ?? c)
+          // Keep contexts announced by events but not yet listed, unless
+          // their last word was "disconnected" (i.e. removed).
           for (const c of seenFromEvents.values()) {
-            if (!merged.some((m) => m.id === c.id)) merged.push(c)
+            if (c.state !== 'disconnected' && !merged.some((m) => m.id === c.id)) merged.push(c)
           }
-          seenFromEvents = new Map()
           const ids = new Set(merged.map((c) => c.id))
           set((s) => {
             // Keep the user's live set; add clusters the backend already
@@ -98,6 +133,9 @@ export function createClusterStore(transport: Transport): ClusterStore {
           })
         } catch (e) {
           set({ loadError: toSparError(e), loaded: true })
+        } finally {
+          inFlight--
+          if (inFlight === 0) seenFromEvents = new Map()
         }
       },
 

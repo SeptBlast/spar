@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryTransport } from '@/transport/memory'
 import type { ClusterInfo } from '@/transport/types'
 import { ClusterRail } from './ClusterRail'
@@ -112,5 +112,44 @@ describe('ClusterRail', () => {
     })
     expect(store.getState().liveClusters).toEqual(['a', 'b'])
     expect(store.getState().focusedCluster).toBe('a')
+  })
+
+  describe('removed contexts', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('drops a disconnected cluster from the live set and prunes it after a debounced refresh', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      let list = [info('a', 'ready'), info('b', 'ready')]
+      const t = createMemoryTransport({ ListClusters: async () => list, ConnectCluster: async () => {} })
+      const store = createClusterStore(t)
+      await act(async () => {
+        await store.getState().start()
+      })
+      render(<ClusterRail store={store} />)
+      await act(async () => {
+        await store.getState().activate('b')
+      })
+      expect(store.getState().liveClusters).toEqual(['a', 'b'])
+      const listCalls = () => t.calls.filter((c) => c[0] === 'ListClusters').length
+      const before = listCalls()
+
+      // Context b is removed from the kubeconfig: the backend's last word is
+      // a disconnected cluster-state, then b is absent from ListClusters.
+      list = [info('a', 'ready')]
+      act(() => {
+        t.emit({ type: 'cluster-state', cluster: info('b', 'disconnected') })
+        t.emit({ type: 'cluster-state', cluster: info('b', 'disconnected') })
+      })
+      expect(store.getState().liveClusters).toEqual(['a'])
+      expect(store.getState().focusedCluster).toBeNull()
+      // Debounced: nothing reloaded yet.
+      expect(listCalls()).toBe(before)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300)
+      })
+      expect(listCalls()).toBe(before + 1)
+      expect(screen.queryByTestId('cluster-b')).toBeNull()
+      expect(screen.getByTestId('cluster-a')).toBeInTheDocument()
+    })
   })
 })
