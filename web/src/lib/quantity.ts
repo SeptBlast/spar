@@ -32,3 +32,41 @@ export function parseQuantity(s: string): number {
   if (mult === undefined) return Number.NaN
   return Number(m[1]) * mult
 }
+
+function trim(n: number, digits: number): string {
+  return Number(n.toFixed(digits)).toString()
+}
+
+const BINARY: [string, number][] = [
+  ['Ti', 2 ** 40],
+  ['Gi', 2 ** 30],
+  ['Mi', 2 ** 20],
+  ['Ki', 2 ** 10],
+]
+
+/** formatBytes shows bytes in the largest binary unit ≥ 1, one decimal: 1.5Gi, 1007.4Gi. */
+export function formatBytes(bytes: number): string {
+  for (const [unit, size] of BINARY) if (bytes >= size) return `${trim(bytes / size, 1)}${unit}`
+  return trim(bytes, 0)
+}
+
+/** formatCores shows cores: millicores under one core (250m), else up to two decimals (15.95). */
+export function formatCores(cores: number): string {
+  if (cores > 0 && cores < 1) return `${trim(cores * 1000, 0)}m`
+  return trim(cores, 2)
+}
+
+/**
+ * formatQuantity formats a Kubernetes quantity of resource `name` for
+ * display: cores for cpu, binary bytes for memory, storage and hugepages,
+ * plain numbers otherwise. Empty input is an em dash; unparsable input is
+ * shown as is.
+ */
+export function formatQuantity(name: string, q: string): string {
+  if (q.trim() === '') return '—'
+  const n = parseQuantity(q)
+  if (!Number.isFinite(n)) return q
+  if (name === 'cpu') return formatCores(n)
+  if (name === 'memory' || name === 'ephemeral-storage' || name.startsWith('hugepages-')) return formatBytes(n)
+  return trim(n, 2)
+}

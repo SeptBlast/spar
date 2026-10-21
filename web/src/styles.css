@@ -42,6 +42,9 @@
   --color-status-pending: var(--status-pending);
   --color-status-idle: var(--status-idle);
   --color-production: var(--production);
+  --color-usage-ok: var(--usage-ok);
+  --color-usage-warn: var(--usage-warn);
+  --color-usage-high: var(--usage-high);
 
   /* System fonts only: nothing is fetched from a CDN in desktop mode. */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -86,6 +89,19 @@
      fixed so every hue is in sRGB and passes AA on --rail and --sidebar. */
   --cluster-l: 0.5;
   --cluster-c: 0.08;
+
+  /* Accelerator icon tints and usage bars (features/gpu/familyTokens.ts):
+     AA on table rows and cards; familyTokens.test.ts checks every value. */
+  --accel-nvidia: oklch(0.5 0.13 140);
+  --accel-amd: oklch(0.5 0.13 27);
+  --accel-intel: oklch(0.5 0.13 250);
+  --accel-google: oklch(0.5 0.13 300);
+  --accel-aws: oklch(0.54 0.13 55);
+  --accel-habana: oklch(0.5 0.08 200);
+  --accel-unknown: oklch(0.5 0 0);
+  --usage-ok: oklch(0.5 0.13 150);
+  --usage-warn: oklch(0.52 0.1 70);
+  --usage-high: oklch(0.5 0.13 27);
 }
 
 .dark {
@@ -123,6 +139,17 @@
 
   --cluster-l: 0.72;
   --cluster-c: 0.1;
+
+  --accel-nvidia: oklch(0.74 0.14 140);
+  --accel-amd: oklch(0.72 0.13 27);
+  --accel-intel: oklch(0.72 0.13 250);
+  --accel-google: oklch(0.72 0.13 300);
+  --accel-aws: oklch(0.74 0.13 55);
+  --accel-habana: oklch(0.78 0.1 200);
+  --accel-unknown: oklch(0.72 0 0);
+  --usage-ok: oklch(0.72 0.13 150);
+  --usage-warn: oklch(0.78 0.13 75);
+  --usage-high: oklch(0.72 0.13 27);
 }
 
 @layer base {

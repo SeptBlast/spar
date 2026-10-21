@@ -36,6 +36,12 @@ export type Pane = {
    */
   shownColumns: string[]
   /**
+   * Node table GPU filter chip (spec §6.1): absent or '' all nodes, 'gpu'
+   * accelerator nodes, 'family:<family>' one family. Resets with the
+   * cluster or resource type.
+   */
+  gpuFilter?: string
+  /**
    * A locked pane keeps its cluster when the user activates another one in
    * the catalog or hotbar. Task 26 sets it; absent means unlocked.
    */
@@ -52,7 +58,7 @@ export interface PanesState {
   navExpanded: Record<string, string[]>
   /**
    * Patch a pane. Changing `gvr` or `cluster` also resets `sort`,
-   * `hiddenColumns`, `shownColumns` and `selection` unless the same patch
+   * `hiddenColumns`, `shownColumns`, `gpuFilter` and `selection` unless the same patch
    * sets them. Changing `gvr`, `view` or `cluster` outside history (sidebar,
    * catalog) drops the pane's forward history.
    */
@@ -138,6 +144,7 @@ function patchPane(p: Pane, patch: Partial<Omit<Pane, 'id'>>): Pane {
     if (!('hiddenColumns' in patch)) next.hiddenColumns = []
     if (!('shownColumns' in patch)) next.shownColumns = []
     if (!('selection' in patch)) next.selection = null
+    if (!('gpuFilter' in patch)) delete next.gpuFilter
   }
   // A selection always belongs to the pane's cluster.
   if (next.selection && next.cluster && next.selection.cluster !== next.cluster) next.selection = null

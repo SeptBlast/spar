@@ -82,6 +82,9 @@ export function comparator(columns: ColumnHeader[], sort: Sort, extra?: ExtraSor
       const col = columns[i]
       const v = (r: Row) => cellValue(r, columns, i)
       if (col.name === 'GPUs') base = (a, b) => cmpNum(gpuAllocatable(v(a)), gpuAllocatable(v(b)))
+      // By family, then by the column text (product): spec §6.1.
+      else if (col.name === 'Accelerator')
+        base = (a, b) => collator.compare(a.accelerator?.family ?? '', b.accelerator?.family ?? '') || collator.compare(v(a), v(b))
       else if (col.type === 'integer' || col.type === 'number') base = (a, b) => cmpNum(numeric(v(a)), numeric(v(b)))
       else if (col.type === 'date') base = (a, b) => cmpNum(time(v(a)), time(v(b)))
       else base = (a, b) => collator.compare(v(a), v(b))

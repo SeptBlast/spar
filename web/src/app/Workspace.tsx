@@ -50,7 +50,7 @@ export function PaneView({ paneId }: { paneId: string }) {
   useEffect(() => {
     if (prevCluster.current !== cluster) {
       prevCluster.current = cluster
-      update(paneId, { namespaces: [], selection: null, sort: null, hiddenColumns: [] })
+      update(paneId, { namespaces: [], selection: null, sort: null, hiddenColumns: [], gpuFilter: undefined })
     }
   }, [cluster, paneId, update])
 

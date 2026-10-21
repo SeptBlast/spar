@@ -35,6 +35,20 @@ describe('usePanes', () => {
     expect(pane().hiddenColumns).toEqual([])
   })
 
+  it('the GPU filter resets when the cluster or resource type changes', () => {
+    const NODES = { group: '', version: 'v1', resource: 'nodes' }
+    const { update } = usePanes.getState()
+    update('pane-1', { cluster: 'c1', gvr: NODES, gpuFilter: 'family:Hopper' })
+    expect(pane().gpuFilter).toBe('family:Hopper')
+    update('pane-1', { search: 'x' })
+    expect(pane().gpuFilter).toBe('family:Hopper')
+    update('pane-1', { cluster: 'c2' })
+    expect(pane().gpuFilter).toBeUndefined()
+    update('pane-1', { gpuFilter: 'gpu' })
+    update('pane-1', { gvr: PODS })
+    expect(pane().gpuFilter).toBeUndefined()
+  })
+
   it('keeps sort and hidden columns given in the same patch (workspace restore)', () => {
     usePanes.getState().update('pane-1', { gvr: DEPLOYS, sort: { column: 'Ready', desc: false }, hiddenColumns: ['Age'] })
     expect(pane().sort).toEqual({ column: 'Ready', desc: false })

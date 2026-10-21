@@ -24,6 +24,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { GuardedButton } from '@/features/actions/GuardedButton'
+import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
+import { filterByGpu } from '@/features/gpu/gpuFilter'
+import { GpuFilterChips } from '@/features/gpu/GpuFilterChips'
 import { formatAge, useNow } from '@/lib/age'
 import { parseQuantity } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
@@ -90,6 +93,10 @@ const FIXED_WIDTH: Record<string, string> = {
   [MEMORY_COLUMN]: '80px',
 }
 
+function isNodesGVR(gvr: { group: string; resource: string } | null): boolean {
+  return !!gvr && gvr.group === '' && gvr.resource === 'nodes'
+}
+
 function metricsKey(r: Row): string {
   return `${r.namespace}/${r.name}`
 }
@@ -154,6 +161,8 @@ export function ResourceTable({
   const update = usePanes((s) => s.update)
   const gvr = pane?.gvr ?? null
   const pods = isPodsGVR(gvr)
+  const nodes = isNodesGVR(gvr)
+  const gpuFilter = nodes ? pane?.gpuFilter : undefined
   const usage = metrics?.usage ?? null
   // Sort and column visibility are controlled by the pane (persisted by the
   // workspace); row selection is local and resets with the table's key.
@@ -215,8 +224,10 @@ export function ResourceTable({
       const r = state.byKey.get(k)
       if (r) rows.push(r)
     }
-    return rows
-  }, [state, sorting, pods, extraSort])
+    return filterByGpu(rows, gpuFilter)
+  }, [state, sorting, pods, extraSort, gpuFilter])
+  // Every node row, unfiltered, for the chip counts.
+  const allRows = useMemo(() => (nodes ? [...state.byKey.values()] : []), [nodes, state.byKey])
 
   const columns = useMemo<ColumnDef<typeof features, Row, unknown>[]>(() => {
     const cols = state.columns
@@ -250,6 +261,17 @@ export function ResourceTable({
       }) as ColumnDef<typeof features, Row, unknown>,
     ]
     const link = (name: string, i: number): ColumnDef<typeof features, Row, unknown>['cell'] | undefined => {
+      // Node rows: the accelerator icon before the name (spec §6.1).
+      if (nodes && i === 0)
+        return ({ row }) => {
+          const r = row.original
+          return (
+            <span className="flex min-w-0 items-center gap-1.5">
+              {r.accelerator && <AcceleratorIcon accelerator={r.accelerator} size={14} />}
+              <span className="truncate">{r.name}</span>
+            </span>
+          )
+        }
       if (!pods) return undefined
       if (name === 'Namespace')
         return ({ row }) => (
@@ -329,7 +351,7 @@ export function ResourceTable({
         .map((x) => x.d)
     }
     return defs
-  }, [state.columns, pods, paneId, types, usage])
+  }, [state.columns, pods, nodes, paneId, types, usage])
 
   const table = useTable({
     features,
@@ -366,10 +388,12 @@ export function ResourceTable({
   }
 
   const syncing = `Syncing ${gvr?.resource ?? 'resources'}…`
-  // Only selected rows that still exist (a row may have been removed since).
+  // Only selected rows that still exist (a row may have been removed since)
+  // and that the GPU filter shows.
+  const visibleKeys = gpuFilter ? new Set(data.map((r) => r.key)) : null
   const selectedRows: Row[] = []
   for (const k of Object.keys(rowSelection)) {
-    const r = rowSelection[k] ? state.byKey.get(k) : undefined
+    const r = rowSelection[k] && (!visibleKeys || visibleKeys.has(k)) ? state.byKey.get(k) : undefined
     if (r) selectedRows.push(r)
   }
   const selectedCount = selectedRows.length
@@ -439,6 +463,8 @@ export function ResourceTable({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+
+      {nodes && <GpuFilterChips rows={allRows} value={gpuFilter} onChange={(f) => update(paneId, { gpuFilter: f })} />}
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto" data-testid="resource-scroll">
         <table role="table" className="grid w-full text-xs" aria-rowcount={rows.length}>

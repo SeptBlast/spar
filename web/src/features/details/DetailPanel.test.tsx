@@ -309,6 +309,53 @@ describe('DetailPanel', () => {
   })
 })
 
+const NODES = { group: '', version: 'v1', resource: 'nodes' }
+const NODE: ObjectRef = { cluster: 'c1', gvr: NODES, namespace: '', name: 'l40s-1' }
+const NODE_SUMMARY = {
+  lines: [
+    { name: 'cpu', capacity: '64', allocatable: '64', requested: '8', limits: '16', requestedFraction: 0.125 },
+    { name: 'memory', capacity: '512Gi', allocatable: '500Gi', requested: '64Gi', limits: '64Gi', requestedFraction: 0.128 },
+    { name: 'ephemeral-storage', capacity: '1Ti', allocatable: '1Ti', requested: '0', limits: '0', requestedFraction: 0 },
+    { name: 'pods', capacity: '110', allocatable: '110', requested: '12', limits: '', requestedFraction: 0.11 },
+    { name: 'nvidia.com/gpu', capacity: '4', allocatable: '4', requested: '4', limits: '4', requestedFraction: 1 },
+  ],
+  accelerator: {
+    vendor: 'nvidia',
+    family: 'Ada Lovelace',
+    product: 'NVIDIA-L40S',
+    memoryMiB: 46068,
+    mig: false,
+    resource: 'nvidia.com/gpu',
+    count: 4,
+    allocatable: 4,
+  },
+}
+
+describe('DetailPanel nodes', () => {
+  it('a node shows the accelerator icon in the header and the Resources card', async () => {
+    const r = await open((t) => objectHandlers(t, { NodeResources: async () => NODE_SUMMARY }))
+    act(() => usePanes.getState().update('pane-1', { gvr: NODES, selection: NODE }))
+    const card = await screen.findByRole('region', { name: 'Resources' })
+    expect(within(card).getByText('GPU (nvidia.com/gpu)')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'L40S (Ada Lovelace) accelerator' })).toBeInTheDocument()
+    expect(r.t.calls.filter((c) => c[0] === 'NodeResources')).toEqual([['NodeResources', NODE]])
+  })
+
+  it('does not call NodeResources for a cluster that is not usable', async () => {
+    const r = await open((t) => objectHandlers(t, { NodeResources: async () => NODE_SUMMARY }))
+    act(() => r.clusters.setState({ liveClusters: [] }))
+    act(() => usePanes.getState().update('pane-1', { gvr: NODES, selection: NODE }))
+    expect(await screen.findByRole('region', { name: 'Resources' })).toHaveTextContent(/Not connected/)
+    expect(r.t.calls.some((c) => c[0] === 'NodeResources')).toBe(false)
+  })
+
+  it('a Pod shows its total requests and limits in a Resources card', async () => {
+    await open((t) => objectHandlers(t))
+    const card = await screen.findByRole('region', { name: 'Resources' })
+    expect(within(card).getByText('CPU')).toBeInTheDocument()
+  })
+})
+
 function secretMap(name: string): Record<string, unknown> {
   return {
     apiVersion: 'v1',

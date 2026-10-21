@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createClusterStore } from '@/features/clusters/clusterStore'
 import { createMemoryTransport, type MemoryHandlers } from '@/transport/memory'
 import type { ClusterInfo } from '@/transport/types'
+import { useSummaryCache } from '@/features/overview/summaryCache'
 import { ClusterTree } from './ClusterTree'
 
 const KUBE = '/home/u/.kube/config'
@@ -298,6 +299,37 @@ describe('ClusterTree', () => {
       expect(screen.queryByTestId('cluster-b')).toBeNull()
       expect(store.getState().expanded).not.toContain('b')
       expect(screen.getByTestId('cluster-a')).toBeInTheDocument()
+    })
+  })
+
+  describe('GPU tooltip', () => {
+    afterEach(() => useSummaryCache.setState({ byCluster: {} }))
+
+    it('shows GPU totals per family from the last ClusterSummary, without fetching one', async () => {
+      const row = (family: string, gpus: number, mig = false) => ({
+        vendor: 'nvidia',
+        family,
+        product: '',
+        mig,
+        unit: mig ? 'mig-slice' : 'gpu',
+        nodes: 1,
+        gpus,
+        allocatable: gpus,
+        requested: 0,
+        free: gpus,
+        notReady: 0,
+        cordoned: 0,
+      })
+      useSummaryCache.getState().set('alpha', {
+        totals: [],
+        gpus: [row('Ada Lovelace', 24), row('Hopper', 8), row('Hopper', 2, true)],
+      })
+      const { t } = await setup([info('alpha', 'ready'), info('beta', 'ready')])
+      const tip = (id: string) =>
+        [...screen.getByTestId(`cluster-${id}`).querySelectorAll('[title]')].map((e) => e.getAttribute('title')).join('\n')
+      expect(tip('alpha')).toContain('GPUs: Ada Lovelace 24 · Hopper 10')
+      expect(tip('beta')).not.toContain('GPUs:')
+      expect(t.calls.some((c) => c[0] === 'ClusterSummary')).toBe(false)
     })
   })
 })

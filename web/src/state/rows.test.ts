@@ -126,6 +126,27 @@ describe('sortKeys', () => {
     expect(names(sortKeys(base, { column: 'GPUs', desc: false }))).toEqual(['n4', 'n3', 'n1', 'n2'])
   })
 
+  it('sorts the Accelerator column by family, then product', () => {
+    const accel = (family: string) => ({ vendor: 'nvidia', family, product: '', memoryMiB: 0, mig: false, resource: 'nvidia.com/gpu', count: 1, allocatable: 1 })
+    const cols = [
+      { name: 'Name', type: 'string' },
+      { name: 'Accelerator', type: 'string' },
+    ]
+    const s = applyEvent(EMPTY_ROWS, {
+      type: 'snapshot',
+      subId: 's',
+      columns: cols,
+      rows: [
+        { ...row('a', {}, ['A100 · Ampere']), accelerator: accel('Ampere') },
+        { ...row('b', {}, ['L40S · Ada Lovelace']), accelerator: accel('Ada Lovelace') },
+        { ...row('c', {}, ['']) },
+        { ...row('d', {}, ['H100 · Hopper']), accelerator: accel('Hopper') },
+        { ...row('e', {}, ['L4 · Ada Lovelace']), accelerator: accel('Ada Lovelace') },
+      ],
+    })
+    expect(names(sortKeys(s, { column: 'Accelerator', desc: false }))).toEqual(['c', 'e', 'b', 'a', 'd'])
+  })
+
   it('sorts date columns by time', () => {
     expect(names(sortKeys(base, { column: 'Last Schedule', desc: false }))).toEqual(['n2', 'n3', 'n1', 'n4'])
   })

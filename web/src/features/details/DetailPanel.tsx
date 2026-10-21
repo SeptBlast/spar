@@ -4,12 +4,15 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
+import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
 import { usePane, usePanes } from '@/state/panes'
 import type { ObjectRef } from '@/transport/types'
 import { EventsTab } from './EventsTab'
+import { NodeResourcesSection } from './NodeResourcesSection'
 import { Overview } from './Overview'
 import { DetailActions } from './overviews/DetailActions'
 import { overviewFor } from './overviews/registry'
+import { isNodesRef, useNodeResources } from './useNodeResources'
 import { resourceVersionOf, useObjectSubscription } from './useObjectSubscription'
 
 // Monaco is large: load the editor chunk on first use, off the startup path.
@@ -51,11 +54,18 @@ function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }
   }
   const select = (ref: ObjectRef | null) => update(paneId, { selection: ref })
   const kindOverview = overviewFor(objRef)
+  const node = isNodesRef(objRef)
+  const nodeResources = useNodeResources(objRef, node)
+  const accelerator = nodeResources.data?.accelerator
   const kind = typeof object?.kind === 'string' ? object.kind : objRef.gvr.resource
 
   return (
     <>
-      <PanelHeader title={objRef.name} subtitle={objRef.namespace ? `${kind} · ${objRef.namespace}` : kind}>
+      <PanelHeader
+        title={objRef.name}
+        subtitle={objRef.namespace ? `${kind} · ${objRef.namespace}` : kind}
+        icon={accelerator ? <AcceleratorIcon accelerator={accelerator} size={14} /> : undefined}
+      >
         <Button variant="ghost" size="icon-xs" aria-label="Close details" onClick={() => select(null)}>
           <X />
         </Button>
@@ -92,6 +102,7 @@ function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }
           </TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="min-h-0 overflow-auto">
+          {node && <NodeResourcesSection cluster={objRef.cluster} resources={nodeResources} />}
           {kindOverview ? (
             createElement(kindOverview, { paneId, objRef, object, onSelect: select })
           ) : (
@@ -124,9 +135,21 @@ function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }
   )
 }
 
-function PanelHeader({ title, subtitle, children }: { title: string; subtitle?: string; children?: ReactNode }) {
+function PanelHeader({
+  title,
+  subtitle,
+  icon,
+  children,
+}: {
+  title: string
+  subtitle?: string
+  /** Shown before the title: the accelerator icon of a node (spec §6.1). */
+  icon?: ReactNode
+  children?: ReactNode
+}) {
   return (
-    <div className="flex h-9 shrink-0 items-center gap-1 border-b px-3">
+    <div className="flex h-9 shrink-0 items-center gap-1.5 border-b px-3">
+      {icon}
       <div className="min-w-0 flex-1 truncate text-xs">
         <span className="font-semibold" title={title}>
           {title}

@@ -3,6 +3,7 @@ import { useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode 
 import { useStore } from 'zustand'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { STATE_LABEL } from '@/features/clusters/health'
+import { gpuFamilyTotals, useSummaryCache } from '@/features/overview/summaryCache'
 import { cn } from '@/lib/utils'
 import type { ClusterInfo } from '@/transport/types'
 import { ClusterAvatar, HealthDot } from './ClusterAvatar'
@@ -400,6 +401,8 @@ function ClusterItem({
   const expanded = useStore(store, (s) => s.expanded.includes(id))
   const pinned = useStore(store, (s) => s.hotbar.includes(id))
   const error = useStore(store, (s) => s.connectErrors[id]?.message)
+  // GPU totals per family from the last ClusterSummary; never fetched here.
+  const gpus = useSummaryCache((s) => gpuFamilyTotals(s.byCluster[id]))
   const { activate, setExpanded, pin, unpin } = store.getState()
 
   const status = [STATE_LABEL[state], tags.production && 'production', tags.readOnly && 'read-only', pinned && 'pinned']
@@ -410,6 +413,7 @@ function ClusterItem({
     info.server,
     info.message,
     error && `Connect failed: ${error}`,
+    gpus && `GPUs: ${gpus}`,
   ]
     .filter(Boolean)
     .join('\n')

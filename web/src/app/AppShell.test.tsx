@@ -88,7 +88,8 @@ describe('AppShell', () => {
     expect(await screen.findByRole('treeitem', { name: 'Overview' })).toBeInTheDocument()
     await userEvent.click(within(screen.getByRole('treeitem', { name: 'Overview' })).getByText('Overview'))
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument()
-    expect(screen.getByText('GPU inventory arrives with Task 25.')).toBeInTheDocument()
+    // No ClusterSummary handler here: the Overview reports the failure and keeps the node count.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/cluster summary/)
     await waitFor(() => expect(screen.getByTestId('overview-node-count')).toHaveTextContent('2'))
   })
 
