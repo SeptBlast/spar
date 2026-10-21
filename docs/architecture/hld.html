@@ -152,12 +152,12 @@ footer{color:var(--muted);font-size:13px;margin-top:40px;text-align:center}
   <p class="lede">One Go core with two entry points (Wails desktop, built; WebSocket server in Phase 5) and one React UI. The backend owns a shared, ref-counted informer cache and pushes precomputed rows in 150&nbsp;ms delta batches. Spar never contacts a cluster, or runs its credential plugin, without an explicit user action.</p>
   <div class="legend" role="list" aria-label="Legend">
     <span class="pill built" role="listitem">Built: code and tests on the branch</span>
-    <span class="pill wip" role="listitem">In progress: Task 31</span>
-    <span class="pill planned" role="listitem">Planned: Tasks 21-23, 25, 26, 32, 33; Phases 2-6</span>
+    <span class="pill wip" role="listitem">In progress (paused): Task 21</span>
+    <span class="pill planned" role="listitem">Planned: Tasks 22, 23, 26, 32, 33; Phases 2-6</span>
     <span class="pill ext" role="listitem">External system</span>
     <span class="pill phase" role="listitem">P3 · phase tag</span>
   </div>
-  <div class="meta">Reflects branch <code>feat/phase-1-core</code> at <code>18d6700</code>: Tasks 1-20, 24, 27-30 and 28b done, Task 31 (rich Pod detail) done. 2026-10-21. Companion document: <a href="HLD.md">HLD.md</a> (Mermaid, sequence diagrams).</div>
+  <div class="meta">Reflects branch <code>feat/phase-1-core</code> at <code>ecc529d</code>: Tasks 1-20, 24, 25, 27-31 and 28b done. Task 21 (logs and terminal dock) is in progress and paused, with its work uncommitted. Development paused 2026-10-21 at 11:23 IST. Companion document: <a href="HLD.md">HLD.md</a> (Mermaid, sequence diagrams).</div>
 </header>
 
 <section id="overview" class="card">
@@ -167,11 +167,11 @@ footer{color:var(--muted);font-size:13px;margin-top:40px;text-align:center}
     <div class="mini"><h3>Built <span class="pill built">Phase 1 backend</span></h3>
       <p>Ten Go packages under <code>internal/</code> plus <code>internal/transport/wails</code> and <code>cmd/spar</code>. GPU accelerator model (T24), gzip-LIST cold sync (T27), catalog and hotbar API with no implicit connects (T28), 401 to <code>auth_expired</code> with informer stop (T28b), Pod rows and <code>PodMetrics</code> (T30). envtest, perf and live tests (T17, T27).</p></div>
     <div class="mini"><h3>Built <span class="pill built">Phase 1 UI</span></h3>
-      <p>Wails shell, transport, CSP and cluster store (T18); live virtualised tables and pane model (T19); detail panel, YAML editor, conflict view, guarded delete, Secret reveal (T20); catalog tree and hotbar (T28); nav tree, Applications, Device Resources (T29); Pod table, container circles, QoS, links, metrics polling, back/forward (T30).</p></div>
-    <div class="mini"><h3>In progress <span class="pill wip">Task 31</span></h3>
-      <p>Rich Pod detail: properties, volumes, init and main containers with probes and ports, metrics slot, detail actions, via the overview registry.</p></div>
+      <p>Wails shell, transport, CSP and cluster store (T18); live virtualised tables and pane model (T19); detail panel, YAML editor, conflict view, guarded delete, Secret reveal (T20); catalog tree and hotbar (T28); nav tree, Applications, Device Resources (T29); Pod table, container circles, QoS, links, metrics polling, back/forward (T30); rich Pod detail (T31); GPU-first UI: accelerator icon, filter chips, Resources card, cluster GPU inventory (T25).</p></div>
+    <div class="mini"><h3>In progress, paused <span class="pill wip">Task 21</span></h3>
+      <p>Logs and terminal dock. The ring buffer, dock store, log search and xterm dependencies are written but uncommitted in <code>web/</code>; the log viewer, terminal pane and dock shell remain.</p></div>
     <div class="mini"><h3>Planned <span class="pill planned">Phase 1 UI</span></h3>
-      <p>In order: GPU-first UI (T25), logs and terminal dock (T21), resizing (T32), palette, persistence, theme, debug panel (T22), settings and kubeconfig editing (T33), split panes and compare (T26), kind e2e, Playwright and CI (T23).</p></div>
+      <p>In order: resizing (T32), palette, persistence, theme, debug panel (T22), settings and kubeconfig editing (T33), split panes and compare (T26), kind e2e, Playwright and CI (T23), then the final review.</p></div>
     <div class="mini"><h3>Planned <span class="pill planned">Phases 2-6</span></h3>
       <p>Ops, Helm, cloud discovery, GitOps and Security Center (2); Prometheus, DCGM, charts, Cost (3); AI with redaction (4); server mode with OIDC and impersonation (5); polish and signed releases (6).</p></div>
   </div>
@@ -255,7 +255,7 @@ footer{color:var(--muted);font-size:13px;margin-top:40px;text-align:center}
     <div class="mini"><h3>Panes and history <span class="pill built">T19, T30</span></h3><ul><li>Pane: cluster, view, gvr, filters, sort, columns, selection.</li><li>Back/forward per pane, capped at 50; &#8984;[ and &#8984;].</li><li>Panes follow explicit activations only. Split panes: T26; persistence: T22.</li></ul></div>
     <div class="mini"><h3>Live table <span class="pill built">T19</span></h3><ul><li>TanStack Table v9 + Virtual; ~32 DOM rows for 5.7k pods.</li><li>Syncing state until the snapshot; resync replaces.</li><li>Typed comparators plus numeric CPU, Memory, GPUs, &#9888; keys.</li></ul></div>
     <div class="mini"><h3>Detail panel <span class="pill built">T20</span></h3><ul><li>Overview, YAML, Events tabs; <code>overviewFor(ref)</code> registry with a generic fallback.</li><li>Lazy Monaco YAML editor, Secret reveal on confirm, ConflictDialog.</li><li>ConfirmDeleteDialog, GuardedButton, useClusterGuards.</li></ul></div>
-    <div class="mini"><h3>Rich Pod detail <span class="pill wip">T31 in progress</span></h3><ul><li>PodOverview: properties, volumes by type, init and main containers.</li><li>Probes as chips, ports with a disabled Forward, env <code>valueFrom</code> as reference only.</li><li>Metrics slot from PodMetrics; DetailActions behind guards.</li></ul></div>
+    <div class="mini"><h3>Rich Pod detail <span class="pill built">T31</span></h3><ul><li>PodOverview: properties, volumes by type, init and main containers.</li><li>Probes as chips, ports with a disabled Forward, env <code>valueFrom</code> as reference only.</li><li>Metrics slot from PodMetrics; DetailActions behind guards.</li></ul></div>
     <div class="mini"><h3>Pod table <span class="pill built">T30</span></h3><ul><li>Container circles from <code>Row.containers</code>, init first.</li><li>QoS, Controlled By, Node and Namespace links with history.</li><li>&#9888; from backend reasons plus a client-side not-ready &gt;5 min clock.</li></ul></div>
     <div class="mini"><h3>Metrics polling <span class="pill built">T30</span></h3><ul><li><code>usePodMetrics</code>: 30 s, only while visible and usable.</li><li>In-flight guard: chained timeout, late responses dropped.</li><li>Notice when metrics-server is missing, unavailable or forbidden.</li></ul></div>
     <div class="mini"><h3>CSP and local Monaco <span class="pill built">T18, T20</span></h3><ul><li>CSP meta injected at build: <code>default-src 'self'</code>, no CDN.</li><li><code>lib/monaco.ts</code>: <code>loader.config({ monaco })</code>, Vite workers, YAML and JSON only.</li><li>Main bundle 3.26 MB to 499 kB with the lazy editor chunk.</li></ul></div>
@@ -295,8 +295,11 @@ footer{color:var(--muted);font-size:13px;margin-top:40px;text-align:center}
       <ul><li>Accelerator and GPUs columns in Node and Pod tables, numeric GPU sort.</li>
       <li>Device Resources (DRA) folder in the nav tree.</li>
       <li>Several live clusters at once, each with its own colour, health dot and guards.</li></ul></div>
+    <div class="mini"><h3>GPU-first UI <span class="pill built">T25 built</span></h3>
+      <ul><li><code>AcceleratorIcon</code>, <code>familyTokens</code>, <code>GpuFilterChips</code> (<code>pane.gpuFilter</code>), <code>ResourcesCard</code> in node and pod modes, the <code>ClusterOverview</code> GPU inventory, <code>summaryCache</code> tooltips and <code>usePolledCall</code>.</li>
+      <li>Pod totals come only from <code>core.PodResources</code> (cache <code>Peek</code> first, then a Get over the existing conn; never dials).</li></ul></div>
     <div class="mini"><h3>UI <span class="pill planned">Planned</span></h3>
-      <ul><li>Accelerator icon, Resources card, cluster overview (Task 25).</li>
+      <ul>
       <li>Up to 4 panes, compare merged or side by side, cross-cluster YAML diff (Task 26).</li>
       <li>DCGM utilisation in the same places (Phase 3).</li></ul></div>
   </div>
@@ -316,7 +319,7 @@ footer{color:var(--muted);font-size:13px;margin-top:40px;text-align:center}
   <h2>Phase map</h2>
   <p class="sub">Each phase adds to <code>core.API</code> rather than changing it.</p>
   <div class="phases">
-    <div class="phase part"><h3>1 · Core desktop</h3><p><span class="pill built">Backend + core UI built</span> <span class="pill wip">T31</span> <span class="pill planned">rest planned</span></p><p style="margin-top:6px">Done: 1-20, 24, 27-30, 28b. In progress: 31. Next: 25, 21, 32, 22, 33, 26, 23.</p></div>
+    <div class="phase part"><h3>1 · Core desktop</h3><p><span class="pill built">Backend + core UI built</span> <span class="pill wip">T21 paused</span> <span class="pill planned">rest planned</span></p><p style="margin-top:6px">Done: 1-20, 24, 25, 27-31, 28b. In progress (paused, uncommitted): 21. Next: 32, 22, 33, 26, 23, final review.</p></div>
     <div class="phase"><h3>2 · Ops</h3><p>Multi-pod logs, port-forward, scale, rollout, drain, node shell, debug containers, Helm, cloud account discovery, GitOps (Argo CD, Flux), Security Center.</p></div>
     <div class="phase"><h3>3 · Metrics</h3><p>Prometheus/Mimir with tenant header, DCGM, uPlot charts, Cost view. Basic metrics-server usage moved to Phase 1.</p></div>
     <div class="phase"><h3>4 · AI</h3><p>Claude and OpenAI-compatible providers, context builder, redaction, Diagnose, Explain, Ask.</p></div>
@@ -342,8 +345,10 @@ footer{color:var(--muted);font-size:13px;margin-top:40px;text-align:center}
       <tr><td>Live table, panes; detail, YAML, conflict, delete</td><td><code>web/</code></td><td>T19, T20</td><td><span class="pill built">Built</span></td></tr>
       <tr><td>Catalog tree, hotbar; nav tree, Applications, DRA</td><td><code>web/src/features/catalog</code>, <code>nav</code></td><td>T28, T29</td><td><span class="pill built">Built</span></td></tr>
       <tr><td>Pod table, circles, QoS, links, PodMetrics, history</td><td><code>resources</code>, <code>core</code>, <code>web/</code></td><td>T30</td><td><span class="pill built">Built</span></td></tr>
-      <tr><td>Rich Pod detail, overview registry, detail actions</td><td><code>web/src/features/details/overviews</code></td><td>T31</td><td><span class="pill wip">In progress</span></td></tr>
-      <tr><td>GPU UI, dock, resizing, palette, settings, split panes, e2e</td><td><code>web/</code>, <code>test/e2e</code></td><td>T25, 21, 32, 22, 33, 26, 23</td><td><span class="pill planned">Planned</span></td></tr>
+      <tr><td>Rich Pod detail, overview registry, detail actions</td><td><code>web/src/features/details/overviews</code></td><td>T31</td><td><span class="pill built">Built</span></td></tr>
+      <tr><td>GPU-first UI: icon, filter chips, Resources card, cluster GPU inventory, <code>PodResources</code></td><td><code>web/src/features/gpu</code>, <code>overview</code>, <code>details</code></td><td>T25</td><td><span class="pill built">Built</span></td></tr>
+      <tr><td>Logs and terminal dock</td><td><code>web/src/features/dock</code>, <code>logs</code>, <code>terminal</code></td><td>T21</td><td><span class="pill wip">In progress (paused, uncommitted)</span></td></tr>
+      <tr><td>Resizing, palette, settings, split panes, e2e</td><td><code>web/</code>, <code>test/e2e</code></td><td>T32, 22, 33, 26, 23</td><td><span class="pill planned">Planned</span></td></tr>
       <tr><td>helm, metrics, ai, ws transport</td><td><code>internal/*</code>, <code>cmd/spar-server</code></td><td>Phases 2-5</td><td><span class="pill planned">Planned</span></td></tr>
     </tbody></table></div>
 </section>

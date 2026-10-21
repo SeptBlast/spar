@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Reflects branch `feat/phase-1-core` at commit `0fc5849` (Phase 1 backend Tasks 1–17, 24, 27, 28, 28b and UI Tasks 18–20, 29–31 done) |
+| **Status** | Living document. Reflects branch `feat/phase-1-core` at commit `ecc529d` (Phase 1 backend Tasks 1–17, 24, 27, 28, 28b and UI Tasks 18–20, 25, 29–31 done). Development is **paused**; Task 21 is in progress and uncommitted |
 | **Date** | 2026-10-21 |
 | **Sources** | [Design spec](../superpowers/specs/2026-10-19-spar-design.md), [ADRs](../adr/README.md), [Phase 1 plan](../superpowers/plans/2026-10-20-phase-1-core-desktop.md), [Phase 1 build log](../progress/phase-1.md), `internal/*`, `web/src/**`, `cmd/spar`, `test/*` |
 | **Interactive version** | [hld.html](hld.html) (standalone page with the main diagrams) |
@@ -14,8 +14,8 @@ Every diagram uses the same classes:
 | Class | Meaning |
 |---|---|
 | **BUILT** | Code exists on the branch today and is covered by tests: Go under `internal/`, `cmd/spar`, `test/`, and the React UI under `web/src/`. |
-| **IN PROGRESS** | Task 21 (logs and terminal dock). |
-| **PLANNED** | Specified, not yet written: Phase 1 Tasks 21, 22, 23, 25, 26, 32, 33, and Phases 2–6. |
+| **IN PROGRESS** | Task 21 (logs and terminal dock). Paused on 2026-10-21; the work is uncommitted in `web/`, so none of it is BUILT yet. |
+| **PLANNED** | Specified, not yet written: Phase 1 Tasks 22, 23, 26, 32, 33, and Phases 2–6. |
 | **EXTERNAL** | Systems Spar talks to but does not own. |
 
 In Mermaid, BUILT nodes are green with a solid border, IN PROGRESS nodes are amber, PLANNED nodes are dashed grey, and EXTERNAL nodes are blue.
@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 22 methods"]
+    api["core.API<br/>internal/core, 23 methods"]
     wa --> api
     ws -.-> api
 
@@ -169,7 +169,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set); PLANNED (helm, metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 22 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 23 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -192,9 +192,10 @@ flowchart TB
 | 17 | `SessionResize` | `(id, cols, rows) → error` | no (existing stream) | | T16 |
 | 18 | `CloseSession` | `(id) → error` | no | | T16 |
 | 19 | `NodeResources` | `(ObjectRef) → ResourceSummary` | only if connected | Pods by `spec.nodeName` field selector, accelerators included | T24 |
-| 20 | `ClusterSummary` | `(clusterID) → ClusterSummary` | only if connected | Totals plus GPU inventory | T24 |
-| 21 | `PodMetrics` | `(clusterID, namespaces) → map[ns/name]Usage` | only if connected | `not_found` when metrics-server is absent, `unreachable` on 503, discovery cached per connection | T30 |
-| 22 | `Debug` | `() → DebugInfo` | no | Active informers, subscriptions, sessions, last 50 `SyncTiming` records | T16, T27 |
+| 20 | `PodResources` | `(ObjectRef) → ResourceSummary` | no: cache read, then a Get over the existing conn; never dials | Added by the Task 25 fix as the single source for Pod totals. Reads the informer cache first through `cache.Manager.Peek`, then falls back to a Get over the existing conn. Applies the scheduler's effective-request rule (init containers, native sidecars) plus `spec.overhead`; lines are cpu, memory, ephemeral-storage, then accelerators (MIG profiles separate, unit slices). Each `ResourceLine` carries `limitUnbounded` when any contributing container has no limit, so the UI shows "—" | T25 |
+| 21 | `ClusterSummary` | `(clusterID) → ClusterSummary` | only if connected | Totals plus GPU inventory | T24 |
+| 22 | `PodMetrics` | `(clusterID, namespaces) → map[ns/name]Usage` | only if connected | `not_found` when metrics-server is absent, `unreachable` on 503, discovery cached per connection | T30 |
+| 23 | `Debug` | `() → DebugInfo` | no | Active informers, subscriptions, sessions, last 50 `SyncTiming` records | T16, T27 |
 
 "Only if connected" means the method calls `core.conn`, which uses the non-blocking `cluster.Manager.Get`. For a known cluster that is not connected it returns `unreachable` "cluster %q is not connected; connect it first"; for an unknown ID, `not_found`. It never dials (§5). `PodMetrics` keys its map by `namespace/name`.
 
@@ -551,7 +552,7 @@ sequenceDiagram
 
 The guards run first, and the audit entry is written last in a `defer`, so refused attempts are audited too. A failed audit write is logged and never fails the user's action. `Delete` follows the same pattern, with one extra guard: on a `production` cluster, `DeleteOptions.Confirm` must equal the object name, or the call returns `invalid`. The UI's `ConfirmDeleteDialog` asks for the name (or "delete N" for a bulk delete on production).
 
-### 7.3 Exec session with bash → sh fallback and resize (BUILT backend; terminal UI PLANNED, Task 21)
+### 7.3 Exec session with bash → sh fallback and resize (BUILT backend; terminal UI IN PROGRESS and paused, Task 21)
 
 ```mermaid
 sequenceDiagram
@@ -679,8 +680,7 @@ flowchart TB
 
     classDef built fill:#dcfce7,stroke:#15803d,color:#14532d
     classDef wip fill:#fef3c7,stroke:#b45309,color:#78350f
-    class appshell,wsp,keys,tree,hot,avatar,navtree,disc,apps,follow,table,cells,subs,pm,filters,dp,reg,yaml,del,ov,cs,panes,rows,tp built
-    class podov wip
+    class appshell,wsp,keys,tree,hot,avatar,navtree,disc,apps,follow,table,cells,subs,pm,filters,dp,reg,yaml,del,ov,cs,panes,rows,tp,podov built
 ```
 
 ### 8.1 Catalog tree (Task 28, spec §6.3)
@@ -697,7 +697,7 @@ flowchart TB
 - `buildNav(types)` is a pure function over `ListResourceTypes`: Overview, Applications, Nodes, Workloads▸, Config▸, Network▸ (built-ins then Gateway API), Storage▸, Device Resources▸ (`resource.k8s.io`), Namespaces, Events, Access Control▸, Custom Resources▸ (by API group). An entry appears only if its API is served; folders only if they have children.
 - Discovery is loaded only while the cluster is usable, through a shared per-transport cache (`discovery.ts`); an unusable cluster's entry is dropped so a reconnect lists afresh. Retry and Refresh buttons (and **R**) force a reload.
 - **Applications:** three subscriptions (deployments, statefulsets, daemonsets, all namespaces) held only while the view is mounted. Groups by `app.kubernetes.io/part-of`, then `app.kubernetes.io/name`, then `app`; unlabelled last; one group per namespace. Health rolls up error > warn (incl. pending) > ok. Grouping is incremental (`createGrouper` keeps unchanged groups by identity; `AppGroupCard` is memoised).
-- **Overview** (`ClusterOverview`) is a placeholder with the live node count; GPU inventory arrives with Task 25.
+- **Overview** (`ClusterOverview`, BUILT in Task 25) shows cluster totals and the GPU inventory (per vendor, family and product: nodes, GPUs, allocatable, requested, free, NotReady, cordoned) from `ClusterSummary`, polled with `usePolledCall`. MIG rows are labelled in slices.
 
 ### 8.3 Panes and history (Tasks 19, 29, 30)
 
@@ -757,7 +757,7 @@ flowchart LR
     sort["UI: GPUs column sorts<br/>numerically by allocatable"]
     nr["core.NodeResources<br/>node GET + pods by spec.nodeName"]
     cs["core.ClusterSummary<br/>totals + GPU inventory<br/>by vendor, family, product"]
-    podreq["Pod detail requests and limits<br/>incl. accelerators, Task 31"]
+    podreq["core.PodResources<br/>Pod detail totals, Task 25"]
     icon["UI accelerator icon + family badge<br/>Task 25"]
     card["UI Resources card<br/>Task 25"]
     ov["UI cluster overview, GPU inventory<br/>Task 25"]
@@ -781,15 +781,15 @@ flowchart LR
     classDef ext fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a
     class lbl,ext ext
     class tbl,det,acc,row,cols,sort,nr,cs built
-    class podreq wip
-    class icon,card,ov,dcgm planned
+    class podreq,icon,card,ov built
+    class dcgm planned
 ```
 
 - **Detection order:** the trusted family label (`nvidia.com/gpu.family`, `amd.com/gpu.family`; AMD `AI` maps to CDNA) → the product label mapped through a built-in table with whole-token matching (H100/H200/GH200 → Hopper, B200/GB200 → Blackwell, L40S/L4 → Ada Lovelace, A100 → Ampere, MI300 → CDNA, …) → `Unknown (<vendor>)`.
 - **Columns:** Node rows get `Accelerator` (e.g. `H100 80GB · Hopper`) and `GPUs` (`allocatable/capacity`). Pod rows get `GPUs`, the sum of accelerator requests using the scheduler's init/sidecar rule.
 - **`NodeResources`:** capacity, allocatable, requested and limits for cpu, memory, ephemeral-storage, pods and each accelerator resource. Requests are summed over non-terminal pods listed (paged) with a `spec.nodeName` field selector, not from a cluster-wide pod informer (ADR 0006).
 - **`ClusterSummary`:** totals, plus `GPUInventoryRow{vendor, family, product, nodes, gpus, allocatable, requested, free, notReady, cordoned}`. `free` ignores NotReady and cordoned nodes. For MIG nodes, `gpus` counts physical GPUs and the other fields count slices.
-- **UI today:** the Accelerator and GPUs columns render in the Node and Pod tables (numeric sort). The icon, Resources card and GPU-inventory overview are **PLANNED** (Task 25). Device Resources (DRA) kinds already appear in the nav tree (Task 29). No UI calls `NodeResources` or `ClusterSummary` yet.
+- **UI (BUILT, Task 25):** `AcceleratorIcon` (in-house SVG chip, vendor tint, family badge, MIG mark) with `familyTokens` (contrast-checked colours); `GpuFilterChips` backed by `pane.gpuFilter` (reset on cluster or resource type change) on the Node and Pod tables; `ResourcesCard` in node mode (`NodeResources`) and pod mode (`PodResources`); the `ClusterOverview` GPU inventory (`ClusterSummary`); `summaryCache` for cluster tooltips, dropped on leave, `auth_expired` or disconnect and showing "(as of HH:MM)"; and `usePolledCall` for polled summaries. The Accelerator and GPUs columns sort numerically. Device Resources (DRA) kinds appear in the nav tree (Task 29). Pod totals are computed only in the backend (`PodResources`); the TypeScript copy of the scheduler rule was deleted in the Task 25 fix (`0fc5849`). Open items carried to Tasks 21/22: `usePodResources` reloads on every resourceVersion change, `syncSummaryCache` is installed only in `ClusterTree`, and `cache.Peek` does not check that the entry's conn is current.
 
 ---
 
@@ -888,7 +888,7 @@ For `Apply`, `Delete` and `OpenExec` the code checks the `readOnly` tag and vali
 | Production ring, read-only lock, disabled actions | `ClusterAvatar`, `GuardedButton`, `useClusterGuards` | BUILT |
 | Audit entry for every mutation and exec, including refusals | `core.record` → `audit.FileLogger` | BUILT |
 | Secrets cached as metadata only | `cache.newEntry` (metadata informer) | BUILT |
-| Secret values masked unless revealed; masked values cannot be applied | `core.render`, `core.Apply`, `YamlEditor` reveal confirm | BUILT (re-mask when a cluster turns read-only: Task 31, in progress) |
+| Secret values masked unless revealed; masked values cannot be applied | `core.render`, `core.Apply`, `YamlEditor` reveal confirm | BUILT (re-mask when a cluster turns read-only: Task 31) |
 | `managedFields` and last-applied stripped | `cache.StripTransform`, `core.render` | BUILT |
 | `~/.spar` `0700`, files `0600`, atomic config writes | `config` | BUILT |
 | No listening ports, bundled assets only, CSP | Wails adapter, `vite.config.ts` | BUILT (CSP vs Wails IPC on the packaged app: unverified, Task 23) |
@@ -1015,9 +1015,9 @@ flowchart LR
     subgraph P1["Phase 1: Core desktop"]
         b1["Backend: Tasks 1-16, 24<br/>perf 27, catalog 28, auth expiry 28b"]
         t17["envtest + perf<br/>Task 17"]
-        u1["UI built: 18 shell, 19 table,<br/>20 detail, 29 nav, 30 pods"]
-        u2["Task 31 rich Pod detail<br/>in progress"]
-        u3["Planned: 25 GPU UI, 21 dock,<br/>32 resizing, 22 palette,<br/>33 settings, 26 panes, 23 e2e"]
+        u1["UI built: 18 shell, 19 table,<br/>20 detail, 29 nav, 30 pods,<br/>31 Pod detail, 25 GPU UI"]
+        u2["Task 21 logs and terminal dock<br/>in progress, paused, uncommitted"]
+        u3["Planned: 32 resizing, 22 palette,<br/>33 settings, 26 panes, 23 e2e"]
     end
     P2["Phase 2: Ops<br/>multi-pod logs, port-forward,<br/>actions, drain, node shell, helm,<br/>cloud discovery, GitOps, Security"]
     P3["Phase 3: Metrics<br/>Prometheus/Mimir, DCGM,<br/>charts, Cost view"]
@@ -1035,7 +1035,7 @@ flowchart LR
     class u3,P2,P3,P4,P5,P6 planned
 ```
 
-Planned Phase 1 order (ledger, scope change 2): 31 → 25 → 21 → 32 → 22 → 33 → 26 → 23.
+Phase 1 order (ledger, scope change 2): 31 and 25 are done; remaining 21 (paused) → 32 → 22 → 33 → 26 → 23.
 
 | Component | Package / path | Phase (task) | Status |
 |---|---|---|---|
@@ -1061,9 +1061,9 @@ Planned Phase 1 order (ledger, scope change 2): 31 → 25 → 21 → 32 → 22 �
 | Catalog tree, provider glyphs, colours, hotbar | `web/src/features/catalog` | 1 (T28) | BUILT |
 | Navigation tree, Applications, Device Resources | `web/src/features/nav` | 1 (T29) | BUILT |
 | Pod table, container circles, QoS, links, metrics, history | `web/src/features/resources`, `state/` | 1 (T30) | BUILT |
-| Rich Pod detail, overview registry, detail actions | `web/src/features/details/overviews` | 1 (T31) | IN PROGRESS |
-| GPU-first UI | `web/` | 1 (T25) | PLANNED |
-| Logs / terminal dock | `web/` | 1 (T21) | PLANNED |
+| Rich Pod detail, overview registry, detail actions | `web/src/features/details/overviews` | 1 (T31) | BUILT |
+| GPU-first UI (`AcceleratorIcon`, `familyTokens`, `GpuFilterChips`, `ResourcesCard`, `ClusterOverview` GPU inventory, `summaryCache`, `usePolledCall`) | `web/src/features/gpu`, `overview`, `details`, `resources` | 1 (T25) | BUILT |
+| Logs / terminal dock | `web/` | 1 (T21) | IN PROGRESS (paused 2026-10-21; uncommitted) |
 | Resizable columns, detail panel, dock | `web/` | 1 (T32) | PLANNED |
 | Palette, keyboard, persistence, theme, debug panel | `web/` | 1 (T22) | PLANNED |
 | Settings and in-app kubeconfig editing | `web/`, `internal/*` | 1 (T33) | PLANNED |

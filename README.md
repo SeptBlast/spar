@@ -2,7 +2,7 @@
 
 **A modern Kubernetes IDE.** Everything you use Lens for, built from scratch: a fast Go backend, a keyboard-first React UI, built-in AI diagnosis with no paywall, and one codebase that runs as a desktop app or as a shared team server.
 
-> **Status:** Phase 1 (core desktop) in development on `feat/phase-1-core`. The Go backend, the Wails desktop shell and the first UI slices work today: catalog tree with hotbar, per-cluster navigation, live tables for any resource, Pod table with container status and metrics-server usage, detail panel with YAML editing and conflict handling. Rich Pod detail is in progress; the logs/terminal dock, GPU UI, palette, settings and split panes are next. See the [build log](docs/progress/phase-1.md), the [HLD](docs/architecture/HLD.md) and the [design spec](docs/superpowers/specs/2026-10-19-spar-design.md).
+> **Status:** Phase 1 (core desktop) is **paused** (2026-10-21) on `feat/phase-1-core` at `ecc529d`: 27 of 33 plan tasks are done (1-20, 24, 25, 27-31 and 28b), and Task 21 (logs and terminal dock) is in progress with its work uncommitted. Working today: the Go backend, the Wails desktop shell, catalog tree with hotbar, per-cluster navigation, live tables for any resource, Pod table with container status and metrics-server usage, rich Pod detail, GPU-first node display with a cluster GPU inventory, detail panel with YAML editing and conflict handling. Still to build: the logs/terminal dock (paused), resizable panes (32), command palette and persistence (22), settings (33), split panes and compare (26), e2e and CI (23). See the [build log](docs/progress/phase-1.md), the [HLD](docs/architecture/HLD.md) and the [design spec](docs/superpowers/specs/2026-10-19-spar-design.md).
 
 ---
 
@@ -36,10 +36,10 @@ Phases follow spec §11. ✅ = working on the branch, 🚧 = in progress, the re
    - ✅ Live tables for any resource or CRD (with `additionalPrinterColumns`), namespace / label / search filters, virtualised for 10k+ rows; gzip-LIST cold sync (5.7k pods in about 4 s on a remote cluster).
    - ✅ **Pod table:** container status circles (init first), QoS, Controlled By / Node / Namespace links with back/forward, warnings, metrics-server CPU and Memory.
    - ✅ Detail panel (Overview, YAML, Events), YAML editor with conflict detection, guarded delete, Secret reveal on confirm.
-   - 🚧 **Rich Pod detail:** properties, volumes, init and main containers with probes, ports and env, actions.
+   - ✅ **Rich Pod detail:** properties, volumes, init and main containers with probes, ports and env, actions.
    - ✅ Production and read-only cluster tags enforced in the backend; audit log of every mutation and shell.
-   - **GPU-first:** ✅ accelerator family and product on Node rows, GPU columns, GPU inventory API; planned: accelerator icon, Resources cards, cluster GPU overview.
-   - Logs and shell dock (the backend is ready), ⌘K palette, keyboard map, persistence, Light/Dark/System themes, debug panel.
+   - **GPU-first:** ✅ accelerator family and product on Node rows, GPU columns, GPU inventory API, accelerator icon and family filter chips, Resources cards, cluster GPU overview.
+   - 🚧 Logs and shell dock (the backend is ready; the UI is in progress and paused), ⌘K palette, keyboard map, persistence, Light/Dark/System themes, debug panel.
    - Resizable columns, detail panel and dock; in-app settings and safe kubeconfig editing (validated, `.bak` kept).
    - **Multiple live contexts:** ✅ several clusters live at once; planned: up to 4 split panes, compare merged or side by side, cross-cluster YAML diff.
 2. **Ops:** multi-pod logs, port-forward with auto-reconnect, scale/rollout/CronJob actions, cordon/drain with an eviction preview, node shell, debug containers, Helm releases (values diff, rollback, install), **cloud account discovery** (AKS/EKS/GKE with your own credentials), **GitOps** (Argo CD and Flux views with guarded actions), **Security Center** (built-in posture checks, Trivy Operator reports).
