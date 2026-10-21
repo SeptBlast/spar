@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useStore } from 'zustand'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { STATE_LABEL } from '@/features/clusters/health'
-import { gpuFamilyTotals, useSummaryCache } from '@/features/overview/summaryCache'
+import { gpuTooltip, useSummaryCache } from '@/features/overview/summaryCache'
 import { cn } from '@/lib/utils'
 import type { ClusterInfo } from '@/transport/types'
 import { ClusterAvatar } from './ClusterAvatar'
@@ -25,7 +25,7 @@ interface HotbarProps {
  * change is persisted through SetHotbar. Pinned IDs whose cluster no longer exists
  * are hidden but kept.
  */
-const gpuLine = (totals: string) => (totals ? `\nGPUs: ${totals}` : '')
+const gpuLine = (tip: string) => (tip ? `\n${tip}` : '')
 
 export function Hotbar({ store }: HotbarProps) {
   const hotbar = useStore(store, (s) => s.hotbar)
@@ -125,7 +125,7 @@ export function Hotbar({ store }: HotbarProps) {
               aria-label={`${c.name}, hotbar slot ${n}`}
               aria-current={focused === c.id ? 'true' : undefined}
               aria-keyshortcuts={n <= MAX_SHORTCUT ? `${isMac ? 'Meta' : 'Control'}+Alt+${n}` : undefined}
-              title={`${c.name} (${STATE_LABEL[c.state]})${shortcut}${gpuLine(gpuFamilyTotals(summaries[c.id]))}\nDrag or Alt+←/→ to reorder`}
+              title={`${c.name} (${STATE_LABEL[c.state]})${shortcut}${gpuLine(gpuTooltip(summaries[c.id]))}\nDrag or Alt+←/→ to reorder`}
               onClick={() => void activate(c.id)}
               onKeyDown={(e) => onSlotKey(e, c.id)}
               onDragStart={(e) => {

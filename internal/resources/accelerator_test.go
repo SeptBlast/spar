@@ -139,6 +139,19 @@ func TestPodGPUsColumnSumsRequests(t *testing.T) {
 	require.Equal(t, "", cells(t, gk, nil, u2)["GPUs"])
 }
 
+func TestPodGPUsColumnKeepsMIGSlicesApart(t *testing.T) {
+	gk := schema.GroupKind{Kind: "Pod"}
+	pod := func(containers ...any) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{"kind": "Pod", "spec": map[string]any{"containers": containers}}}
+	}
+	gpu := func(name string, n string) map[string]any {
+		return map[string]any{"name": "c" + n, "resources": map[string]any{"requests": map[string]any{name: n}}}
+	}
+	require.Equal(t, "1 + 2 MIG", cells(t, gk, nil, pod(gpu("nvidia.com/gpu", "1"), gpu("nvidia.com/mig-1g.10gb", "2")))["GPUs"])
+	require.Equal(t, "3 MIG", cells(t, gk, nil, pod(gpu("nvidia.com/mig-1g.10gb", "1"), gpu("nvidia.com/mig-3g.40gb", "2")))["GPUs"])
+	require.Equal(t, "2", cells(t, gk, nil, pod(gpu("nvidia.com/gpu", "2")))["GPUs"])
+}
+
 func TestNodeAcceleratorUntrustedFamilyLabel(t *testing.T) {
 	u := load(t, "node_amd_mi300.yaml")
 	u.SetLabels(map[string]string{"amd.com/gpu.product-name": "AMD_Instinct_MI300X_OAM", "amd.com/gpu.family": "AI"})

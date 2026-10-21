@@ -19,7 +19,9 @@ import (
 )
 
 // ResourceLine is one resource row. RequestedFraction is Requested over
-// Allocatable, clamped to 0..1 (0 when Allocatable is 0).
+// Allocatable, clamped to 0..1 (0 when Allocatable is 0). Unit is "slices"
+// for MIG profiles, else empty. LimitUnbounded (pod lines) means some
+// container sets no limit for the resource, so Limits is empty.
 type ResourceLine struct {
 	Name              string  `json:"name"`
 	Capacity          string  `json:"capacity"`
@@ -27,6 +29,16 @@ type ResourceLine struct {
 	Requested         string  `json:"requested"`
 	Limits            string  `json:"limits"`
 	RequestedFraction float64 `json:"requestedFraction"`
+	Unit              string  `json:"unit,omitempty"`
+	LimitUnbounded    bool    `json:"limitUnbounded,omitempty"`
+}
+
+// unitOf is the display unit of a resource line: "slices" for MIG profiles.
+func unitOf(name corev1.ResourceName) string {
+	if strings.HasPrefix(string(name), "nvidia.com/mig-") && resources.IsAccelerator(string(name)) {
+		return "slices"
+	}
+	return ""
 }
 
 // ResourceSummary is the resource view of one node: cpu, memory,
@@ -117,9 +129,23 @@ func effective(p *corev1.Pod, pick func(corev1.ResourceRequirements) corev1.Reso
 	return out
 }
 
+// podRequests and podLimits are a pod's effective requests and limits plus
+// spec.overhead: the one source of truth for node, cluster and pod totals.
+func podRequests(p *corev1.Pod) corev1.ResourceList {
+	out := effective(p, func(r corev1.ResourceRequirements) corev1.ResourceList { return r.Requests })
+	addList(out, p.Spec.Overhead)
+	return out
+}
+
+func podLimits(p *corev1.Pod) corev1.ResourceList {
+	out := effective(p, func(r corev1.ResourceRequirements) corev1.ResourceList { return r.Limits })
+	addList(out, p.Spec.Overhead)
+	return out
+}
+
 func (u *usage) addPod(p *corev1.Pod) {
-	addList(u.req, effective(p, func(r corev1.ResourceRequirements) corev1.ResourceList { return r.Requests }))
-	addList(u.lim, effective(p, func(r corev1.ResourceRequirements) corev1.ResourceList { return r.Limits }))
+	addList(u.req, podRequests(p))
+	addList(u.lim, podLimits(p))
 	pods := u.req[corev1.ResourcePods]
 	pods.Add(*resource.NewQuantity(1, resource.DecimalSI))
 	u.req[corev1.ResourcePods] = pods
@@ -153,6 +179,7 @@ func line(name corev1.ResourceName, capacity, alloc corev1.ResourceList, u *usag
 		Allocatable:       al.String(),
 		Requested:         req.String(),
 		RequestedFraction: fraction(req, al),
+		Unit:              unitOf(name),
 	}
 	if name != corev1.ResourcePods {
 		l.Limits = lim.String()

@@ -274,6 +274,13 @@ func (a *App) NodeResources(ref stream.ObjectRef) (core.ResourceSummary, error) 
 	})
 }
 
+// PodResources binds core.API.PodResources.
+func (a *App) PodResources(ref stream.ObjectRef) (core.ResourceSummary, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.ResourceSummary, error) {
+		return api.PodResources(ctx, ref)
+	})
+}
+
 // ClusterSummary binds core.API.ClusterSummary.
 func (a *App) ClusterSummary(clusterID string) (core.ClusterSummary, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.ClusterSummary, error) {

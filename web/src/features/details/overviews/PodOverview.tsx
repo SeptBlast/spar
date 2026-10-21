@@ -8,12 +8,11 @@ import { useNow } from '@/lib/age'
 import { formatTimestamp } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { EventList } from '../EventsTab'
-import { podResources } from '../podResources'
-import { ResourcesCard } from '../ResourcesCard'
 import { list, record, str, stringMap, visibleAnnotations } from '../fields'
 import { useObjectEvents } from '../useObjectEvents'
 import { Collapsible } from './Collapsible'
 import { ContainerSection } from './ContainerSection'
+import { PodResourcesSection } from './PodResourcesSection'
 import { Chip, KeyValueChips, Prop, PropertiesTable } from './PropertiesTable'
 import { count, nodeAffinityRules, toleration } from './podFormat'
 import type { OverviewProps } from './registry'
@@ -109,7 +108,7 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
       <MetricsSlot cluster={objRef.cluster} namespace={namespace} name={str(meta.name) || objRef.name} />
 
       <Section title="Resources">
-        <ResourcesCard summary={podResources(spec)} mode="pod" />
+        <PodResourcesSection objRef={objRef} resourceVersion={str(meta.resourceVersion)} />
         <p className="text-[11px] text-muted-foreground">Pod totals; each container's requests and limits are listed below.</p>
       </Section>
 

@@ -163,6 +163,40 @@ func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 	return nil, apierr.New(apierr.Unreachable, "timed out waiting for %s cache to sync", k.GVR.Resource)
 }
 
+// Peek returns a copy of the object named key ("ns/name", or "name" for a
+// cluster-scoped kind) from an informer that is already running and synced
+// for k, or for k's whole cluster (Namespace ""). It never starts an
+// informer and never contacts the cluster; ok is false when no synced
+// informer holds the object.
+func (m *Manager) Peek(k Key, key string) (obj any, ok bool) {
+	keys := []Key{k}
+	if k.Namespace != "" {
+		keys = append(keys, Key{Cluster: k.Cluster, GVR: k.GVR})
+	}
+	m.mu.Lock()
+	var found []*entry
+	for _, kk := range keys {
+		if e, has := m.entries[kk]; has {
+			found = append(found, e)
+		}
+	}
+	m.mu.Unlock()
+	for _, e := range found {
+		if !e.inf.HasSynced() {
+			continue
+		}
+		o, exists, err := e.inf.GetStore().GetByKey(key)
+		if err != nil || !exists {
+			continue
+		}
+		if ro, isObj := o.(runtime.Object); isObj {
+			return ro.DeepCopyObject(), true
+		}
+		return o, true
+	}
+	return nil, false
+}
+
 // waitSynced blocks until e has synced, ctx ends or e is stopped.
 func waitSynced(ctx context.Context, e *entry) bool {
 	if e.inf.HasSynced() {

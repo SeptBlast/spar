@@ -30,6 +30,7 @@ async function renderPod(handlers: MemoryHandlers = {}, object: Record<string, u
       ListResourceTypes: async () => TYPES,
       Events: async () => [],
       PodMetrics: async () => ({ [`${POD_NS}/${POD_NAME}`]: { cpu: '250m', memory: '1024Mi' } }),
+      PodResources: async () => ({ lines: [] }),
       ...handlers,
     },
   )

@@ -244,6 +244,10 @@ export interface ResourceLine {
   requested: string
   limits: string
   requestedFraction: number
+  /** "slices" for MIG profiles; absent otherwise. */
+  unit?: string
+  /** Pod lines: some container sets no limit, so `limits` is empty. */
+  limitUnbounded?: boolean
 }
 
 /** core.ResourceSummary */
@@ -305,6 +309,8 @@ export interface ApiMethods {
   SessionResize(id: string, cols: number, rows: number): Promise<void>
   CloseSession(id: string): Promise<void>
   NodeResources(ref: ObjectRef): Promise<ResourceSummary>
+  /** Effective pod requests and limits (scheduler rule + overhead). */
+  PodResources(ref: ObjectRef): Promise<ResourceSummary>
   ClusterSummary(clusterID: string): Promise<ClusterSummary>
   /** Keyed "namespace/name"; not_found when metrics-server is not installed. */
   PodMetrics(clusterID: string, namespaces: string[]): Promise<Record<string, Usage> | null>
@@ -334,6 +340,7 @@ export const API_METHODS = [
   'SessionResize',
   'CloseSession',
   'NodeResources',
+  'PodResources',
   'ClusterSummary',
   'PodMetrics',
   'Debug',

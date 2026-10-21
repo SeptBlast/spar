@@ -83,7 +83,10 @@ function objectHandlers(t: () => MemoryTransport, over: MemoryHandlers = {}, rv 
   }
 }
 
-async function open(handlers: (t: () => MemoryTransport) => MemoryHandlers, opts: { readOnly?: boolean; production?: boolean } = {}) {
+async function open(
+  handlers: (t: () => MemoryTransport) => MemoryHandlers,
+  opts: { readOnly?: boolean; production?: boolean } = {},
+) {
   let t!: MemoryTransport
   const r = await renderWithSpar(<DetailPanel paneId="pane-1" />, {
     ListClusters: async () => [
@@ -309,6 +312,11 @@ describe('DetailPanel', () => {
   })
 })
 
+/** A visibility round-trip: a usable key would re-fetch on becoming visible. */
+function hiddenToggle() {
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
 const NODES = { group: '', version: 'v1', resource: 'nodes' }
 const NODE: ObjectRef = { cluster: 'c1', gvr: NODES, namespace: '', name: 'l40s-1' }
 const NODE_SUMMARY = {
@@ -336,7 +344,7 @@ describe('DetailPanel nodes', () => {
     const r = await open((t) => objectHandlers(t, { NodeResources: async () => NODE_SUMMARY }))
     act(() => usePanes.getState().update('pane-1', { gvr: NODES, selection: NODE }))
     const card = await screen.findByRole('region', { name: 'Resources' })
-    expect(within(card).getByText('GPU (nvidia.com/gpu)')).toBeInTheDocument()
+    expect(await within(card).findByText('GPU (nvidia.com/gpu)')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'L40S (Ada Lovelace) accelerator' })).toBeInTheDocument()
     expect(r.t.calls.filter((c) => c[0] === 'NodeResources')).toEqual([['NodeResources', NODE]])
   })
@@ -349,10 +357,27 @@ describe('DetailPanel nodes', () => {
     expect(r.t.calls.some((c) => c[0] === 'NodeResources')).toBe(false)
   })
 
-  it('a Pod shows its total requests and limits in a Resources card', async () => {
-    await open((t) => objectHandlers(t))
+  it('a Pod shows its total requests and limits from PodResources', async () => {
+    const lines = [{ name: 'cpu', capacity: '', allocatable: '', requested: '250m', limits: '', requestedFraction: 0, limitUnbounded: true }]
+    const r = await open((t) => objectHandlers(t, { PodResources: async () => ({ lines }) }))
     const card = await screen.findByRole('region', { name: 'Resources' })
-    expect(within(card).getByText('CPU')).toBeInTheDocument()
+    expect(await within(card).findByText('250m')).toBeInTheDocument()
+    const calls = r.t.calls.filter((c) => c[0] === 'PodResources')
+    expect(calls[0]).toEqual(['PodResources', POD])
+  })
+
+  it('stops calling PodResources once the cluster is not usable', async () => {
+    const r = await open((t) => objectHandlers(t, { PodResources: async () => ({ lines: [] }) }))
+    await screen.findByRole('region', { name: 'Resources' })
+    await waitFor(() => expect(r.t.calls.filter((c) => c[0] === 'PodResources')).toHaveLength(1))
+    act(() => r.clusters.setState({ liveClusters: [] }))
+    // The object subscription is gated too: the pod overview drops back to loading.
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Resources' })).toBeNull())
+    act(() => {
+      hiddenToggle()
+    })
+    await act(async () => {})
+    expect(r.t.calls.filter((c) => c[0] === 'PodResources')).toHaveLength(1)
   })
 })
 

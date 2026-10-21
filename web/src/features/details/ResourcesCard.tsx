@@ -73,20 +73,27 @@ export function ResourcesCard({ summary, mode = 'node' }: ResourcesCardProps) {
       <tbody>
         {lines.map((l) => {
           const label = resourceLabel(l.name)
-          const mig = l.name.startsWith(MIG_PREFIX)
+          const unit = l.unit || (l.name.startsWith(MIG_PREFIX) ? 'slices' : '')
           const fmt = (q: string) => formatQuantity(l.name, q)
           const values = node ? [l.capacity, l.allocatable, l.requested, l.limits] : [l.requested, l.limits]
           return (
             <tr key={l.name} data-testid="resource-line" className="border-b border-border/50">
               <td className="py-1 pr-2">
                 <span className={cn(l.name.includes('/') && 'font-semibold')}>{label}</span>
-                {mig && <span className="ml-1 text-muted-foreground">slices</span>}
+                {unit && <span className="ml-1 text-muted-foreground">{unit}</span>}
               </td>
-              {values.map((v, i) => (
-                <td key={i} className="py-1 pr-2 text-right tabular-nums">
-                  {fmt(v)}
-                </td>
-              ))}
+              {values.map((v, i) => {
+                const unbounded = l.limitUnbounded && i === values.length - 1
+                return (
+                  <td
+                    key={i}
+                    className="py-1 pr-2 text-right tabular-nums"
+                    title={unbounded ? 'Unbounded: a container sets no limit' : undefined}
+                  >
+                    {unbounded ? '—' : fmt(v)}
+                  </td>
+                )
+              })}
               {node && (
                 <td className="py-1">
                   <UsageBar fraction={l.requestedFraction} label={label} />

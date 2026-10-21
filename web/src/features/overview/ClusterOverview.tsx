@@ -96,15 +96,18 @@ function GpuTile({ rows }: { rows: GPUInventoryRow[] }) {
   )
 }
 
-const INVENTORY_HEADERS = ['Family', 'Product', 'Unit', 'Nodes', 'GPUs', 'Allocatable', 'Requested', 'Free', 'NotReady', 'Cordoned']
+/** Inventory headers; MIG tables name their unit so position or colour is never the only cue. */
+function inventoryHeaders(mig: boolean): string[] {
+  const u = (h: string) => (mig ? `${h} (slices)` : h)
+  return ['Family', 'Product', 'Unit', 'Nodes', 'GPUs', u('Allocatable'), u('Requested'), u('Free'), 'NotReady', 'Cordoned']
+}
 
-function Inventory({ rows }: { rows: GPUInventoryRow[] }) {
-  if (rows.length === 0) return <p className="text-xs text-muted-foreground">No accelerator nodes in this cluster.</p>
+function Inventory({ rows, mig }: { rows: GPUInventoryRow[]; mig: boolean }) {
   return (
-    <table aria-label="GPU inventory" className="w-full text-xs">
+    <table aria-label={mig ? 'MIG inventory' : 'GPU inventory'} className="w-full text-xs">
       <thead>
         <tr className="border-b text-left text-muted-foreground">
-          {INVENTORY_HEADERS.map((h, i) => (
+          {inventoryHeaders(mig).map((h, i) => (
             <th key={h} className={cn('py-1 pr-3 font-medium', i > 2 && 'text-right')}>
               {h}
             </th>
@@ -171,8 +174,15 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
   const gpuRows = summary.data?.gpus ?? []
   const totals = summary.data?.totals ?? []
   const total = (name: string) => totals.find((l) => l.name === name)
+  const wholeRows = gpuRows.filter((r) => r.unit !== 'mig-slice')
+  const migRows = gpuRows.filter((r) => r.unit === 'mig-slice')
   const gpuNotReady = gpuRows.reduce((n, r) => n + r.notReady, 0)
   const gpuCordoned = gpuRows.reduce((n, r) => n + r.cordoned, 0)
+  // The live node list is newer than the last summary: once it has loaded,
+  // it alone decides; until then the summary's GPU-node counts stand in.
+  const live = !loading && !nodesError
+  const notReady = live ? health.notReady : gpuNotReady
+  const cordoned = live ? health.cordoned : gpuCordoned
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
@@ -186,13 +196,13 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
         </span>
         <Pill
           testId="pill-notready"
-          count={loading ? gpuNotReady : Math.max(health.notReady, gpuNotReady)}
+          count={notReady}
           label="NotReady"
           title={`Nodes that are not Ready (${gpuNotReady} with accelerators)`}
         />
         <Pill
           testId="pill-cordoned"
-          count={loading ? gpuCordoned : Math.max(health.cordoned, gpuCordoned)}
+          count={cordoned}
           label="Cordoned"
           title={`Cordoned nodes (${gpuCordoned} with accelerators)`}
         />
@@ -228,7 +238,14 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
 
           <section aria-label="GPU inventory" className="grid gap-2">
             <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">GPU inventory</h3>
-            <Inventory rows={gpuRows} />
+            {gpuRows.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No accelerator nodes in this cluster.</p>
+            ) : (
+              <>
+                {wholeRows.length > 0 && <Inventory rows={wholeRows} mig={false} />}
+                {migRows.length > 0 && <Inventory rows={migRows} mig />}
+              </>
+            )}
           </section>
 
           <section aria-label="Totals" className="grid gap-2">

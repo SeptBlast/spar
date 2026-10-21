@@ -1,7 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ResourceLine, ResourceSummary } from '@/transport/types'
-import { podResources } from './podResources'
 import { ResourcesCard } from './ResourcesCard'
 
 const line = (name: string, capacity: string, allocatable: string, requested: string, limits: string, f: number): ResourceLine => ({
@@ -95,23 +94,27 @@ describe('ResourcesCard', () => {
     expect(screen.getByText('No resources reported.')).toBeInTheDocument()
   })
 
-  it('pod mode shows requests and limits only, accelerators after ephemeral storage', () => {
-    const spec = {
-      initContainers: [{ name: 'init', resources: { requests: { cpu: '3' } } }],
-      containers: [
-        { name: 'a', resources: { requests: { cpu: '500m', memory: '1Gi', 'nvidia.com/gpu': '1' }, limits: { 'nvidia.com/gpu': '1', memory: '2Gi' } } },
-        { name: 'b', resources: { requests: { cpu: '1500m', memory: '512Mi', 'nvidia.com/gpu': '1', 'ephemeral-storage': '10Gi' }, limits: { 'nvidia.com/gpu': '1' } } },
+  it('pod mode renders the server lines: Requested and Limits only, "—" for an unbounded limit', () => {
+    const summary: ResourceSummary = {
+      lines: [
+        line('cpu', '', '', '3', '', 0),
+        line('memory', '', '', '1536Mi', '2Gi', 0),
+        line('ephemeral-storage', '', '', '', '', 0),
+        line('nvidia.com/gpu', '', '', '2', '2', 0),
+        { ...line('nvidia.com/mig-1g.10gb', '', '', '2', '2', 0), unit: 'slices' },
       ],
     }
-    render(<ResourcesCard summary={podResources(spec)} mode="pod" />)
+    summary.lines![0].limitUnbounded = true
+    summary.lines![2].limitUnbounded = true
+    render(<ResourcesCard summary={summary} mode="pod" />)
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Resource', 'Requested', 'Limits'])
-    expect(names()).toEqual(['CPU', 'Memory', 'Ephemeral storage', 'GPU (nvidia.com/gpu)'])
     const cells = (i: number) => within(screen.getAllByTestId('resource-line')[i]).getAllByRole('cell').map((c) => c.textContent)
-    // The init container's 3 cores beat the 2-core sum (scheduler rule).
     expect(cells(0)).toEqual(['CPU', '3', '—'])
+    expect(screen.getAllByTestId('resource-line')[0].querySelectorAll('td')[2]).toHaveAttribute('title', 'Unbounded: a container sets no limit')
     expect(cells(1)).toEqual(['Memory', '1.5Gi', '2Gi'])
-    expect(cells(2)).toEqual(['Ephemeral storage', '10Gi', '—'])
+    expect(cells(2)).toEqual(['Ephemeral storage', '—', '—'])
     expect(cells(3)).toEqual(['GPU (nvidia.com/gpu)', '2', '2'])
+    expect(cells(4)).toEqual(['MIG 1g.10gb (nvidia.com/mig-1g.10gb)slices', '2', '2'])
     expect(screen.queryByRole('progressbar')).toBeNull()
   })
 })

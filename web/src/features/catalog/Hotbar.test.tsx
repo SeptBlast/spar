@@ -50,9 +50,10 @@ describe('Hotbar', () => {
 
   it('a slot tooltip shows GPU totals per family from the last ClusterSummary only', async () => {
     const gpuRow = { vendor: 'nvidia', family: 'Hopper', product: '', mig: false, unit: 'gpu', nodes: 2, gpus: 16, allocatable: 16, requested: 0, free: 16, notReady: 0, cordoned: 0 }
-    useSummaryCache.setState({ byCluster: { alpha: { totals: [], gpus: [gpuRow] } } })
-    const { t } = await setup(['alpha', 'beta'])
-    expect(screen.getByTestId('hotbar-alpha').getAttribute('title')).toContain('\nGPUs: Hopper 16\n')
+    const { t, store } = await setup(['alpha', 'beta'])
+    act(() => store.setState({ clusters: [{ ...info('alpha'), state: 'ready' }, info('beta'), info('gamma')], liveClusters: ['alpha'] }))
+    act(() => useSummaryCache.getState().set('alpha', { totals: [], gpus: [gpuRow] }, new Date(2026, 9, 21, 9, 5)))
+    expect(screen.getByTestId('hotbar-alpha').getAttribute('title')).toContain('\nGPUs: Hopper 16 (as of 09:05)\n')
     expect(screen.getByTestId('hotbar-beta').getAttribute('title')).not.toContain('GPUs:')
     expect(t.calls.some((c) => c[0] === 'ClusterSummary')).toBe(false)
     useSummaryCache.setState({ byCluster: {} })

@@ -113,8 +113,11 @@ export function displayFamily(family: string): string {
   return family.startsWith('Unknown') ? 'Unknown' : family
 }
 
-/** acceleratorLabel is `"<product> (<family>) accelerator"`; the vendor stands in for a missing product. */
-export function acceleratorLabel(a: Pick<Accelerator, 'vendor' | 'family' | 'product'>): string {
+/**
+ * acceleratorLabel is `"<product> (<family>) accelerator"`, with `MIG`
+ * before `accelerator` on MIG nodes; the vendor stands in for a missing product.
+ */
+export function acceleratorLabel(a: Pick<Accelerator, 'vendor' | 'family' | 'product'> & { mig?: boolean }): string {
   const product = shortProduct(a.product) || vendorName(a.vendor)
-  return `${product} (${displayFamily(a.family)}) accelerator`
+  return `${product} (${displayFamily(a.family)})${a.mig ? ' MIG' : ''} accelerator`
 }

@@ -320,16 +320,34 @@ describe('ClusterTree', () => {
         notReady: 0,
         cordoned: 0,
       })
-      useSummaryCache.getState().set('alpha', {
-        totals: [],
-        gpus: [row('Ada Lovelace', 24), row('Hopper', 8), row('Hopper', 2, true)],
-      })
-      const { t } = await setup([info('alpha', 'ready'), info('beta', 'ready')])
+      const { t, store } = await setup([info('alpha', 'ready'), info('beta', 'ready')])
+      act(() => store.setState({ liveClusters: ['alpha', 'beta'] }))
+      act(() =>
+        useSummaryCache.getState().set('alpha', {
+          totals: [],
+          gpus: [row('Ada Lovelace', 24), row('Hopper', 8), row('Hopper', 2, true)],
+        }),
+      )
       const tip = (id: string) =>
         [...screen.getByTestId(`cluster-${id}`).querySelectorAll('[title]')].map((e) => e.getAttribute('title')).join('\n')
-      expect(tip('alpha')).toContain('GPUs: Ada Lovelace 24 · Hopper 10')
+      expect(tip('alpha')).toMatch(/GPUs: Ada Lovelace 24 · Hopper 10 \(as of \d\d:\d\d\)/)
       expect(tip('beta')).not.toContain('GPUs:')
       expect(t.calls.some((c) => c[0] === 'ClusterSummary')).toBe(false)
+    })
+
+    it('drops a cluster summary when the cluster leaves the live set or its credentials expire', async () => {
+      const sum = { totals: [], gpus: [] }
+      const { t, store } = await setup([info('alpha', 'ready'), info('beta', 'ready')])
+      act(() => store.setState({ liveClusters: ['alpha', 'beta'] }))
+      act(() => {
+        useSummaryCache.getState().set('alpha', sum)
+        useSummaryCache.getState().set('beta', sum)
+      })
+      act(() => store.getState().dropLive('alpha'))
+      expect(useSummaryCache.getState().byCluster.alpha).toBeUndefined()
+      expect(useSummaryCache.getState().byCluster.beta).toBeDefined()
+      act(() => t.emit({ type: 'cluster-state', cluster: info('beta', 'auth_expired') }))
+      await waitFor(() => expect(useSummaryCache.getState().byCluster.beta).toBeUndefined())
     })
   })
 })

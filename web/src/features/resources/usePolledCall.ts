@@ -14,7 +14,8 @@ export interface Polled<T> {
 }
 
 /**
- * usePolledCall calls `fetch(key)` now and then every `intervalMs` while
+ * usePolledCall calls `fetch(key)` now and then every `intervalMs` (0: no
+ * timer, only on key change, becoming visible or refresh()) while
  * `key` is non-null and the window is visible (the pattern of
  * useNamespaceMetrics). Pass a null key for a cluster that is not usable:
  * nothing is called and nothing connects. Calls never overlap: the next one
@@ -58,7 +59,7 @@ export function usePolledCall<T>(key: string | null, fetch: (key: string) => Pro
         setBusy(false)
         if (active) {
           setState((s) => ({ key, ...apply(s.key === key ? s.data : null) }))
-          timer = setTimeout(poll, intervalMs)
+          if (intervalMs > 0) timer = setTimeout(poll, intervalMs)
         }
         if (queued.current && pollNow.current) {
           queued.current = false

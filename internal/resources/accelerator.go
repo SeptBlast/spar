@@ -332,22 +332,39 @@ func nodeGPUsText(u *unstructured.Unstructured) string {
 	return out
 }
 
-// podGPUsText is the Pod GPUs column: accelerator requests summed over
-// containers, or the largest single init container if that is more (the
-// scheduler's rule). A missing request falls back to the limit.
+// podGPUsText is the Pod GPUs column: whole accelerators, then MIG slices
+// as a suffix ("1 + 2 MIG", "3 MIG"), each by the scheduler's rule (see
+// podAccelerators). A missing request falls back to the limit.
 func podGPUsText(u *unstructured.Unstructured) string {
+	whole := podAccelerators(u, false)
+	mig := podAccelerators(u, true)
+	switch {
+	case mig == 0 && whole == 0:
+		return ""
+	case mig == 0:
+		return strconv.FormatInt(whole, 10)
+	case whole == 0:
+		return strconv.FormatInt(mig, 10) + " MIG"
+	}
+	return fmt.Sprintf("%d + %d MIG", whole, mig)
+}
+
+// podAccelerators sums accelerator requests (MIG slices only, or every other
+// accelerator) over containers, or the largest single init container if
+// that is more (the scheduler's rule).
+func podAccelerators(u *unstructured.Unstructured, mig bool) int64 {
 	containers, _, _ := unstructured.NestedSlice(u.Object, "spec", "containers")
 	inits, _, _ := unstructured.NestedSlice(u.Object, "spec", "initContainers")
 	var regular, sidecars, peak int64
 	for _, c := range containers {
 		cm, _ := c.(map[string]any)
-		regular += containerAccelerators(cm)
+		regular += containerAccelerators(cm, mig)
 	}
 	// Scheduler rule: max(regular + all sidecars, each regular init + the
 	// sidecars declared before it).
 	for _, c := range inits {
 		cm, _ := c.(map[string]any)
-		n := containerAccelerators(cm)
+		n := containerAccelerators(cm, mig)
 		if rp, _ := cm["restartPolicy"].(string); rp == "Always" {
 			sidecars += n
 		} else if n+sidecars > peak {
@@ -358,20 +375,17 @@ func podGPUsText(u *unstructured.Unstructured) string {
 	if peak > total {
 		total = peak
 	}
-	if total == 0 {
-		return ""
-	}
-	return strconv.FormatInt(total, 10)
+	return total
 }
 
-func containerAccelerators(c map[string]any) int64 {
+func containerAccelerators(c map[string]any, mig bool) int64 {
 	reqs, _, _ := unstructured.NestedMap(c, "resources", "requests")
 	lims, _, _ := unstructured.NestedMap(c, "resources", "limits")
 	var n int64
 	seen := map[string]bool{}
 	for _, m := range []map[string]any{reqs, lims} {
 		for name, v := range m {
-			if seen[name] || !IsAccelerator(name) {
+			if seen[name] || !IsAccelerator(name) || strings.HasPrefix(name, migPrefix) != mig {
 				continue
 			}
 			seen[name] = true

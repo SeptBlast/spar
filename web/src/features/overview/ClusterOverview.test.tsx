@@ -98,7 +98,21 @@ describe('ClusterOverview', () => {
       '1',
       '1',
     ])
-    expect(within(rows[1]).getAllByRole('cell')[2].textContent).toBe('MIG slices')
+    expect(rows).toHaveLength(1)
+    const migTable = screen.getByRole('table', { name: 'MIG inventory' })
+    expect(within(migTable).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      'Family',
+      'Product',
+      'Unit',
+      'Nodes',
+      'GPUs',
+      'Allocatable (slices)',
+      'Requested (slices)',
+      'Free (slices)',
+      'NotReady',
+      'Cordoned',
+    ])
+    expect(within(within(migTable).getByTestId('inventory-row')).getAllByRole('cell')[2].textContent).toBe('MIG slices')
     expect(screen.getByTestId('pill-notready')).toHaveTextContent('1 NotReady')
     expect(screen.getByTestId('pill-cordoned')).toHaveTextContent('1 Cordoned')
     for (const name of ['CPU', 'Memory', 'Ephemeral storage', 'GPUs']) {
@@ -106,7 +120,7 @@ describe('ClusterOverview', () => {
     }
     expect(within(screen.getByRole('group', { name: 'GPUs' })).getByTestId('tile-value')).toHaveTextContent('26')
     expect(summaryCalls(t.calls)).toEqual([['ClusterSummary', 'c1']])
-    expect(useSummaryCache.getState().byCluster.c1).toEqual(SUMMARY)
+    expect(useSummaryCache.getState().byCluster.c1?.summary).toEqual(SUMMARY)
   })
 
   it('refreshes every 30s while visible, pauses while hidden, and on demand without overlapping', async () => {
@@ -180,6 +194,32 @@ describe('ClusterOverview', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('boom')
     expect(screen.getByRole('table', { name: 'GPU inventory' })).toBeInTheDocument()
+  })
+
+  it('uses only the live node counts once the nodes subscription has loaded', async () => {
+    const cols = [
+      { name: 'Name', type: 'string' },
+      { name: 'Status', type: 'string' },
+    ]
+    const node = (name: string, status: string) => ({
+      key: `c1/${name}`, uid: name, cluster: 'c1', namespace: '', name, resourceVersion: '1',
+      cells: [status], status: 'ok', createdAt: '2026-10-20T00:00:00Z', labels: {},
+    })
+    const r = await renderWithSpar(<ClusterOverview paneId="pane-1" />, {
+      ClusterSummary: async () => SUMMARY,
+      Subscribe: async () => {
+        setTimeout(() =>
+          r.t.emit({ type: 'snapshot', subId: 'sub-n', columns: cols, rows: [node('a', 'Ready'), node('b', 'Ready')] }),
+        )
+        return 'sub-n'
+      },
+    })
+    act(() => usePanes.getState().update('pane-1', { cluster: 'c1', view: 'overview' }))
+    await waitFor(() => expect(screen.getByTestId('overview-node-count')).toHaveTextContent('2'))
+    await screen.findByRole('table', { name: 'GPU inventory' })
+    // The summary reports a NotReady GPU node, but the live list (newer) has none.
+    expect(screen.getByTestId('pill-notready')).toHaveTextContent('0 NotReady')
+    expect(screen.getByTestId('pill-cordoned')).toHaveTextContent('0 Cordoned')
   })
 
   it('says so when the cluster has no accelerators', async () => {

@@ -57,6 +57,8 @@ describe('AcceleratorIcon', () => {
     expect(root).toHaveAttribute('data-vendor', 'nvidia')
     expect(root.style.color).toBe('var(--accel-nvidia)')
     expect(screen.getByTestId('mig-mark')).toHaveTextContent('MIG')
+    expect(screen.getByTestId('mig-mark')).toHaveAttribute('aria-hidden', 'true')
+    expect(root).toHaveAccessibleName('H100 80GB (Hopper) MIG accelerator')
     expect(root.querySelector('svg')).toHaveAttribute('width', '20')
   })
 
