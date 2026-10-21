@@ -2,11 +2,11 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-10-21 10:27 IST
+- Last updated: 2026-10-21 11:11 IST
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-20, 24, 27-31 and 28b are done (26 of 33 plan tasks). Task 25 (GPU-first UI) is in progress. Draft PR: https://github.com/SeptBlast/spar/pull/1
+Progress: Tasks 1-20, 24, 25, 27-31 and 28b are done (27 of 33 plan tasks). Task 21 (logs and terminal dock) is in progress. Draft PR: https://github.com/SeptBlast/spar/pull/1
 
 ## 1. Status
 
@@ -36,7 +36,7 @@ Progress: Tasks 1-20, 24, 27-31 and 28b are done (26 of 33 plan tasks). Task 25 
 | 22 | Command palette, keyboard, persistence, theme, debug panel | not started | - | - |
 | 23 | kind e2e, Playwright smoke, CI, developer docs | not started | - | - |
 | 24 | Accelerator model, GPU columns, resource summaries (backend) | done | daa1c69, b5a2621, 97e9524 | 2 fix rounds (MIG units; untrusted family labels; paged pod list; whole-token product matching; scheduler sidecar rule) |
-| 25 | GPU-first UI (icon, resources card, cluster overview) | not started | - | - |
+| 25 | GPU-first UI (icon, resources card, cluster overview) | done | 82a905f, 0fc5849 | 1 fix round (pod totals single-sourced in backend PodResources incl. sidecars, overhead and unbounded limits; MIG labelling; stale summary cache) |
 | 26 | Multiple live contexts (split panes, compare, cross-cluster diff) | not started | - | - |
 | 27 | Cold-sync performance on real clusters | done | a0efbdb | clean. Root cause: WatchList initial sync is uncompressed (48 MB vs 6 MB gzip LIST). prod-01 cold pods 24.6s → 4.3s |
 | 28 | Cluster catalog tree and hotbar | done | 2342fdf, 4b046e8 | 1 fix round (Critical: background retry re-ran SSO credential plugins; implicit connects removed; ⌥⌘1–9 hotbar; keyboard-accessible tree) |

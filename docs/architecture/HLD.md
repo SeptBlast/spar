@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Reflects branch `feat/phase-1-core` at commit `fd77108` (Phase 1 backend Tasks 1–17, 24, 27, 28, 28b and UI Tasks 18–20, 29–31 done) |
+| **Status** | Living document. Reflects branch `feat/phase-1-core` at commit `0fc5849` (Phase 1 backend Tasks 1–17, 24, 27, 28, 28b and UI Tasks 18–20, 29–31 done) |
 | **Date** | 2026-10-21 |
 | **Sources** | [Design spec](../superpowers/specs/2026-10-19-spar-design.md), [ADRs](../adr/README.md), [Phase 1 plan](../superpowers/plans/2026-10-20-phase-1-core-desktop.md), [Phase 1 build log](../progress/phase-1.md), `internal/*`, `web/src/**`, `cmd/spar`, `test/*` |
 | **Interactive version** | [hld.html](hld.html) (standalone page with the main diagrams) |
@@ -14,7 +14,7 @@ Every diagram uses the same classes:
 | Class | Meaning |
 |---|---|
 | **BUILT** | Code exists on the branch today and is covered by tests: Go under `internal/`, `cmd/spar`, `test/`, and the React UI under `web/src/`. |
-| **IN PROGRESS** | Task 25 (GPU-first UI). |
+| **IN PROGRESS** | Task 21 (logs and terminal dock). |
 | **PLANNED** | Specified, not yet written: Phase 1 Tasks 21, 22, 23, 25, 26, 32, 33, and Phases 2–6. |
 | **EXTERNAL** | Systems Spar talks to but does not own. |
 
@@ -162,7 +162,7 @@ flowchart TB
 
 | Container | Responsibility | Status |
 |---|---|---|
-| React UI (`web/`) | React 19, TypeScript 7, Vite 8, TanStack Table v9 / Virtual, Monaco (bundled), zustand, Tailwind 4 + shadcn/ui (Radix). Picks its transport at boot (`defaultTransport`): Wails bindings inside the webview, an empty in-memory transport in a plain browser. xterm.js arrives with the dock (Task 21). | BUILT (Tasks 18–20, 29–31); Task 25 IN PROGRESS; Tasks 21, 22, 26, 32, 33 PLANNED |
+| React UI (`web/`) | React 19, TypeScript 7, Vite 8, TanStack Table v9 / Virtual, Monaco (bundled), zustand, Tailwind 4 + shadcn/ui (Radix). Picks its transport at boot (`defaultTransport`): Wails bindings inside the webview, an empty in-memory transport in a plain browser. xterm.js arrives with the dock (Task 21). | BUILT (Tasks 18–20, 25, 29–31); Task 21 IN PROGRESS; Tasks 22, 26, 32, 33 PLANNED |
 | `cmd/spar` | Wails v2 desktop entry point. Embeds `web/dist`, calls `wailsapp.CoreBootstrap`, bundle id `dev.spar.Spar`. | BUILT (Task 18) |
 | Wails adapter (`internal/transport/wails`) | `App` exposes one method per `core.API` method (a parity test checks this). Recovers panics at the boundary, turns errors into the JSON of `apierr.Error`, pushes events as `runtime.EventsEmit(ctx, "spar:event", ev)`, drops emits after shutdown. | BUILT (Task 18) |
 | WS adapter (`internal/transport/ws`, `cmd/spar-server`) | JSON-RPC over WebSocket, HTTP for OIDC callbacks, static assets and `/pf/{id}/`. | PLANNED (Phase 5) |
