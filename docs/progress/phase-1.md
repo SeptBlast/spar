@@ -2,11 +2,11 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-10-21 01:34 IST
+- Last updated: 2026-10-21 10:27 IST
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-20, 24, 27-30 and 28b are done (25 of 33 plan tasks). Task 31 (rich Pod detail) is in progress. A preview build runs as "Spar Preview" and is rebuilt after each task. Draft PR: https://github.com/SeptBlast/spar/pull/1
+Progress: Tasks 1-20, 24, 27-31 and 28b are done (26 of 33 plan tasks). Task 25 (GPU-first UI) is in progress. Draft PR: https://github.com/SeptBlast/spar/pull/1
 
 ## 1. Status
 
@@ -42,7 +42,7 @@ Progress: Tasks 1-20, 24, 27-30 and 28b are done (25 of 33 plan tasks). Task 31 
 | 28 | Cluster catalog tree and hotbar | done | 2342fdf, 4b046e8 | 1 fix round (Critical: background retry re-ran SSO credential plugins; implicit connects removed; ⌥⌘1–9 hotbar; keyboard-accessible tree) |
 | 29 | Per-cluster navigation tree (incl. Applications, Device Resources) | done | 6ff8d0b, 825d04d | 1 fix round (panes follow explicit activations only; incremental Applications grouping; discovery retry) |
 | 30 | Pod table: container circles, QoS, links, metrics-server usage | done | f59f572, 4c0ee7b | 1 fix round (waiting state, live not-ready warning, evicted warning, guarded metrics polling) |
-| 31 | Rich Pod detail | not started | - | - |
+| 31 | Rich Pod detail | done | 18d6700, fd77108 | 1 fix round (fixture coverage for sidecars and probes; safe clipboard and quoting; accelerator list sync test) |
 | 32 | Resizable columns, detail panel, dock | not started | - | - |
 | 33 | Settings and in-app kubeconfig editing | not started | - | - |
 

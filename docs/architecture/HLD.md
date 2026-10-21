@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Reflects branch `feat/phase-1-core` at commit `18d6700` (Phase 1 backend Tasks 1–17, 24, 27, 28, 28b and UI Tasks 18–20, 29, 30 done; Task 31 in progress) |
+| **Status** | Living document. Reflects branch `feat/phase-1-core` at commit `fd77108` (Phase 1 backend Tasks 1–17, 24, 27, 28, 28b and UI Tasks 18–20, 29–31 done) |
 | **Date** | 2026-10-21 |
 | **Sources** | [Design spec](../superpowers/specs/2026-10-19-spar-design.md), [ADRs](../adr/README.md), [Phase 1 plan](../superpowers/plans/2026-10-20-phase-1-core-desktop.md), [Phase 1 build log](../progress/phase-1.md), `internal/*`, `web/src/**`, `cmd/spar`, `test/*` |
 | **Interactive version** | [hld.html](hld.html) (standalone page with the main diagrams) |
@@ -14,7 +14,7 @@ Every diagram uses the same classes:
 | Class | Meaning |
 |---|---|
 | **BUILT** | Code exists on the branch today and is covered by tests: Go under `internal/`, `cmd/spar`, `test/`, and the React UI under `web/src/`. |
-| **IN PROGRESS** | Task 31 (rich Pod detail). Code is being written and reviewed; it is not yet signed off. |
+| **IN PROGRESS** | Task 25 (GPU-first UI). |
 | **PLANNED** | Specified, not yet written: Phase 1 Tasks 21, 22, 23, 25, 26, 32, 33, and Phases 2–6. |
 | **EXTERNAL** | Systems Spar talks to but does not own. |
 
@@ -162,7 +162,7 @@ flowchart TB
 
 | Container | Responsibility | Status |
 |---|---|---|
-| React UI (`web/`) | React 19, TypeScript 7, Vite 8, TanStack Table v9 / Virtual, Monaco (bundled), zustand, Tailwind 4 + shadcn/ui (Radix). Picks its transport at boot (`defaultTransport`): Wails bindings inside the webview, an empty in-memory transport in a plain browser. xterm.js arrives with the dock (Task 21). | BUILT (Tasks 18–20, 29, 30); Task 31 IN PROGRESS; Tasks 21, 22, 25, 26, 32, 33 PLANNED |
+| React UI (`web/`) | React 19, TypeScript 7, Vite 8, TanStack Table v9 / Virtual, Monaco (bundled), zustand, Tailwind 4 + shadcn/ui (Radix). Picks its transport at boot (`defaultTransport`): Wails bindings inside the webview, an empty in-memory transport in a plain browser. xterm.js arrives with the dock (Task 21). | BUILT (Tasks 18–20, 29–31); Task 25 IN PROGRESS; Tasks 21, 22, 26, 32, 33 PLANNED |
 | `cmd/spar` | Wails v2 desktop entry point. Embeds `web/dist`, calls `wailsapp.CoreBootstrap`, bundle id `dev.spar.Spar`. | BUILT (Task 18) |
 | Wails adapter (`internal/transport/wails`) | `App` exposes one method per `core.API` method (a parity test checks this). Recovers panics at the boundary, turns errors into the JSON of `apierr.Error`, pushes events as `runtime.EventsEmit(ctx, "spar:event", ev)`, drops emits after shutdown. | BUILT (Task 18) |
 | WS adapter (`internal/transport/ws`, `cmd/spar-server`) | JSON-RPC over WebSocket, HTTP for OIDC callbacks, static assets and `/pf/{id}/`. | PLANNED (Phase 5) |
@@ -633,7 +633,7 @@ flowchart TB
     subgraph det["features/details, editor, actions"]
         dp["DetailPanel<br/>Overview, YAML, Events tabs"]
         reg["overviews/registry<br/>overviewFor(ref)"]
-        podov["PodOverview<br/>Task 31, in progress"]
+        podov["PodOverview<br/>Task 31"]
         yaml["YamlEditor + ConflictDialog<br/>lazy Monaco chunk"]
         del["ConfirmDeleteDialog,<br/>GuardedButton, useClusterGuards"]
     end
@@ -717,7 +717,7 @@ flowchart TB
 - `DetailPanel` has **Overview | YAML | Events** tabs. It holds an object subscription (`useObjectSubscription`) and renders `overviewFor(ref)` from `overviews/registry.ts` (keyed `<group>/<resource>`), falling back to the generic Overview (metadata, labels, annotations, owners, conditions).
 - **YAML tab:** `YamlEditor` is a `React.lazy` chunk (main bundle 3.26 MB → 499 kB in Task 20). Secrets load masked; **Reveal** re-fetches with `revealSecret` after a confirm click. Save calls `Apply` with the loaded RV; a `conflict` opens `ConflictDialog` (yours vs theirs, reload or re-apply).
 - **Delete:** `ConfirmDeleteDialog` with type-the-name on production; `GuardedButton` and `useClusterGuards` disable mutating actions on read-only clusters.
-- **IN PROGRESS (Task 31):** `PodOverview` registered for `/pods`, with `PropertiesTable`, `VolumesSection` (grouped by type), `ContainerSection` (init and main, status, ports with a disabled **Forward…**, env with `valueFrom` shown as a reference only, mounts, `ProbeChips`, requests and limits incl. accelerators), current usage from `PodMetrics`, and `DetailActions` (Logs, Shell, Edit, Delete, Copy name, Copy kubectl) behind the guards. It also carries Task 20's deferred minors (conflict-on-delete, bulk retry of failures only, re-mask on read-only, last-applied filtering, lazy YAML tab). An implementation commit exists (`18d6700`); review is not complete.
+- **BUILT (Task 31):** `PodOverview` registered for `/pods`, with `PropertiesTable`, `VolumesSection` (grouped by type), `ContainerSection` (init and main, status, ports with a disabled **Forward…**, env with `valueFrom` shown as a reference only, mounts, `ProbeChips`, requests and limits incl. accelerators), current usage from `PodMetrics`, and `DetailActions` (Logs, Shell, Edit, Delete, Copy name, Copy kubectl) behind the guards. It also carries Task 20's deferred minors (conflict-on-delete, bulk retry of failures only, re-mask on read-only, last-applied filtering, lazy YAML tab). Built in `18d6700` and `fd77108`, reviewed.
 
 ### 8.6 Pod table (Task 30, spec §6.5)
 
