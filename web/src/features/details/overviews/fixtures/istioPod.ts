@@ -116,6 +116,16 @@ export function istioPod(): Record<string, unknown> {
           args: ['istio-iptables', '-p', '15001', '-z', '15006', '-u', '1337', '-m', 'REDIRECT', '-i', '*', '-x', '', '-b', '*', '-d', '15090,15021,15020', '--log_output_level=default:info'],
           resources: { requests: { cpu: '10m', memory: '40Mi' }, limits: { cpu: '2', memory: '1Gi' } },
         },
+        {
+          // A native sidecar (restartPolicy: Always) with gRPC and TCP probes.
+          name: 'log-shipper',
+          image: 'fluent/fluent-bit:3.1.9',
+          restartPolicy: 'Always',
+          ports: [{ name: 'forward', containerPort: 24224, protocol: 'TCP' }],
+          readinessProbe: { grpc: { port: 9095, service: 'health' }, periodSeconds: 5 },
+          livenessProbe: { tcpSocket: { port: 24224 }, initialDelaySeconds: 10, failureThreshold: 5 },
+          resources: { requests: { cpu: '50m', memory: '64Mi' } },
+        },
       ],
       containers: [
         {
@@ -187,6 +197,12 @@ export function istioPod(): Record<string, unknown> {
             { name: 'istio-podinfo', mountPath: '/etc/istio/pod' },
           ],
         },
+        {
+          // Freshly added: the kubelet has not reported a status for it yet.
+          name: 'model-warmup',
+          image: 'registry.example.com/ml/warmup:1.0.0',
+          command: ['/warmup'],
+        },
       ],
       volumes: [
         { name: 'workload-socket', emptyDir: {} },
@@ -244,6 +260,14 @@ export function istioPod(): Record<string, unknown> {
           ready: true,
           restartCount: 0,
           state: { terminated: { exitCode: 0, reason: 'Completed', startedAt: '2026-10-12T18:24:41Z', finishedAt: '2026-10-12T18:24:41Z' } },
+        },
+        {
+          name: 'log-shipper',
+          image: 'fluent/fluent-bit:3.1.9',
+          ready: true,
+          started: true,
+          restartCount: 0,
+          state: { running: { startedAt: '2026-10-12T18:24:42Z' } },
         },
       ],
       containerStatuses: [

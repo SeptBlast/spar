@@ -12,6 +12,25 @@ import { kubectlGetCommand } from './podFormat'
 export const LOGS_DOCK_TOOLTIP = 'Logs dock arrives in Task 21'
 export const SHELL_DOCK_TOOLTIP = 'Shell dock arrives in Task 21'
 
+interface WailsClipboard {
+  runtime?: { ClipboardSetText?(text: string): Promise<boolean> }
+}
+
+/**
+ * writeClipboard copies text with the clipboard API, or with the Wails
+ * runtime when the webview has no clipboard API. It rejects (or throws)
+ * when neither is available or the copy is refused.
+ */
+function writeClipboard(text: string): Promise<unknown> {
+  const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+  if (clip?.writeText) return clip.writeText(text)
+  const runtime = (globalThis as unknown as WailsClipboard).runtime
+  if (runtime?.ClipboardSetText) {
+    return runtime.ClipboardSetText(text).then((ok) => (ok === false ? Promise.reject(new Error('clipboard refused')) : ok))
+  }
+  return Promise.reject(new Error('no clipboard'))
+}
+
 interface DetailActionsProps {
   objRef: ObjectRef
   readOnly: boolean
@@ -47,12 +66,14 @@ export function DetailActions({ objRef, readOnly, deleted, onEdit, onDelete, onL
   }, [copied])
 
   const copy = (text: string, what: string) => {
-    const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
-    if (!clip) {
-      setCopied('Copy failed: no clipboard')
-      return
+    let done: Promise<unknown>
+    try {
+      done = writeClipboard(text)
+    } catch (e) {
+      // Some WebKit builds throw synchronously instead of rejecting.
+      done = Promise.reject(e)
     }
-    clip.writeText(text).then(
+    done.then(
       () => setCopied(`Copied ${what}`),
       () => setCopied('Copy failed'),
     )

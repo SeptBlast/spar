@@ -115,14 +115,26 @@ describe('PodOverview', () => {
     expect(usePanes.getState().panes[0].selection).toEqual({ cluster: 'c1', gvr: PVCS, namespace: POD_NS, name: 'model-cache-pvc' })
     act(() => usePanes.getState().back('pane-1'))
 
-    // Init container first, then main and the sidecar, each with a status circle.
-    expect(within(region('Init Containers')).getByRole('region', { name: 'Container istio-init' })).toBeInTheDocument()
+    // Init containers first, then the main ones, each with a status circle.
+    const inits = within(region('Init Containers'))
+      .getAllByRole('region')
+      .map((r) => r.getAttribute('aria-label'))
+    expect(inits).toEqual(['Container istio-init', 'Container log-shipper'])
     const mains = within(region('Containers'))
       .getAllByRole('region')
       .map((r) => r.getAttribute('aria-label'))
-    expect(mains).toEqual(['Container main', 'Container istio-proxy'])
+    expect(mains).toEqual(['Container main', 'Container istio-proxy', 'Container model-warmup'])
     expect(within(container('istio-init')).getByTestId('container-status')).toHaveAttribute('data-color', 'grey')
     expect(within(container('main')).getByTestId('container-status')).toHaveAttribute('data-color', 'green')
+    // A running native sidecar is coloured like a main container, not as initialising.
+    const sidecar = container('log-shipper')
+    expect(within(sidecar).getByTestId('container-status')).toHaveAttribute('data-color', 'green')
+    expect(within(sidecar).getByText('sidecar')).toBeInTheDocument()
+    expect(within(sidecar).getByText(/^Running, ready, started /)).toBeInTheDocument()
+    // A container the kubelet has not reported yet: waiting, amber.
+    const warmup = container('model-warmup')
+    expect(within(warmup).getByTestId('container-status')).toHaveAttribute('data-color', 'amber')
+    expect(within(warmup).getByText('Waiting (not reported yet)')).toBeInTheDocument()
 
     const main = container('main')
     expect(within(main).getByText('registry.example.com/ml/inference-server:2.4.1')).toBeInTheDocument()
@@ -184,6 +196,13 @@ describe('PodOverview', () => {
       'success 1',
       'failure 6',
     ])
+    const sidecar = container('log-shipper')
+    const sidecarChips = (probe: string) =>
+      within(within(sidecar).getByRole('list', { name: `${probe} probe` }))
+        .getAllByRole('listitem')
+        .map((li) => li.textContent)
+    expect(sidecarChips('Readiness')).toEqual(['grpc :9095 health', 'delay 0s', 'timeout 1s', 'period 5s', 'success 1', 'failure 3'])
+    expect(sidecarChips('Liveness')).toEqual(['tcp :24224', 'delay 10s', 'timeout 1s', 'period 10s', 'success 1', 'failure 5'])
     const startup = within(within(main).getByRole('list', { name: 'Startup probe' })).getAllByRole('listitem')
     const full = `exec ${STARTUP_CMD.join(' ')}`
     expect(startup[0].textContent!.length).toBeLessThanOrEqual(81)
@@ -198,7 +217,7 @@ describe('PodOverview', () => {
     expect(within(main).getByText('http: 8080/TCP')).toBeInTheDocument()
     expect(within(main).getByText('metrics: 9090/TCP')).toBeInTheDocument()
     const forwards = screen.getAllByRole('button', { name: /^Forward…/ })
-    expect(forwards).toHaveLength(3)
+    expect(forwards).toHaveLength(4)
     for (const b of forwards) {
       expect(b).toBeDisabled()
       expect(b.closest('[title]')).toHaveAttribute('title', 'Port-forward arrives in Phase 2')

@@ -1,6 +1,7 @@
 /**
  * Accelerator extended-resource names (spec §4.9), mirroring the backend's
  * resources.AcceleratorResources table plus every nvidia.com/mig-<profile>.
+ * internal/resources/accelerator_web_test.go keeps this list in sync.
  */
 export const ACCELERATOR_RESOURCES: readonly string[] = [
   'nvidia.com/gpu',

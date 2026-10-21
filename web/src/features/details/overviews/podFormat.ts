@@ -10,7 +10,8 @@ import { list, num, record, str, strings, type Obj } from '../fields'
 /** Long chip values are cut; the full text is in the title. */
 export const CHIP_MAX = 80
 
-const SAFE_WORD = /^[A-Za-z0-9_./:@=,+%-]+$/
+// A leading '=' is excluded: zsh expands `=cmd` to the command's path.
+const SAFE_WORD = /^[A-Za-z0-9_./:@,+%-][A-Za-z0-9_./:@=,+%-]*$/
 
 /**
  * containerState reads one container's status the way the Pods table's
@@ -209,7 +210,8 @@ export function kubectlGetCommand(ref: ObjectRef, context: string): string {
   const parts = ['kubectl', 'get', type, shellQuote(ref.name)]
   if (ref.namespace) parts.push('-n', shellQuote(ref.namespace))
   parts.push('-o', 'yaml')
-  if (context) parts.push('--context', shellQuote(context))
+  // Always quoted: context names are free-form (ARNs, user text).
+  if (context) parts.push('--context', `'${context.replaceAll("'", `'\\''`)}'`)
   return parts.join(' ')
 }
 
