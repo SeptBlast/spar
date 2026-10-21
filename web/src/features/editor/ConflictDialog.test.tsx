@@ -1,6 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { SparProvider } from '@/app/SparContext'
 import { renderWithSpar } from '@/test/spar'
 import type { GetOptions, KubeObject, ObjectRef } from '@/transport/types'
 import { ConflictDialog } from './ConflictDialog'
@@ -70,5 +71,25 @@ describe('ConflictDialog', () => {
     await screen.findByText('data: theirs reveal=true')
     await userEvent.click(screen.getByRole('button', { name: 'Discard mine' }))
     expect(onDiscard).toHaveBeenCalledWith(obj('data: theirs reveal=true', '7'))
+  })
+
+  it('disables both actions once the object is deleted', async () => {
+    const onApplied = vi.fn()
+    const onDiscard = vi.fn()
+    const { rerender, t, clusters } = await renderWithSpar(
+      <ConflictDialog objRef={REF} mine="data: mine" reveal={false} onApplied={onApplied} onDiscard={onDiscard} onCancel={() => {}} />,
+      { Get: async () => obj('data: theirs', '7') },
+    )
+    await screen.findByText('data: theirs')
+    expect(screen.getByRole('button', { name: 'Re-apply mine on latest' })).toBeEnabled()
+    rerender(
+      <SparProvider transport={t} clusters={clusters}>
+        <ConflictDialog objRef={REF} mine="data: mine" reveal={false} deleted onApplied={onApplied} onDiscard={onDiscard} onCancel={() => {}} />
+      </SparProvider>,
+    )
+    expect(screen.getByRole('button', { name: 'Re-apply mine on latest' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Discard mine' })).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('The object was deleted')
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
   })
 })

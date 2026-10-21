@@ -37,7 +37,8 @@ interface Base {
  * - Secrets load masked and read-only. "Reveal" re-fetches with
  *   revealSecret after a confirm click and then allows editing. Revealed
  *   values live in this component's state only: the panel remounts the
- *   editor per selection, so closing or changing the selection re-masks.
+ *   editor per selection, so closing or changing the selection re-masks,
+ *   and so does the cluster turning read-only.
  */
 export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorProps) {
   const transport = useTransport()
@@ -97,6 +98,19 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverRV])
 
+  // A revealed Secret is re-masked the moment the cluster turns read-only:
+  // nothing revealed renders from that render on (`masking`), and the
+  // effect drops the revealed text and loads the masked version.
+  const masking = secret && revealed && readOnly
+  useEffect(() => {
+    if (!masking) return
+    setRevealed(false)
+    setConflict(null)
+    setBase(null)
+    setText('')
+    void fetchYaml(false)
+  }, [masking, fetchYaml])
+
   const save = async () => {
     if (!base) return
     setSaving(true)
@@ -144,7 +158,7 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
             Reveal
           </GuardedButton>
         )}
-        {secret && revealed && <span className="text-status-warn">Secret values are visible</span>}
+        {secret && revealed && !masking && <span className="text-status-warn">Secret values are visible</span>}
         {dirty && !serverChanged && <span className="text-muted-foreground">Unsaved changes</span>}
         {base && <span className="ml-auto text-muted-foreground">rv {base.rv}</span>}
       </div>
@@ -178,7 +192,7 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
       )}
 
       <div className="min-h-0 flex-1">
-        {base ? (
+        {base && !masking ? (
           <Editor
             value={text}
             language="yaml"
@@ -198,11 +212,12 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
         )}
       </div>
 
-      {conflict !== null && (
+      {conflict !== null && !masking && (
         <ConflictDialog
           objRef={objRef}
           mine={conflict}
           reveal={revealed}
+          deleted={deleted}
           onApplied={(saved) => {
             setConflict(null)
             afterSave(saved)

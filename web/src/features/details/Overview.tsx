@@ -4,7 +4,8 @@ import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { formatAge, useNow } from '@/lib/age'
 import { cn } from '@/lib/utils'
 import type { ObjectRef, ResourceType } from '@/transport/types'
-import type { OverviewProps } from './overviews'
+import { record, str, stringMap, visibleAnnotations } from './fields'
+import type { OverviewProps } from './overviews/registry'
 
 interface OwnerReference {
   apiVersion: string
@@ -20,20 +21,6 @@ interface Condition {
   reason?: string
   message?: string
   lastTransitionTime?: string
-}
-
-function record(v: unknown): Record<string, unknown> {
-  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
-}
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v)
-}
-
-function stringMap(v: unknown): [string, string][] {
-  return Object.entries(record(v))
-    .map(([k, val]) => [k, str(val)] as [string, string])
-    .sort(([a], [b]) => a.localeCompare(b))
 }
 
 function conditionsOf(obj: Record<string, unknown>): Condition[] {
@@ -100,7 +87,7 @@ export function Overview({ objRef, object, onSelect }: OverviewProps) {
 
   const created = str(meta.creationTimestamp)
   const labels = stringMap(meta.labels)
-  const annotations = stringMap(meta.annotations)
+  const annotations = visibleAnnotations(meta)
   const conditions = conditionsOf(object)
 
   const ownerRef = (o: OwnerReference): ObjectRef | null => {

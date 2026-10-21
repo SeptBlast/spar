@@ -38,6 +38,25 @@ function podMap(rv: string): Record<string, unknown> {
   }
 }
 
+/** A generic kind (no rich renderer): the fallback Overview. */
+const CMS = { group: '', version: 'v1', resource: 'configmaps' }
+const CM: ObjectRef = { cluster: 'c1', gvr: CMS, namespace: 'default', name: 'web' }
+function cmMap(rv: string): Record<string, unknown> {
+  const m = podMap(rv)
+  const meta = m.metadata as Record<string, unknown>
+  return {
+    ...m,
+    kind: 'ConfigMap',
+    metadata: {
+      ...meta,
+      annotations: {
+        ...(meta.annotations as Record<string, string>),
+        'kubectl.kubernetes.io/last-applied-configuration': '{"kind":"ConfigMap","data":{"k":"v"}}',
+      },
+    },
+  }
+}
+
 const podYaml = (rv: string, extra = '') => `apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  resourceVersion: "${rv}"\n${extra}`
 const kobj = (ref: ObjectRef, yaml: string, rv: string, kind = 'Pod'): KubeObject => ({ ref, yaml, resourceVersion: rv, kind })
 
@@ -52,7 +71,9 @@ function objectHandlers(t: () => MemoryTransport, over: MemoryHandlers = {}, rv 
   return {
     SubscribeObject: async (ref) => {
       const id = `obj-${++seq}`
-      t().emit({ type: 'object', subId: id, object: ref.gvr.resource === 'secrets' ? secretMap(ref.name) : podMap(rv) })
+      const object =
+        ref.gvr.resource === 'secrets' ? secretMap(ref.name) : ref.gvr.resource === 'configmaps' ? cmMap(rv) : podMap(rv)
+      t().emit({ type: 'object', subId: id, object })
       return id
     },
     Get: async (ref) => kobj(ref, podYaml(rv), rv),
@@ -189,6 +210,7 @@ describe('DetailPanel', () => {
 
   it('Overview shows labels, annotations, conditions and owner links that select the owner', async () => {
     await open((t) => objectHandlers(t))
+    act(() => usePanes.getState().update('pane-1', { gvr: CMS, selection: CM }))
     expect(await screen.findByText('app=web')).toBeInTheDocument()
     expect(screen.getByText('tier=front')).toBeInTheDocument()
     expect(screen.getByText('example.com/note=hello')).toBeInTheDocument()
@@ -198,6 +220,66 @@ describe('DetailPanel', () => {
     expect(within(conditions).getAllByRole('row')).toHaveLength(3)
     await userEvent.click(await screen.findByRole('button', { name: 'ReplicaSet web-rs' }))
     expect(usePanes.getState().panes[0].selection).toEqual({ cluster: 'c1', gvr: RS, namespace: 'default', name: 'web-rs' })
+  })
+
+  it('the fallback Overview never shows the last-applied annotation, for any kind', async () => {
+    await open((t) => objectHandlers(t))
+    act(() => usePanes.getState().update('pane-1', { gvr: CMS, selection: CM }))
+    expect(await screen.findByText('example.com/note=hello')).toBeInTheDocument()
+    expect(screen.queryByText(/last-applied-configuration/)).toBeNull()
+  })
+
+  it('a Pod gets the rich Pod overview with the header actions', async () => {
+    await open((t) => objectHandlers(t))
+    expect(await screen.findByRole('region', { name: 'Properties' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Containers' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Logs' })).toBeDisabled()
+    expect(screen.queryByRole('table', { name: 'Conditions' })).toBeNull()
+  })
+
+  it('mounts the YAML tab on its first visit only, then keeps it mounted', async () => {
+    const { t } = await open((t) => objectHandlers(t))
+    await screen.findByRole('region', { name: 'Properties' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(t.calls.filter((c) => c[0] === 'Get')).toHaveLength(0)
+    expect(screen.queryByRole('textbox', { name: 'YAML editor' })).toBeNull()
+    const editor = await yamlTab()
+    await waitFor(() => expect(editor).toHaveValue(podYaml('5')))
+    fireEvent.change(editor, { target: { value: podYaml('5', 'x: 1\n') } })
+    await userEvent.click(screen.getByRole('tab', { name: 'Overview' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'YAML' }))
+    expect(screen.getByRole('textbox', { name: 'YAML editor' })).toHaveValue(podYaml('5', 'x: 1\n'))
+    expect(t.calls.filter((c) => c[0] === 'Get')).toHaveLength(1)
+  })
+
+  it('Edit switches to the YAML tab', async () => {
+    await open((t) => objectHandlers(t))
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(screen.getByRole('tab', { name: 'YAML' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('textbox', { name: 'YAML editor' })).toBeInTheDocument()
+  })
+
+  it('the conflict dialog disables its actions when the object is deleted', async () => {
+    let serverRV = '5'
+    const { t } = await open((t) =>
+      objectHandlers(t, {
+        Get: async (ref) => kobj(ref, podYaml(serverRV), serverRV),
+        Apply: async () => {
+          throw JSON.stringify({ code: 'conflict', message: 'the object has been modified' })
+        },
+      }),
+    )
+    const editor = await yamlTab()
+    await waitFor(() => expect(editor).toHaveValue(podYaml('5')))
+    fireEvent.change(editor, { target: { value: podYaml('5', 'mine: true\n') } })
+    serverRV = '7'
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByTestId('diff-modified')
+    act(() => t.emit({ type: 'object-deleted', subId: lastSubId(t) }))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Re-apply mine on latest' })).toBeDisabled())
+    expect(within(dialog).getByRole('button', { name: 'Discard mine' })).toBeDisabled()
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('The object was deleted')
   })
 
   it('Events tab lists the object events', async () => {
@@ -221,7 +303,7 @@ describe('DetailPanel', () => {
 
   it('unsubscribes the object when the selection changes', async () => {
     const { t } = await open((t) => objectHandlers(t))
-    await screen.findByText('app=web')
+    await screen.findByRole('button', { name: '2 Labels' })
     act(() => usePanes.getState().update('pane-1', { selection: { ...POD, name: 'other' } }))
     await waitFor(() => expect(t.calls).toContainEqual(['Unsubscribe', 'obj-1']))
   })
@@ -289,6 +371,24 @@ describe('DetailPanel secrets', () => {
     await screen.findByText('db', { selector: 'dd' })
     expect(screen.queryByText(/last-applied-configuration/)).toBeNull()
     expect(screen.queryByText(/c2VjcmV0/)).toBeNull()
+  })
+
+  it('re-masks a revealed Secret as soon as the cluster turns read-only', async () => {
+    const { t } = await openSecret('db')
+    const editor = await yamlTab()
+    await waitFor(() => expect((editor as HTMLTextAreaElement).value).toContain('"***"'))
+    await userEvent.click(screen.getByRole('button', { name: 'Reveal' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Show values' }))
+    await waitFor(() => expect((editor as HTMLTextAreaElement).value).toContain('c2VjcmV0'))
+    act(() => t.emit({ type: 'cluster-state', cluster: clusterInfo('c1', { tags: { production: false, readOnly: true } }) }))
+    // Synchronously gone: no revealed value is on screen while the masked copy loads.
+    expect(screen.queryByText('Secret values are visible')).toBeNull()
+    expect(screen.queryByDisplayValue(/c2VjcmV0/)).toBeNull()
+    const masked = await screen.findByRole('textbox', { name: 'YAML editor' })
+    await waitFor(() => expect((masked as HTMLTextAreaElement).value).toContain('"***"'))
+    expect(masked).toHaveAttribute('readonly')
+    const gets = t.calls.filter((c) => c[0] === 'Get').map((c) => (c[2] as GetOptions).revealSecret)
+    expect(gets.at(-1)).toBe(false)
   })
 
   it('read-only disables Reveal', async () => {

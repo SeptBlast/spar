@@ -40,36 +40,48 @@ function confirmPhrase(targets: ObjectRef[]): string {
  * confirmation. A read-only cluster can never delete. Each object's Delete
  * call passes `{ confirm }`: the typed name for one object, each object's
  * own name for a confirmed production bulk delete (the backend checks the
- * name per object). Mount it per use (it keeps the typed text while mounted).
+ * name per object). After a partial failure the button retries only the
+ * objects that failed. Mount it per use (it keeps the typed text and the
+ * remaining targets while mounted).
  */
 export function ConfirmDeleteDialog({ open, targets, production, readOnly, onOpenChange, onDeleted }: ConfirmDeleteDialogProps) {
   const transport = useTransport()
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [failures, setFailures] = useState<string[]>([])
+  // What is still to delete: all targets at first, then only the ones
+  // that failed, so a retry never resends an object already deleted.
+  const [remaining, setRemaining] = useState<ObjectRef[]>(targets)
 
   const bulk = targets.length > 1
   const phrase = confirmPhrase(targets)
   const confirmed = !production || typed === phrase
-  const label = bulk ? `Delete ${targets.length} objects` : 'Delete'
+  const retrying = remaining.length < targets.length
+  const label = retrying ? `Retry ${remaining.length} failed` : bulk ? `Delete ${targets.length} objects` : 'Delete'
 
   const run = async () => {
+    const batch = remaining
     setBusy(true)
     setFailures([])
     const results = await Promise.allSettled(
-      targets.map((r) => {
+      batch.map((r) => {
         const confirm = !production ? '' : bulk ? r.name : typed
         return transport.call('Delete', r, { confirm })
       }),
     )
     setBusy(false)
     const deleted: ObjectRef[] = []
+    const failedRefs: ObjectRef[] = []
     const failed: string[] = []
     results.forEach((res, i) => {
-      if (res.status === 'fulfilled') deleted.push(targets[i])
-      else failed.push(`${targets[i].name}: ${toSparError(res.reason).message}`)
+      if (res.status === 'fulfilled') deleted.push(batch[i])
+      else {
+        failedRefs.push(batch[i])
+        failed.push(`${batch[i].name}: ${toSparError(res.reason).message}`)
+      }
     })
     if (deleted.length > 0) onDeleted?.(deleted)
+    setRemaining(failedRefs)
     if (failed.length > 0) setFailures(failed)
     else onOpenChange(false)
   }
@@ -117,7 +129,7 @@ export function ConfirmDeleteDialog({ open, targets, production, readOnly, onOpe
           <GuardedButton
             variant="destructive"
             readOnly={readOnly}
-            disabled={!confirmed || busy || targets.length === 0}
+            disabled={!confirmed || busy || remaining.length === 0}
             onClick={() => void run()}
           >
             {label}

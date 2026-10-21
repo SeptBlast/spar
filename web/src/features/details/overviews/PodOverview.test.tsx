@@ -1,0 +1,245 @@
+import { act, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { usePanes } from '@/state/panes'
+import { clusterInfo, renderWithSpar } from '@/test/spar'
+import type { MemoryHandlers } from '@/transport/memory'
+import type { ResourceType } from '@/transport/types'
+import { ISTIO_POD_REF, istioPod, POD_NAME, POD_NS, STARTUP_CMD } from './fixtures/istioPod'
+import { PodOverview } from './PodOverview'
+import { overviewFor } from './registry'
+
+const RS = { group: 'apps', version: 'v1', resource: 'replicasets' }
+const NODES = { group: '', version: 'v1', resource: 'nodes' }
+const SAS = { group: '', version: 'v1', resource: 'serviceaccounts' }
+const PVCS = { group: '', version: 'v1', resource: 'persistentvolumeclaims' }
+const PODS = ISTIO_POD_REF.gvr
+
+const TYPES: ResourceType[] = [
+  { gvr: PODS, kind: 'Pod', namespaced: true, verbs: [], category: 'Workloads', columns: [] },
+  { gvr: RS, kind: 'ReplicaSet', namespaced: true, verbs: [], category: 'Workloads', columns: [] },
+  { gvr: NODES, kind: 'Node', namespaced: false, verbs: [], category: 'Cluster', columns: [] },
+  { gvr: SAS, kind: 'ServiceAccount', namespaced: true, verbs: [], category: 'Access Control', columns: [] },
+  { gvr: PVCS, kind: 'PersistentVolumeClaim', namespaced: true, verbs: [], category: 'Storage', columns: [] },
+]
+
+async function renderPod(handlers: MemoryHandlers = {}, object: Record<string, unknown> | null = istioPod()) {
+  const r = await renderWithSpar(
+    <PodOverview paneId="pane-1" objRef={ISTIO_POD_REF} object={object} onSelect={() => {}} />,
+    {
+      ListResourceTypes: async () => TYPES,
+      Events: async () => [],
+      PodMetrics: async () => ({ [`${POD_NS}/${POD_NAME}`]: { cpu: '250m', memory: '1024Mi' } }),
+      ...handlers,
+    },
+  )
+  act(() => usePanes.getState().update('pane-1', { cluster: 'c1', gvr: PODS, selection: ISTIO_POD_REF }))
+  return r
+}
+
+const region = (name: string) => screen.getByRole('region', { name })
+const container = (name: string) => screen.getByRole('region', { name: `Container ${name}` })
+
+describe('PodOverview', () => {
+  it('is registered for pods', () => {
+    expect(overviewFor(ISTIO_POD_REF)).toBe(PodOverview)
+    expect(overviewFor({ ...ISTIO_POD_REF, gvr: RS })).toBeUndefined()
+  })
+
+  it('PodOverview renders properties, volumes grouped by type, init and main containers', async () => {
+    await renderPod()
+    // Sections in spec §6.6 order.
+    const sections = screen
+      .getAllByRole('region')
+      .map((r) => r.getAttribute('aria-label'))
+      .filter((n) => ['Properties', 'Pod Volumes', 'Init Containers', 'Containers', 'Events'].includes(n ?? ''))
+    expect(sections).toEqual(['Properties', 'Pod Volumes', 'Init Containers', 'Containers', 'Events'])
+
+    const props = region('Properties')
+    expect(within(props).getByText(POD_NAME)).toBeInTheDocument()
+    expect(within(props).getByText(/^\d+d \d+h ago \(12 Oct 2026, \d\d:\d\d:35 GMT/)).toBeInTheDocument()
+    expect(within(props).getByText('Burstable')).toBeInTheDocument()
+    expect(within(props).getByText('Running')).toBeInTheDocument()
+    expect(within(props).getByText('10.42.3.17, fd00:42:3::17')).toBeInTheDocument()
+
+    // Labels and annotations are collapsed with a count; last-applied is never shown.
+    const labels = within(props).getByRole('button', { name: '4 Labels' })
+    expect(labels).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('app=inference-api')).toBeNull()
+    await userEvent.click(labels)
+    expect(screen.getByText('app=inference-api')).toBeInTheDocument()
+    await userEvent.click(within(props).getByRole('button', { name: '4 Annotations' }))
+    expect(screen.getByText('prometheus.io/scrape=true')).toBeInTheDocument()
+    expect(screen.queryByText(/last-applied-configuration/)).toBeNull()
+
+    // Conditions are chips; a False one is greyed.
+    expect(within(props).getByText('Ready')).toHaveAttribute('data-status', 'True')
+    expect(within(props).getByText('DisruptionTarget')).toHaveAttribute('data-status', 'False')
+
+    // Tolerations and node affinities are collapsed with counts.
+    await userEvent.click(within(props).getByRole('button', { name: '3 Tolerations' }))
+    expect(screen.getByText('node.kubernetes.io/not-ready Exists :NoExecute for 300s')).toBeInTheDocument()
+    await userEvent.click(within(props).getByRole('button', { name: '2 Node Affinities' }))
+    expect(screen.getByText('required: nvidia.com/gpu.product In [NVIDIA-A100-SXM4-80GB, NVIDIA-H100-80GB-HBM3]')).toBeInTheDocument()
+    expect(screen.getByText('preferred (weight 50): topology.kubernetes.io/zone In [ap-south-1a]')).toBeInTheDocument()
+
+    // Links navigate the pane with history.
+    await userEvent.click(within(props).getByRole('link', { name: 'ReplicaSet inference-api-7c9f8d6b5' }))
+    expect(usePanes.getState().panes[0].selection).toEqual({ cluster: 'c1', gvr: RS, namespace: POD_NS, name: 'inference-api-7c9f8d6b5' })
+    act(() => usePanes.getState().back('pane-1'))
+    await userEvent.click(within(props).getByRole('link', { name: 'gpu-a100-node-03' }))
+    expect(usePanes.getState().panes[0].selection).toEqual({ cluster: 'c1', gvr: NODES, namespace: '', name: 'gpu-a100-node-03' })
+    act(() => usePanes.getState().back('pane-1'))
+    await userEvent.click(within(props).getByRole('link', { name: 'inference-api' }))
+    expect(usePanes.getState().panes[0].selection).toEqual({ cluster: 'c1', gvr: SAS, namespace: POD_NS, name: 'inference-api' })
+    act(() => usePanes.getState().back('pane-1'))
+    await userEvent.click(within(props).getByRole('link', { name: POD_NS }))
+    expect(usePanes.getState().panes[0]).toMatchObject({ gvr: PODS, namespaces: [POD_NS], selection: null })
+    act(() => usePanes.getState().back('pane-1'))
+
+    // Volumes grouped by type, each group with its count.
+    const vols = region('Pod Volumes')
+    for (const [group, n] of [
+      ['EmptyDir', 4],
+      ['ConfigMap', 1],
+      ['Secret', 1],
+      ['Projected', 2],
+      ['DownwardAPI', 1],
+      ['PersistentVolumeClaim', 1],
+    ] as const) {
+      expect(within(vols).getByRole('button', { name: `${group} (${n})` })).toHaveAttribute('aria-expanded', 'true')
+    }
+    expect(within(vols).getByText('istio-ca-root-cert')).toBeInTheDocument()
+    expect(within(vols).getByText('serviceAccountToken: istio-token (audience istio-ca, expires 43200s)')).toBeInTheDocument()
+    await userEvent.click(within(vols).getByRole('link', { name: 'model-cache-pvc' }))
+    expect(usePanes.getState().panes[0].selection).toEqual({ cluster: 'c1', gvr: PVCS, namespace: POD_NS, name: 'model-cache-pvc' })
+    act(() => usePanes.getState().back('pane-1'))
+
+    // Init container first, then main and the sidecar, each with a status circle.
+    expect(within(region('Init Containers')).getByRole('region', { name: 'Container istio-init' })).toBeInTheDocument()
+    const mains = within(region('Containers'))
+      .getAllByRole('region')
+      .map((r) => r.getAttribute('aria-label'))
+    expect(mains).toEqual(['Container main', 'Container istio-proxy'])
+    expect(within(container('istio-init')).getByTestId('container-status')).toHaveAttribute('data-color', 'grey')
+    expect(within(container('main')).getByTestId('container-status')).toHaveAttribute('data-color', 'green')
+
+    const main = container('main')
+    expect(within(main).getByText('registry.example.com/ml/inference-server:2.4.1')).toBeInTheDocument()
+    expect(within(main).getByText(/^Terminated: OOMKilled, exit code 137/)).toBeInTheDocument()
+    expect(within(main).getByText('python3 -m inference.server')).toBeInTheDocument()
+    expect(within(main).getByText('--model $(MODEL_ID) --port 8080')).toBeInTheDocument()
+    // Requests and limits, GPUs marked as accelerators.
+    const requests = within(main).getByTestId('requests')
+    expect(requests).toHaveTextContent('cpu: 4')
+    expect(requests).toHaveTextContent('memory: 24Gi')
+    expect(within(requests).getByText('nvidia.com/gpu: 1')).toHaveAttribute('data-accelerator', 'true')
+    expect(within(main).getByTestId('limits')).toHaveTextContent('nvidia.com/gpu: 1')
+    // Mounts collapsed with a count.
+    await userEvent.click(within(main).getByRole('button', { name: '4 Mounts' }))
+    expect(within(main).getByText('/etc/inference/tls')).toBeInTheDocument()
+    expect(within(main).getAllByText('ro')).toHaveLength(2)
+
+    expect(await within(region('Events')).findByText('No events found')).toBeInTheDocument()
+  })
+
+  it('env valueFrom secretKeyRef shows reference only', async () => {
+    await renderPod()
+    const main = container('main')
+    const env = within(main).getByRole('button', { name: '25 Environment Variables' })
+    expect(env).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(env)
+    const row = (name: string) => within(main).getByTestId(`env-${name}`)
+    expect(row('HF_TOKEN')).toHaveTextContent('HF_TOKEN')
+    expect(row('HF_TOKEN')).toHaveTextContent('secretKeyRef: hf-credentials/token')
+    expect(row('API_KEY')).toHaveTextContent('secretKeyRef: inference-api-keys/primary')
+    expect(row('FEATURE_FLAGS')).toHaveTextContent('configMapKeyRef: inference-flags/flags')
+    expect(row('POD_NAME')).toHaveTextContent('fieldRef: metadata.name')
+    expect(row('MEMORY_LIMIT')).toHaveTextContent('resourceFieldRef: main/limits.memory')
+    expect(row('MODEL_ID')).toHaveTextContent('meta-llama/Llama-3.1-8B-Instruct')
+    expect(within(main).getByText('configMapRef: inference-config')).toBeInTheDocument()
+    expect(within(main).getByText('secretRef: inference-secrets (prefix S3_)')).toBeInTheDocument()
+  })
+
+  it('probe chips show handler and thresholds', async () => {
+    await renderPod()
+    const main = container('main')
+    const chips = (probe: string) =>
+      within(within(main).getByRole('list', { name: `${probe} probe` }))
+        .getAllByRole('listitem')
+        .map((li) => li.textContent)
+    expect(chips('Liveness')).toEqual([
+      'http-get http://:15020/app-health/main/livez',
+      'delay 30s',
+      'timeout 5s',
+      'period 10s',
+      'success 1',
+      'failure 3',
+    ])
+    expect(chips('Readiness')).toEqual([
+      'http-get http://:15020/app-health/main/readyz',
+      'delay 0s',
+      'timeout 3s',
+      'period 5s',
+      'success 1',
+      'failure 6',
+    ])
+    const startup = within(within(main).getByRole('list', { name: 'Startup probe' })).getAllByRole('listitem')
+    const full = `exec ${STARTUP_CMD.join(' ')}`
+    expect(startup[0].textContent!.length).toBeLessThanOrEqual(81)
+    expect(startup[0].textContent!.endsWith('…')).toBe(true)
+    expect(startup[0]).toHaveAttribute('title', full)
+    expect(startup.slice(1).map((li) => li.textContent)).toEqual(['delay 0s', 'timeout 5s', 'period 10s', 'success 1', 'failure 60'])
+  })
+
+  it('Forward disabled with phase tooltip', async () => {
+    await renderPod()
+    const main = container('main')
+    expect(within(main).getByText('http: 8080/TCP')).toBeInTheDocument()
+    expect(within(main).getByText('metrics: 9090/TCP')).toBeInTheDocument()
+    const forwards = screen.getAllByRole('button', { name: /^Forward…/ })
+    expect(forwards).toHaveLength(3)
+    for (const b of forwards) {
+      expect(b).toBeDisabled()
+      expect(b.closest('[title]')).toHaveAttribute('title', 'Port-forward arrives in Phase 2')
+    }
+  })
+
+  it('metrics slot shows current usage from metrics-server', async () => {
+    const { t } = await renderPod()
+    const slot = region('Metrics')
+    expect(await within(slot).findByText('250m')).toBeInTheDocument()
+    expect(within(slot).getByText('1024Mi')).toBeInTheDocument()
+    expect(within(slot).getByText(/Phase 3/)).toBeInTheDocument()
+    expect(t.calls.filter((c) => c[0] === 'PodMetrics')).toEqual([['PodMetrics', 'c1', [POD_NS]]])
+  })
+
+  it('never polls metrics on a cluster that is not connected', async () => {
+    const { t } = await renderPod({ ListClusters: async () => [clusterInfo('c1', { state: 'disconnected' })] })
+    expect(region('Metrics')).toHaveTextContent('Not connected')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(t.calls.filter((c) => c[0] === 'PodMetrics' || c[0] === 'Events' || c[0] === 'ConnectCluster')).toEqual([])
+  })
+
+  it('renders a minimal pod without crashing', async () => {
+    await renderPod({}, { kind: 'Pod', metadata: { name: 'bare', namespace: 'default' } })
+    expect(region('Containers')).toHaveTextContent('No containers')
+    expect(region('Pod Volumes')).toHaveTextContent('No volumes')
+  })
+
+  it('shows Loading while the object is not here yet', async () => {
+    await renderPod({}, null)
+    await waitFor(() => expect(screen.getByText('Loading…')).toBeInTheDocument())
+  })
+
+  it('renders every value as text', async () => {
+    const pod = istioPod()
+    ;(pod.metadata as { labels: Record<string, string> }).labels['x'] = '<img src=x onerror=alert(1)>'
+    const { container: root } = await renderPod({}, pod)
+    await userEvent.click(screen.getByRole('button', { name: '5 Labels' }))
+    expect(screen.getByText('x=<img src=x onerror=alert(1)>')).toBeInTheDocument()
+    expect(root.querySelector('img')).toBeNull()
+  })
+})
+
+vi.mock('@/lib/monaco', () => import('@/test/monacoMock'))

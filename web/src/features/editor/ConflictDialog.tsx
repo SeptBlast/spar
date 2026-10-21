@@ -20,6 +20,8 @@ interface ConflictDialogProps {
   mine: string
   /** Fetch the server version with Secret values revealed (the editor shows them). */
   reveal: boolean
+  /** The object was deleted on the server: neither action can apply. */
+  deleted?: boolean
   /** Mine was applied on top of the latest version. */
   onApplied(obj: KubeObject): void
   /** Mine was dropped; load this server version. */
@@ -32,9 +34,10 @@ interface ConflictDialogProps {
  * with the user's text on the left and the latest server YAML (via Get) on
  * the right. "Re-apply mine on latest" applies the user's text with the
  * latest resourceVersion; if the server moved again it re-fetches and asks
- * again. "Discard mine" loads the server version into the editor.
+ * again. "Discard mine" loads the server version into the editor. Once the
+ * object is deleted both actions are disabled and the dialog says so.
  */
-export function ConflictDialog({ objRef, mine, reveal, onApplied, onDiscard, onCancel }: ConflictDialogProps) {
+export function ConflictDialog({ objRef, mine, reveal, deleted = false, onApplied, onDiscard, onCancel }: ConflictDialogProps) {
   const transport = useTransport()
   const theme = useEditorTheme()
   const [latest, setLatest] = useState<KubeObject | null>(null)
@@ -79,7 +82,7 @@ export function ConflictDialog({ objRef, mine, reveal, onApplied, onDiscard, onC
   }, [transport, objRef, reveal])
 
   const reapply = async () => {
-    if (!latest) return
+    if (!latest || deleted) return
     setBusy(true)
     setError(null)
     try {
@@ -130,19 +133,25 @@ export function ConflictDialog({ objRef, mine, reveal, onApplied, onDiscard, onC
             !error && <p className="p-4 text-sm text-muted-foreground">Loading the server version…</p>
           )}
         </div>
-        {error && (
+        {deleted ? (
           <p role="alert" className="text-sm text-status-error">
-            {error}
+            The object was deleted on the server. Copy your changes if you still need them.
           </p>
+        ) : (
+          error && (
+            <p role="alert" className="text-sm text-status-error">
+              {error}
+            </p>
+          )
         )}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
-          <Button variant="outline" disabled={busy || !latest} onClick={() => latest && onDiscard(latest)}>
+          <Button variant="outline" disabled={busy || !latest || deleted} onClick={() => latest && onDiscard(latest)}>
             Discard mine
           </Button>
-          <Button disabled={busy || !latest} onClick={() => void reapply()}>
+          <Button disabled={busy || !latest || deleted} onClick={() => void reapply()}>
             Re-apply mine on latest
           </Button>
         </DialogFooter>

@@ -93,6 +93,43 @@ describe('ConfirmDeleteDialog', () => {
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
 
+  it('a retry after a partial failure resends only the failed targets', async () => {
+    const onOpenChange = vi.fn()
+    const onDeleted = vi.fn()
+    let failB = true
+    const { t } = await renderWithSpar(
+      <ConfirmDeleteDialog
+        open
+        targets={[ref('a'), ref('b'), ref('c')]}
+        production
+        readOnly={false}
+        onOpenChange={onOpenChange}
+        onDeleted={onDeleted}
+      />,
+      {
+        Delete: async (r) => {
+          if (r.name === 'b' && failB) throw JSON.stringify({ code: 'unreachable', message: 'timeout' })
+        },
+      },
+    )
+    await userEvent.type(screen.getByRole('textbox', { name: 'Type delete 3 to confirm' }), 'delete 3')
+    await userEvent.click(screen.getByRole('button', { name: 'Delete 3 objects' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('b: timeout')
+    expect(onDeleted).toHaveBeenLastCalledWith([ref('a'), ref('c')])
+    // Only b is left: the dialog says so and the confirmation stays valid.
+    const retry = screen.getByRole('button', { name: 'Retry 1 failed' })
+    expect(retry).toBeEnabled()
+    failB = false
+    await userEvent.click(retry)
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+    expect(onDeleted).toHaveBeenLastCalledWith([ref('b')])
+    expect(deleteCalls(t.calls).map((c) => c[0]).sort()).toEqual(['a', 'b', 'b', 'c'])
+    expect(deleteCalls(t.calls).filter((c) => c[0] === 'b')).toEqual([
+      ['b', 'b'],
+      ['b', 'b'],
+    ])
+  })
+
   it('never deletes on a read-only cluster', async () => {
     const { t } = await renderWithSpar(
       <ConfirmDeleteDialog open targets={[ref('a'), ref('b')]} production={false} readOnly onOpenChange={() => {}} />,

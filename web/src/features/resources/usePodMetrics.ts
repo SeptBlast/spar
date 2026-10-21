@@ -37,20 +37,29 @@ export function useDocumentVisible(): boolean {
 
 /**
  * usePodMetrics polls PodMetrics every 30s for a pane's Pods table, scoped
- * to the pane's namespaces (empty: all). It runs only while the component
- * using it is mounted, the pane shows Pods, the cluster is usable (it never
- * connects) and the window is visible; becoming visible polls at once.
- * Calls never overlap: the next poll waits for the previous one to settle.
- * Results from a previous cluster or namespace set are never shown.
+ * to the pane's namespaces (empty: all), while the pane shows Pods. See
+ * useNamespaceMetrics for when it polls.
  */
 export function usePodMetrics(paneId: string): PodMetrics {
-  const transport = useTransport()
   const pane = usePane(paneId)
   const cluster = usePaneCluster(paneId)
+  const pods = pane?.view === 'resources' && isPodsGVR(pane.gvr)
+  return useNamespaceMetrics(cluster, pane?.namespaces ?? [], pods)
+}
+
+/**
+ * useNamespaceMetrics polls PodMetrics(cluster, namespaces) every 30s. It
+ * runs only while the component using it is mounted, `enabled` is set, the
+ * cluster is usable (it never connects) and the window is visible;
+ * becoming visible polls at once. Calls never overlap: the next poll waits
+ * for the previous one to settle. Results from a previous cluster or
+ * namespace set are never shown.
+ */
+export function useNamespaceMetrics(cluster: string | null | undefined, namespaces: string[], enabled: boolean): PodMetrics {
+  const transport = useTransport()
   const usable = useClusterUsable(cluster)
   const visible = useDocumentVisible()
-  const pods = pane?.view === 'resources' && isPodsGVR(pane.gvr)
-  const key = pods && usable && cluster ? JSON.stringify([cluster, pane?.namespaces ?? []]) : null
+  const key = enabled && usable && cluster ? JSON.stringify([cluster, namespaces]) : null
   const [state, setState] = useState<{ key: string | null } & PodMetrics>({ key: null, ...NONE })
 
   // Latest request number across effect runs: a response is applied only

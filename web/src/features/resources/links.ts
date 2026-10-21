@@ -12,6 +12,10 @@ export interface KindTarget {
 /** Well-known kinds used when the cluster's discovery is not at hand. */
 const BUILTIN: Record<string, KindTarget> = {
   '/Node': { gvr: { group: '', version: 'v1', resource: 'nodes' }, namespaced: false },
+  '/ServiceAccount': { gvr: { group: '', version: 'v1', resource: 'serviceaccounts' }, namespaced: true },
+  '/PersistentVolumeClaim': { gvr: { group: '', version: 'v1', resource: 'persistentvolumeclaims' }, namespaced: true },
+  '/ConfigMap': { gvr: { group: '', version: 'v1', resource: 'configmaps' }, namespaced: true },
+  '/Secret': { gvr: { group: '', version: 'v1', resource: 'secrets' }, namespaced: true },
   'apps/ReplicaSet': { gvr: { group: 'apps', version: 'v1', resource: 'replicasets' }, namespaced: true },
   'apps/Deployment': { gvr: { group: 'apps', version: 'v1', resource: 'deployments' }, namespaced: true },
   'apps/StatefulSet': { gvr: { group: 'apps', version: 'v1', resource: 'statefulsets' }, namespaced: true },
