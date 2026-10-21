@@ -2,7 +2,7 @@
 
 **A modern Kubernetes IDE.** Everything you use Lens for, built from scratch: a fast Go backend, a keyboard-first React UI, built-in AI diagnosis with no paywall, and one codebase that runs as a desktop app or as a shared team server.
 
-> **Status:** design approved, implementation not started. See the [design spec](docs/superpowers/specs/2026-10-19-spar-design.md).
+> **Status:** Phase 1 (core desktop) in development on `feat/phase-1-core`. The Go backend, the Wails desktop shell and the first UI slices work today: catalog tree with hotbar, per-cluster navigation, live tables for any resource, Pod table with container status and metrics-server usage, detail panel with YAML editing and conflict handling. Rich Pod detail is in progress; the logs/terminal dock, GPU UI, palette, settings and split panes are next. See the [build log](docs/progress/phase-1.md), the [HLD](docs/architecture/HLD.md) and the [design spec](docs/superpowers/specs/2026-10-19-spar-design.md).
 
 ---
 
@@ -14,8 +14,11 @@
 | Free, no account | ❌ (key features paywalled) | ✅ | ✅ |
 | Scales to 10k+ objects | ⚠️ (cache lives in the browser) | ✅ | ✅ (Go informer cache) |
 | Any CRD gets real columns | ❌ | ⚠️ | ✅ (`additionalPrinterColumns`) |
+| GPU-first (accelerator family, GPU inventory) | ❌ | ❌ | ✅ |
+| Several live clusters side by side | ⚠️ | ❌ | ✅ |
 | Multi-pod log streams | ❌ | ⚠️ | ✅ |
 | GPU metrics (DCGM) | ❌ | ❌ | ✅ |
+| Hotbar, cloud cluster import, GitOps, Security Center | 💲 | ❌ | ✅ never paywalled |
 | AI diagnosis | 💲 AI Premium | ❌ | ✅ any provider, local-only option |
 | Shared team server with SSO | ❌ | ❌ | ✅ (Kubernetes RBAC via impersonation) |
 
@@ -23,89 +26,138 @@ The name: a *spar* is a ship's mast or boom, the part that holds the sails, stee
 
 ## Features (by phase)
 
-1. **Core:** every kubeconfig context (including EKS / exec-auth), live tables for any resource or CRD, filters and search, detail panel, YAML editor with conflict detection, logs, shell, ⌘K palette, production and read-only cluster tags, audit log.
-2. **Ops:** multi-pod logs, port-forward with auto-reconnect, scale/rollout/CronJob actions, cordon/drain with an eviction preview, node shell, debug containers, Helm releases, values diff, rollback and install.
-3. **Metrics:** metrics-server, Prometheus / Mimir (with tenant header), NVIDIA DCGM GPU metrics.
+Phases follow spec §11. ✅ = working on the branch, 🚧 = in progress, the rest is planned.
+
+1. **Core desktop**
+   - ✅ Every kubeconfig context, files and folders, live reload on change; EKS / exec-auth and auth-provider (SSO) contexts.
+   - ✅ Health states per cluster; connects **only when you ask** (click, expand, hotbar, Connect); expired credentials stop that cluster and wait for you.
+   - ✅ **Cluster catalog:** tree grouped by kubeconfig source, EKS/GKE/AKS detection with in-house glyphs, a stable colour per cluster, production ring and read-only lock, a pinned **hotbar** (drag or Alt+←/→, ⌥⌘1–9).
+   - ✅ **Navigation tree** per cluster, driven by discovery: Overview, Applications (grouped by `part-of` / `name`), Nodes, Workloads, Config, Network (incl. Gateway API), Storage, **Device Resources (DRA)**, Namespaces, Events, Access Control, Custom Resources.
+   - ✅ Live tables for any resource or CRD (with `additionalPrinterColumns`), namespace / label / search filters, virtualised for 10k+ rows; gzip-LIST cold sync (5.7k pods in about 4 s on a remote cluster).
+   - ✅ **Pod table:** container status circles (init first), QoS, Controlled By / Node / Namespace links with back/forward, warnings, metrics-server CPU and Memory.
+   - ✅ Detail panel (Overview, YAML, Events), YAML editor with conflict detection, guarded delete, Secret reveal on confirm.
+   - 🚧 **Rich Pod detail:** properties, volumes, init and main containers with probes, ports and env, actions.
+   - ✅ Production and read-only cluster tags enforced in the backend; audit log of every mutation and shell.
+   - **GPU-first:** ✅ accelerator family and product on Node rows, GPU columns, GPU inventory API; planned: accelerator icon, Resources cards, cluster GPU overview.
+   - Logs and shell dock (the backend is ready), ⌘K palette, keyboard map, persistence, Light/Dark/System themes, debug panel.
+   - Resizable columns, detail panel and dock; in-app settings and safe kubeconfig editing (validated, `.bak` kept).
+   - **Multiple live contexts:** ✅ several clusters live at once; planned: up to 4 split panes, compare merged or side by side, cross-cluster YAML diff.
+2. **Ops:** multi-pod logs, port-forward with auto-reconnect, scale/rollout/CronJob actions, cordon/drain with an eviction preview, node shell, debug containers, Helm releases (values diff, rollback, install), **cloud account discovery** (AKS/EKS/GKE with your own credentials), **GitOps** (Argo CD and Flux views with guarded actions), **Security Center** (built-in posture checks, Trivy Operator reports).
+3. **Metrics:** Prometheus / Mimir (with tenant header), NVIDIA DCGM GPU metrics, pod/container/node charts, Cost view. Basic metrics-server usage already ships in Phase 1.
 4. **AI:** Diagnose, Explain, Ask (read-only agent over your clusters), suggested fixes as reviewable diffs. Supports Claude, any OpenAI-compatible endpoint and Ollama. Secrets are redacted, with an AI policy per cluster.
 5. **Server mode:** OIDC (Keycloak) or trusted-proxy auth, per-user Kubernetes RBAC through impersonation, clusters from Vault, Helm chart.
-6. **Polish:** cross-cluster saved views, extension API, signed releases.
+6. **Polish:** cross-cluster saved views, extension API, signed releases, auto-update.
 
 ## Architecture at a glance
 
 ```
-React UI ── transport (Wails events | WebSocket) ── core.API (Go)
-                                                      ├─ cluster   kubeconfig, health
-                                                      ├─ cache     dynamic informers, ref-counted, lazy
-                                                      ├─ stream    filter → rows → 150 ms diff batches
-                                                      ├─ ops       logs, exec, port-forward, actions
-                                                      ├─ helm · metrics · ai · audit
+React UI ── transport (Wails events | WebSocket, Phase 5) ── core.API (Go, 22 methods)
+                                                               ├─ cluster    kubeconfig, health, connect on user action only
+                                                               ├─ cache      dynamic informers, ref-counted, gzip LIST sync
+                                                               ├─ stream     filter → rows → 150 ms diff batches
+                                                               ├─ resources  discovery, columns, accelerators, pod status
+                                                               ├─ ops        logs, exec (port-forward in Phase 2)
+                                                               ├─ audit · config
+                                                               └─ helm · metrics · ai (Phases 2–4)
 ```
 
 - The **backend owns the cache** (k9s-style dynamic informers). The **UI receives pushed diffs** of precomputed rows (Lens-style responsiveness without the browser memory cost).
-- **Desktop mode has no listening port.** The UI talks to Go through Wails bindings.
+- **Desktop mode has no listening port.** The UI talks to Go through Wails bindings, and loads only bundled assets under a strict CSP.
 - **Server mode** uses the same `core.API` over WebSocket. Every user action runs with that user's own Kubernetes RBAC.
 
-Details: [design spec](docs/superpowers/specs/2026-10-19-spar-design.md) · [architecture decisions](docs/adr/)
+Details: [HLD](docs/architecture/HLD.md) ([interactive version](docs/architecture/hld.html)) · [design spec](docs/superpowers/specs/2026-10-19-spar-design.md) · [architecture decisions](docs/adr/)
 
 ## Repository layout
 
 ```
-cmd/spar/            desktop app (Wails)
-cmd/spar-server/     server (Phase 5)
-internal/            core, cluster, cache, stream, resources, ops, helm, metrics, ai, audit, config, transport
-web/                 React + TypeScript UI
-docs/                specs and ADRs
-test/                envtest integration and kind e2e
+cmd/spar/                 desktop app (Wails v2)
+cmd/spar-server/          server (Phase 5)
+internal/                 apierr, audit, cache, cluster, config, core, event, ops, resources, stream, transport/wails
+                          (helm, metrics, ai, transport/ws arrive in later phases)
+web/                      React + TypeScript UI (embedded into the desktop binary from web/dist)
+test/envtest/             integration tests and the 10k-pod benchmark against a real kube-apiserver
+test/live/                read-only measurements against a real cluster (build tag "live")
+docs/                     spec, plan, HLD, ADRs, build log
 ```
 
 ## Tech stack
 
-Go · client-go (dynamic informers, remotecommand, portforward) · Helm v3 SDK · Wails · React 19 · TypeScript · Vite · TanStack Table/Virtual · Monaco · xterm.js · Tailwind + shadcn/ui · uPlot
+Go · client-go (dynamic informers, remotecommand) · Wails v2 · React 19 · TypeScript · Vite · TanStack Table/Virtual · Monaco · zustand · Tailwind + shadcn/ui. Later phases: Helm v3 SDK, client-go portforward, xterm.js, uPlot.
 
-## Configuration (planned)
+## Configuration
 
-`~/.spar/config.yaml`:
+`~/.spar/config.yaml` (or `$SPAR_HOME/config.yaml`). Spar creates the directory with mode `0700` and writes the file atomically with mode `0600`.
 
 ```yaml
-kubeconfigs:
+kubeconfigs:                  # empty: KUBECONFIG, else ~/.kube/config
   - ~/.kube/config
   - ~/.kube/configs/          # folder: every file is loaded
-clusters:
+clusters:                     # keyed by cluster ID: the context name (name@file if two sources repeat it)
   prod-01:
-    production: true          # red accent + type-to-confirm destructive actions
-    aiPolicy: local-only      # off | local-only | any
-    prometheus:
-      url: https://mimir.example/prometheus
-      orgID: default
+    production: true          # red ring + type-the-name to delete
+    color: "#0f766e"          # optional: override the derived avatar colour (any CSS colour)
   prod-uat-aws-k8s-cluster:
-    readOnly: true
-ai:
-  providers:
-    - name: claude
-      type: anthropic
-    - name: simplismart
-      type: openaicompat
-      baseURL: https://<endpoint>/v1
-      local: true
-    - name: ollama
-      type: openaicompat
-      baseURL: http://localhost:11434/v1
-      local: true
+    readOnly: true            # Apply, Delete and Shell are refused in the backend
+hotbar:                       # pinned clusters, in display order
+  - prod-01
+  - prod-uat-aws-k8s-cluster
 ```
 
-API keys are stored in the OS keychain, never in this file.
+The hotbar and tags are also set from the UI (pin, drag to reorder). The audit log is `~/.spar/audit.jsonl`.
+
+Planned keys, not read yet: per-cluster `aiPolicy` (`off | local-only | any`) and `prometheus` (`url`, `orgID`) and a top-level `ai.providers` list (Phases 3–4). AI API keys will be stored in the OS keychain, never in this file.
 
 ## Principles
 
 - **Clean room.** No Lens code is copied, decompiled or patched. Open-source code is reused only as its licence allows.
 - **Kubernetes RBAC is the authority.** Spar never grants more than the cluster does.
+- **Never contacts a cluster without your action.** Spar connects, and runs exec or SSO credential plugins, only when you click, expand, use the hotbar or press Connect. Contexts with credential plugins are never retried in the background, and expired credentials stop that cluster until you reconnect ([ADR 0008](docs/adr/0008-no-implicit-cluster-contact.md)).
 - **AI reads, humans write.** The model gets read-only tools. Every change it proposes is a diff that you apply.
 - **Secrets stay put.** Secret values are never cached or sent to AI. Redaction runs before anything leaves the process.
 - **No accounts, no telemetry, no paywall.**
 
 ## Development
 
-Not yet scaffolded. The Phase 1 implementation plan will define the setup (`go`, `wails`, `pnpm`) and the commands.
+### Prerequisites
+
+- **Go 1.27** (see `go.mod`).
+- **Node 26** with npm (the web app uses `npm ci`).
+- **Wails CLI v2.17.0:**
+  ```sh
+  go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.0
+  ```
+  The Makefile finds `wails` on `PATH`, else in `$(go env GOPATH)/bin`.
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`).
+- For `make lint`: `golangci-lint`.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `make dev` | Runs the desktop app with hot reload (`wails dev` in `cmd/spar`; Wails runs `npm ci` and the Vite dev server for `web/`). |
+| `make build` | Builds the desktop app; on macOS the bundle is `cmd/spar/build/bin/Spar.app`. |
+| `make test` | Go unit tests: `go test ./internal/...`. |
+| `make lint` | `golangci-lint run ./...`. |
+| `make test-envtest` | Integration tests against a real kube-apiserver and etcd (envtest, Kubernetes 1.37; assets fetched by a pinned `setup-envtest`). |
+| `make perf` | The 10k-pod benchmark (envtest, tags `envtest perf`): cold and warm snapshot time and heap. |
+| `npm --prefix web test` | Frontend unit tests (Vitest + Testing Library). |
+| `make web` | Builds only the frontend into `web/dist`. |
+
+`SPAR_HOME=/some/dir` points Spar at a scratch config and audit log, which is handy for `make dev` against a test kubeconfig (`KUBECONFIG=...`).
+
+### Live measurements (read-only)
+
+`test/live` measures cold sync against a real cluster. It is behind the `live` build tag and skips unless `SPAR_LIVE_CONTEXT` names a kubeconfig context:
+
+```sh
+SPAR_LIVE_CONTEXT=my-context go test -tags live -count=1 -v -run ColdSync ./test/live/
+```
+
+It only issues GET, LIST and WATCH requests, plus the SelfSubjectAccessReviews that Spar's normal subscribe path creates.
+
+### Preview app (local only)
+
+`.superpowers/refresh-preview.sh` rebuilds a "Spar Preview" app from the latest pushed `feat/phase-1-core` in a separate worktree (`../spar-preview`), copies it to `~/Applications/Spar Preview.app` and opens it. It is a local maintainer script: `.superpowers/` is gitignored, so the script is not in the repository.
 
 ## License
 
