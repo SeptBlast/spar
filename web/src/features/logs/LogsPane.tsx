@@ -1,0 +1,237 @@
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { ArrowDown, Download, RotateCw } from 'lucide-react'
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
+import { useDockStore } from '@/app/spar'
+import { Button } from '@/components/ui/button'
+import type { DockState, DockTab } from '@/features/dock/dockStore'
+import { cn } from '@/lib/utils'
+import { compileSearch, type LogMatcher } from './logSearch'
+import type { RingBuffer } from './ringBuffer'
+
+const LINE_HEIGHT = 18
+/** Pixels from the bottom that still count as "at the latest line". */
+const BOTTOM_SLACK = 24
+
+/**
+ * MatchIndex keeps the sequence numbers of matching lines. It is extended
+ * incrementally as lines arrive and rebuilt only when the query or the
+ * buffer (a restarted stream) changes; evicted lines drop off the front.
+ */
+interface MatchIndex {
+  buffer: RingBuffer<string> | null
+  key: string | null
+  next: number
+  seqs: number[]
+}
+
+function updateMatches(ix: MatchIndex, buffer: RingBuffer<string>, matcher: LogMatcher | null) {
+  const key = matcher?.key ?? null
+  if (ix.buffer !== buffer || ix.key !== key) {
+    ix.buffer = buffer
+    ix.key = key
+    ix.next = buffer.firstSeq
+    ix.seqs = []
+  }
+  if (!matcher) return
+  for (let s = Math.max(ix.next, buffer.firstSeq); s < buffer.nextSeq; s++) {
+    if (matcher.test(buffer.atSeq(s)!)) ix.seqs.push(s)
+  }
+  ix.next = buffer.nextSeq
+  let drop = 0
+  while (drop < ix.seqs.length && ix.seqs[drop] < buffer.firstSeq) drop++
+  if (drop) ix.seqs.splice(0, drop)
+}
+
+function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange(v: boolean): void }) {
+  return (
+    <label className="inline-flex items-center gap-1 select-none">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      {label}
+    </label>
+  )
+}
+
+function Highlighted({ text, matcher }: { text: string; matcher: LogMatcher | null }) {
+  if (!matcher) return text
+  return matcher.split(text).map((p, i) =>
+    p.match ? (
+      <mark key={i} className="rounded-sm bg-yellow-300/70 text-inherit dark:bg-yellow-500/40">
+        {p.text}
+      </mark>
+    ) : (
+      p.text
+    ),
+  )
+}
+
+/**
+ * LogsPane is one log tab of the dock (spec §6.7): a virtualised view over
+ * the tab's RingBuffer with a toolbar (container, follow, previous,
+ * timestamps, wrap, search with regex and matching-only, download). Log
+ * text is always rendered as React text, never as HTML. Scrolling up
+ * pauses follow; "Jump to latest" resumes it.
+ */
+export function LogsPane({ tab }: { tab: DockTab }) {
+  const dock = useDockStore()
+  const [version, bump] = useReducer((n: number) => n + 1, 0)
+  const [follow, setFollow] = useState(true)
+  const [wrap, setWrap] = useState(false)
+  const [query, setQuery] = useState('')
+  const [regex, setRegex] = useState(false)
+  const [matchingOnly, setMatchingOnly] = useState(true)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const ix = useRef<MatchIndex>({ buffer: null, key: null, next: 0, seqs: [] })
+
+  useEffect(() => dock.getState().subscribeData(tab.id, bump), [dock, tab.id])
+
+  const { matcher, error: searchError } = useMemo(() => compileSearch(query, regex), [query, regex])
+  const buffer = dock.getState().logs(tab.id)
+  updateMatches(ix.current, buffer, matcher)
+  const filtered = matcher !== null && matchingOnly
+  const count = filtered ? ix.current.seqs.length : buffer.length
+  const seqAt = (i: number) => (filtered ? ix.current.seqs[i] : buffer.firstSeq + i)
+
+  const virtualizer = useVirtualizer({
+    count,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => LINE_HEIGHT,
+    overscan: 20,
+  })
+
+  // Follow: keep the latest line in view as lines arrive.
+  useEffect(() => {
+    if (follow && count > 0) virtualizer.scrollToIndex(count - 1, { align: 'end' })
+  }, [follow, count, version, virtualizer])
+
+  // Row heights vary only when lines wrap; re-measure on toggle.
+  useEffect(() => {
+    virtualizer.measure()
+  }, [wrap, virtualizer])
+
+  const onScroll = () => {
+    const el = scrollRef.current
+    if (el) setFollow(el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK)
+  }
+
+  const jump = () => {
+    setFollow(true)
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }
+
+  const download = () => {
+    const lines = buffer.toArray()
+    const blob = new Blob([lines.length ? `${lines.join('\n')}\n` : ''], { type: 'text/plain' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${tab.ref.name}-${tab.container}.log`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
+
+  const restart = (p: Parameters<DockState['restartLogs']>[1]) => {
+    setFollow(true)
+    void dock.getState().restartLogs(tab.id, p)
+  }
+
+  const reconnect = (
+    <Button size="xs" variant="outline" onClick={() => void dock.getState().reconnect(tab.id)}>
+      <RotateCw aria-hidden />
+      Reconnect
+    </Button>
+  )
+  let banner: ReactNode = null
+  if (tab.error) {
+    banner = (
+      <div className="flex items-center gap-2 border-b px-2 py-1 text-xs">
+        <span role="alert" className="text-status-error">
+          {tab.error.message}
+        </span>
+        {reconnect}
+      </div>
+    )
+  } else if (tab.status === 'idle' || tab.status === 'ended') {
+    banner = (
+      <div role="status" className="flex items-center gap-2 border-b px-2 py-1 text-xs text-muted-foreground">
+        {tab.status === 'idle' ? 'Not streaming.' : 'Stream ended.'}
+        {reconnect}
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        role="toolbar"
+        aria-label="Log options"
+        className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-2 py-1 text-xs"
+      >
+        <select
+          aria-label="Container"
+          className="rounded border bg-background px-1 py-0.5"
+          value={tab.container}
+          onChange={(e) => restart({ container: e.target.value })}
+        >
+          {tab.containers.map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.kind === 'main' ? c.name : `${c.name} (${c.kind})`}
+            </option>
+          ))}
+        </select>
+        <Toggle label="Follow" checked={follow} onChange={(v) => (v ? jump() : setFollow(false))} />
+        <Toggle label="Previous" checked={tab.previous} onChange={(v) => restart({ previous: v })} />
+        <Toggle label="Timestamps" checked={tab.timestamps} onChange={(v) => restart({ timestamps: v })} />
+        <Toggle label="Wrap" checked={wrap} onChange={setWrap} />
+        <input
+          type="search"
+          aria-label="Search logs"
+          placeholder="Search"
+          className="w-40 rounded border bg-background px-1 py-0.5"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <Toggle label="Regex" checked={regex} onChange={setRegex} />
+        <Toggle label="Matching only" checked={matchingOnly} onChange={setMatchingOnly} />
+        {matcher && <span className="text-muted-foreground">{ix.current.seqs.length} matches</span>}
+        {searchError && (
+          <span role="alert" className="text-status-error">
+            {searchError}
+          </span>
+        )}
+        <Button size="xs" variant="ghost" className="ml-auto" onClick={download}>
+          <Download aria-hidden />
+          Download
+        </Button>
+      </div>
+      {banner}
+      <div
+        ref={scrollRef}
+        data-testid="log-scroller"
+        onScroll={onScroll}
+        className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-[18px]"
+      >
+        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+          {virtualizer.getVirtualItems().map((v) => (
+            <div
+              key={v.key}
+              data-index={v.index}
+              ref={wrap ? virtualizer.measureElement : undefined}
+              data-testid="log-line"
+              className={cn('absolute left-0 w-full px-2', wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}
+              style={{ transform: `translateY(${v.start}px)`, minHeight: LINE_HEIGHT }}
+            >
+              <Highlighted text={buffer.atSeq(seqAt(v.index)) ?? ''} matcher={matcher} />
+            </div>
+          ))}
+        </div>
+      </div>
+      {!follow && (
+        <Button size="xs" className="absolute right-4 bottom-3 shadow" onClick={jump}>
+          <ArrowDown aria-hidden />
+          Jump to latest
+        </Button>
+      )}
+    </div>
+  )
+}

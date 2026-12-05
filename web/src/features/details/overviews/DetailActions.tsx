@@ -4,13 +4,8 @@ import { useStore } from 'zustand'
 import { useClusterStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { GuardedButton } from '@/features/actions/GuardedButton'
-import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
 import type { ObjectRef } from '@/transport/types'
 import { kubectlGetCommand } from './podFormat'
-
-/** Tooltips while the bottom dock (Task 21) does not exist. */
-export const LOGS_DOCK_TOOLTIP = 'Logs dock arrives in Task 21'
-export const SHELL_DOCK_TOOLTIP = 'Shell dock arrives in Task 21'
 
 interface WailsClipboard {
   runtime?: { ClipboardSetText?(text: string): Promise<boolean> }
@@ -40,10 +35,10 @@ interface DetailActionsProps {
   onEdit(): void
   /** Open the guarded delete confirmation. */
   onDelete(): void
-  /** Open the logs dock; absent until the dock exists (Task 21). */
-  onLogs?(): void
-  /** Open a shell in the dock; absent until the dock exists (Task 21). */
-  onShell?(): void
+  /** Open the pod's logs in the dock. */
+  onLogs(): void
+  /** Open a shell in the pod in the dock. */
+  onShell(): void
 }
 
 /**
@@ -82,20 +77,16 @@ export function DetailActions({ objRef, readOnly, deleted, onEdit, onDelete, onL
   return (
     <div role="toolbar" aria-label="Actions" className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1">
       {pod && (
-        <span className="inline-flex" title={onLogs ? undefined : LOGS_DOCK_TOOLTIP}>
-          <Button variant="ghost" size="xs" disabled={!onLogs} onClick={onLogs}>
-            <FileText aria-hidden />
-            Logs
-          </Button>
-        </span>
+        <Button variant="ghost" size="xs" onClick={onLogs}>
+          <FileText aria-hidden />
+          Logs
+        </Button>
       )}
       {pod && (
-        <span className="inline-flex" title={readOnly ? READ_ONLY_TOOLTIP : onShell ? undefined : SHELL_DOCK_TOOLTIP}>
-          <Button variant="ghost" size="xs" disabled={readOnly || deleted || !onShell} onClick={onShell}>
-            <SquareTerminal aria-hidden />
-            Shell
-          </Button>
-        </span>
+        <GuardedButton variant="ghost" size="xs" readOnly={readOnly} disabled={deleted} onClick={onShell}>
+          <SquareTerminal aria-hidden />
+          Shell
+        </GuardedButton>
       )}
       <GuardedButton variant="ghost" size="xs" readOnly={readOnly} disabled={deleted} onClick={onEdit}>
         <Pencil aria-hidden />

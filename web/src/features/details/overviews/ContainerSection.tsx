@@ -1,5 +1,6 @@
-import { ArrowRightLeft } from 'lucide-react'
+import { ArrowRightLeft, FileText, SquareTerminal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { GuardedButton } from '@/features/actions/GuardedButton'
 import { containerColor, containerTitle } from '@/features/resources/cells/ContainerDots'
 import { isAccelerator } from '@/lib/accelerators'
 import { cn } from '@/lib/utils'
@@ -51,18 +52,25 @@ const PROBES: [string, string][] = [
  * status circle (the table's colour rules), status and last status, image,
  * ports with a Forward… button (disabled until Phase 2), environment and
  * mounts (collapsed, with counts), probe chips, command, arguments,
- * requests and limits (accelerators marked), and a metrics slot.
+ * requests and limits (accelerators marked), and a metrics slot. Logs and
+ * Shell open this container in the dock (Shell is a mutate action).
  */
 export function ContainerSection({
   spec,
   status,
   init,
   now,
+  readOnly,
+  onLogs,
+  onShell,
 }: {
   spec: Obj
   status: Obj | undefined
   init: boolean
   now: Date
+  readOnly: boolean
+  onLogs(container: string): void
+  onShell(container: string): void
 }) {
   const name = str(spec.name)
   const cs = containerState(spec, status, init)
@@ -92,6 +100,16 @@ export function ContainerSection({
         />
         <span className="truncate">{name}</span>
         {cs.sidecar && <span className="font-normal text-muted-foreground">sidecar</span>}
+        <span className="ml-auto flex gap-1 font-normal">
+          <Button size="xs" variant="ghost" aria-label={`Logs ${name}`} onClick={() => onLogs(name)}>
+            <FileText aria-hidden />
+            Logs
+          </Button>
+          <GuardedButton size="xs" variant="ghost" readOnly={readOnly} aria-label={`Shell ${name}`} onClick={() => onShell(name)}>
+            <SquareTerminal aria-hidden />
+            Shell
+          </GuardedButton>
+        </span>
       </h4>
       <PropertiesTable>
         <Prop label="Status">{statusText || 'Waiting (not reported yet)'}</Prop>

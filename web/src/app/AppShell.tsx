@@ -1,5 +1,7 @@
 import { PanelBottom, PanelRight } from 'lucide-react'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
+import { useStore } from 'zustand'
+import { useDockStore } from '@/app/spar'
 import { usePaneHistoryKeys } from '@/app/usePaneHistoryKeys'
 import { Workspace } from '@/app/Workspace'
 import { Button } from '@/components/ui/button'
@@ -7,6 +9,7 @@ import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { ClusterTree } from '@/features/catalog/ClusterTree'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { DetailPanel } from '@/features/details/DetailPanel'
+import { Dock } from '@/features/dock/Dock'
 import { useRefreshNav } from '@/features/nav/discovery'
 import { NavTree } from '@/features/nav/NavTree'
 import { usePanesFollowCatalog, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
@@ -40,14 +43,15 @@ interface AppShellProps {
  * expanded cluster's navigation tree) | workspace (pane container) | detail
  * panel, with the bottom dock under the workspace. The detail panel follows
  * the focused pane (state/panes.ts).
- * The dock is a placeholder that Task 21 fills. A production cluster in the
+ * The dock (logs and shells) is toggled with ⌘J. A production cluster in the
  * focused pane puts a red accent border on the shell. Components below
  * reach the transport and cluster store through SparProvider.
  */
 export function AppShell({ clusters, desktop }: AppShellProps) {
   useSystemTheme()
   const [detailOpen, setDetailOpen] = useState(true)
-  const [dockOpen, setDockOpen] = useState(true)
+  const dock = useDockStore()
+  const dockOpen = useStore(dock, (s) => s.open)
   const focusedPane = usePanes((s) => s.focused)
   const { production } = useClusterGuards(usePaneCluster(focusedPane))
   usePanesFollowCatalog(clusters)
@@ -74,7 +78,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
             className="size-7"
             aria-label="Toggle bottom dock"
             aria-pressed={dockOpen}
-            onClick={() => setDockOpen((v) => !v)}
+            onClick={() => dock.getState().toggle()}
           >
             <PanelBottom />
           </Button>
@@ -109,15 +113,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
               </aside>
             )}
           </div>
-          {dockOpen && (
-            <section
-              aria-label="Dock"
-              data-region="dock"
-              className="flex h-56 shrink-0 flex-col border-t bg-background"
-            >
-              <Placeholder title="Dock">Logs and terminals open here.</Placeholder>
-            </section>
-          )}
+          <Dock />
         </div>
       </div>
     </div>
@@ -125,14 +121,3 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
 }
 
 const renderNav = (clusterId: string) => <NavTree clusterId={clusterId} />
-
-function Placeholder({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <>
-      <div className="flex h-9 shrink-0 items-center border-b px-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        {title}
-      </div>
-      <div className="p-3 text-xs text-muted-foreground">{children}</div>
-    </>
-  )
-}

@@ -3,6 +3,7 @@ import { afterAll, beforeAll } from 'vitest'
 import type { ReactNode } from 'react'
 import { SparProvider } from '@/app/SparContext'
 import { createClusterStore } from '@/features/clusters/clusterStore'
+import { createDockStore } from '@/features/dock/dockStore'
 import { initialPanesState, usePanes } from '@/state/panes'
 import { createMemoryTransport, type MemoryHandlers } from '@/transport/memory'
 import type { ClusterInfo } from '@/transport/types'
@@ -24,7 +25,8 @@ export function clusterInfo(id: string, over: Partial<ClusterInfo> = {}): Cluste
 
 /**
  * renderWithSpar renders `ui` inside a SparProvider backed by a memory
- * transport with one ready cluster `c1`, focused, and a fresh pane store.
+ * transport with one ready cluster `c1`, focused, a fresh pane store and a
+ * fresh dock store.
  */
 export async function renderWithSpar(ui: ReactNode, handlers: MemoryHandlers = {}) {
   usePanes.setState(initialPanesState())
@@ -35,16 +37,17 @@ export async function renderWithSpar(ui: ReactNode, handlers: MemoryHandlers = {
     ...handlers,
   })
   const clusters = createClusterStore(t)
+  const dock = createDockStore(t, clusters)
   await act(async () => {
     await clusters.getState().start()
     clusters.getState().focus('c1')
   })
   const r = render(
-    <SparProvider transport={t} clusters={clusters}>
+    <SparProvider transport={t} clusters={clusters} dock={dock}>
       {ui}
     </SparProvider>,
   )
-  return { ...r, t, clusters }
+  return { ...r, t, clusters, dock }
 }
 
 /**

@@ -23,11 +23,21 @@ afterEach(() => {
 function renderActions(ref: ObjectRef, opts: { readOnly?: boolean; deleted?: boolean } = {}) {
   const onEdit = vi.fn()
   const onDelete = vi.fn()
+  const onLogs = vi.fn()
+  const onShell = vi.fn()
   const r = renderWithSpar(
-    <DetailActions objRef={ref} readOnly={!!opts.readOnly} deleted={!!opts.deleted} onEdit={onEdit} onDelete={onDelete} />,
+    <DetailActions
+      objRef={ref}
+      readOnly={!!opts.readOnly}
+      deleted={!!opts.deleted}
+      onEdit={onEdit}
+      onDelete={onDelete}
+      onLogs={onLogs}
+      onShell={onShell}
+    />,
     { ListClusters: async () => [clusterInfo('c1', { name: 'arn:aws:eks:ap-south-1:1:cluster/prod' })] },
   )
-  return { r, onEdit, onDelete }
+  return { r, onEdit, onDelete, onLogs, onShell }
 }
 
 describe('DetailActions', () => {
@@ -43,14 +53,19 @@ describe('DetailActions', () => {
     expect(screen.getByRole('button', { name: 'Copy kubectl command' })).toBeEnabled()
   })
 
-  it('Logs and Shell wait for the dock', async () => {
-    await renderActions(POD).r
-    const logs = screen.getByRole('button', { name: 'Logs' })
-    expect(logs).toBeDisabled()
-    expect(logs.closest('[title]')).toHaveAttribute('title', 'Logs dock arrives in Task 21')
-    const shell = screen.getByRole('button', { name: 'Shell' })
-    expect(shell).toBeDisabled()
-    expect(shell.closest('[title]')).toHaveAttribute('title', 'Shell dock arrives in Task 21')
+  it('Logs and Shell open the dock', async () => {
+    const { r, onLogs, onShell } = renderActions(POD)
+    await r
+    await userEvent.click(screen.getByRole('button', { name: 'Logs' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Shell' }))
+    expect(onLogs).toHaveBeenCalledOnce()
+    expect(onShell).toHaveBeenCalledOnce()
+  })
+
+  it('Logs stays available on read-only; Shell does not', async () => {
+    await renderActions(POD, { readOnly: true }).r
+    expect(screen.getByRole('button', { name: 'Logs' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Shell' })).toBeDisabled()
   })
 
   it('Logs and Shell are for pods only', async () => {

@@ -233,11 +233,12 @@ describe('DetailPanel', () => {
   })
 
   it('a Pod gets the rich Pod overview with the header actions', async () => {
-    await open((t) => objectHandlers(t))
+    const { dock } = await open((t) => ({ ...objectHandlers(t), OpenLogs: async () => 's1' }))
     expect(await screen.findByRole('region', { name: 'Properties' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Containers' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Logs' })).toBeDisabled()
     expect(screen.queryByRole('table', { name: 'Conditions' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Logs' }))
+    expect(dock.getState().tabs).toMatchObject([{ kind: 'logs', ref: POD, status: 'live' }])
   })
 
   it('mounts the YAML tab on its first visit only, then keeps it mounted', async () => {

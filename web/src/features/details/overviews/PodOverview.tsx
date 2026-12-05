@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react'
+import { useDockStore } from '@/app/spar'
+import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
+import { podTarget } from '@/features/dock/podTarget'
 import { useDiscovery } from '@/features/nav/discovery'
 import { LinkCell } from '@/features/resources/cells/LinkCell'
 import { kindTarget, openNamespace, openObject } from '@/features/resources/links'
@@ -70,8 +73,16 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
   const usable = useClusterUsable(objRef.cluster)
   const types = useDiscovery(objRef.cluster, usable)?.types
   const events = useObjectEvents(objRef)
+  const dock = useDockStore()
+  const { readOnly } = useClusterGuards(objRef.cluster)
 
   if (!object) return <p className="p-3 text-xs text-muted-foreground">Loading…</p>
+
+  const dockProps = {
+    readOnly,
+    onLogs: (c: string) => void dock.getState().openLogs(podTarget(objRef, object, c)),
+    onShell: (c: string) => void dock.getState().openExec(podTarget(objRef, object, c)),
+  }
 
   const now = new Date(nowMs)
   const meta = record(object.metadata)
@@ -214,7 +225,7 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
       {inits.length > 0 && (
         <Section title="Init Containers">
           {inits.map((c) => (
-            <ContainerSection key={str(c.name)} spec={c} status={initStatus.get(str(c.name))} init now={now} />
+            <ContainerSection key={str(c.name)} spec={c} status={initStatus.get(str(c.name))} init now={now} {...dockProps} />
           ))}
         </Section>
       )}
@@ -224,7 +235,7 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
           <p className="text-muted-foreground">No containers</p>
         ) : (
           mains.map((c) => (
-            <ContainerSection key={str(c.name)} spec={c} status={mainStatus.get(str(c.name))} init={false} now={now} />
+            <ContainerSection key={str(c.name)} spec={c} status={mainStatus.get(str(c.name))} init={false} now={now} {...dockProps} />
           ))
         )}
       </Section>

@@ -1,9 +1,11 @@
 import { X } from 'lucide-react'
 import { createElement, lazy, Suspense, useState, type ReactNode } from 'react'
+import { useDockStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
+import { podTarget } from '@/features/dock/podTarget'
 import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
 import { usePane, usePanes } from '@/state/panes'
 import type { ObjectRef } from '@/transport/types'
@@ -41,6 +43,7 @@ export function DetailPanel({ paneId }: { paneId: string }) {
 
 function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }) {
   const update = usePanes((s) => s.update)
+  const dock = useDockStore()
   const { readOnly, production } = useClusterGuards(objRef.cluster)
   const { object, deleted, error } = useObjectSubscription(objRef)
   const [tab, setTabState] = useState('overview')
@@ -76,6 +79,8 @@ function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }
         deleted={deleted}
         onEdit={() => setTab('yaml')}
         onDelete={() => setDeleting(true)}
+        onLogs={() => void dock.getState().openLogs(podTarget(objRef, object))}
+        onShell={() => void dock.getState().openExec(podTarget(objRef, object))}
       />
 
       {deleted && (
