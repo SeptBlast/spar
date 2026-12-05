@@ -152,4 +152,53 @@ describe('pane history housekeeping', () => {
     s().update('pane-1', { cluster: 'c2' })
     expect(pane().shownColumns).toEqual([])
   })
+
+  it('panes split caps at 4 and close keeps one', () => {
+    const st = () => usePanes.getState()
+    st().update('pane-1', { cluster: 'c1', gvr: PODS, namespaces: ['ml'], selection: ref })
+    expect(st().split('pane-1', 'h')).toBe(true)
+    expect(st().panes).toHaveLength(2)
+    const second = st().panes[1]
+    // A split copies the location, not the selection, and takes focus.
+    expect(second).toMatchObject({ cluster: 'c1', gvr: PODS, namespaces: ['ml'], selection: null })
+    expect(st().focused).toBe(second.id)
+    expect(st().splitDir).toBe('h')
+    expect(st().split(second.id, 'v')).toBe(true)
+    expect(st().splitDir).toBe('v')
+    expect(st().split('pane-1', 'h')).toBe(true)
+    expect(st().panes).toHaveLength(4)
+    expect(st().split('pane-1', 'h')).toBe(false)
+    expect(st().panes).toHaveLength(4)
+
+    st().focus('pane-1')
+    expect(st().focused).toBe('pane-1')
+    for (const p of [...st().panes]) st().closePane(p.id)
+    expect(st().panes).toHaveLength(1)
+    expect(st().focused).toBe(st().panes[0].id)
+  })
+
+  it('linked panes share gvr namespaces and search', () => {
+    const st = () => usePanes.getState()
+    st().update('pane-1', { cluster: 'c1', gvr: PODS })
+    st().split('pane-1', 'h')
+    const b = st().panes[1].id
+    st().update(b, { cluster: 'c2' })
+    st().linkFilters('g1', ['pane-1', b])
+
+    st().update('pane-1', { gvr: DEPLOYS, namespaces: ['ml'], search: 'web' })
+    expect(st().panes[1]).toMatchObject({ cluster: 'c2', gvr: DEPLOYS, namespaces: ['ml'], search: 'web' })
+    // The cluster, selection and sort stay per pane.
+    st().update(b, { selection: { ...ref, cluster: 'c2', gvr: DEPLOYS }, sort: { column: 'Age', desc: true } })
+    expect(st().panes[0].selection).toBeNull()
+    expect(st().panes[0].sort).toBeNull()
+    st().navigate(b, { search: 'api' })
+    expect(st().panes[0].search).toBe('api')
+
+    // Unlinking stops the sharing; closing a pane drops it from its group.
+    st().linkFilters('g1', ['pane-1'])
+    expect(st().panes[1].linkGroup).toBeUndefined()
+    st().update('pane-1', { search: 'x' })
+    expect(st().panes[1].search).toBe('api')
+  })
 })
+

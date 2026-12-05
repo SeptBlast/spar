@@ -1,6 +1,6 @@
 import type { DockSnapshot, DockStore } from '@/features/dock/dockStore'
 import { THEMES, useTheme, type Theme } from '@/features/theme/theme'
-import { newPane, usePanes, type Pane, type PanesState } from './panes'
+import { MAX_PANES, newPane, usePanes, type Pane, type PanesState } from './panes'
 
 export const WORKSPACE_KEY = 'spar.workspace.v1'
 const SAVE_DEBOUNCE_MS = 500
@@ -19,8 +19,13 @@ export interface Workspace {
   columnWidths: PanesState['columnWidths']
   detailWidth: number
   detailOpen: boolean
+  /** Split direction and pane sizes (absent in older saves). */
+  splitDir?: PanesState['splitDir']
+  paneSizes?: PanesState['paneSizes']
   dock: DockSnapshot
   theme: Theme
+  /** Text size multiplier; absent in older saves (1). */
+  fontScale?: number
 }
 
 export function snapshotWorkspace(dock: DockStore): Workspace {
@@ -33,8 +38,11 @@ export function snapshotWorkspace(dock: DockStore): Workspace {
     columnWidths: p.columnWidths,
     detailWidth: p.detailWidth,
     detailOpen: p.detailOpen,
+    splitDir: p.splitDir,
+    paneSizes: p.paneSizes,
     dock: dock.getState().serialize(),
     theme: useTheme.getState().theme,
+    fontScale: useTheme.getState().fontScale,
   }
 }
 
@@ -67,7 +75,7 @@ export function loadWorkspace(storage: Storage): Workspace | null {
     return null
   }
   if (!isObj(raw) || raw.v !== 1) return null
-  if (!Array.isArray(raw.panes) || raw.panes.length === 0 || !raw.panes.every(validPane)) return null
+  if (!Array.isArray(raw.panes) || raw.panes.length === 0 || raw.panes.length > MAX_PANES || !raw.panes.every(validPane)) return null
   if (!validDock(raw.dock)) return null
   return {
     v: 1,
@@ -77,8 +85,11 @@ export function loadWorkspace(storage: Storage): Workspace | null {
     columnWidths: isObj(raw.columnWidths) ? (raw.columnWidths as Workspace['columnWidths']) : {},
     detailWidth: typeof raw.detailWidth === 'number' ? raw.detailWidth : NaN,
     detailOpen: raw.detailOpen !== false,
+    splitDir: raw.splitDir === 'v' ? 'v' : 'h',
+    paneSizes: isObj(raw.paneSizes) ? (raw.paneSizes as Workspace['paneSizes']) : {},
     dock: raw.dock,
     theme: THEMES.includes(raw.theme as Theme) ? (raw.theme as Theme) : 'system',
+    fontScale: typeof raw.fontScale === 'number' ? raw.fontScale : 1,
   }
 }
 
@@ -101,11 +112,14 @@ export function restoreWorkspace(ws: Workspace, dock: DockStore) {
     navExpanded: ws.navExpanded,
     columnWidths: ws.columnWidths,
     detailOpen: ws.detailOpen,
+    splitDir: ws.splitDir ?? 'h',
+    paneSizes: ws.paneSizes ?? {},
     history: {},
   })
   if (Number.isFinite(ws.detailWidth)) p.setDetailWidth(ws.detailWidth)
   dock.getState().hydrate(ws.dock)
   useTheme.getState().setTheme(ws.theme)
+  useTheme.getState().setFontScale(ws.fontScale ?? 1)
 }
 
 /**

@@ -5,7 +5,7 @@ import { useClusterStore, useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { THEMES, useTheme } from '@/features/theme/theme'
+import { FONT_SCALE_MAX, FONT_SCALE_MIN, THEMES, useTheme } from '@/features/theme/theme'
 import { toSparError } from '@/transport/transport'
 import type { ClusterTags, Settings } from '@/transport/types'
 import { useAppSettings } from './appSettings'
@@ -50,6 +50,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   const clusters = useClusterStore()
   const infos = useStore(clusters, (s) => s.clusters)
   const theme = useTheme((s) => s.theme)
+  const fontScale = useTheme((s) => s.fontScale)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [sourcesText, setSourcesText] = useState('')
   const [files, setFiles] = useState<string[]>([])
@@ -149,6 +150,36 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     ))}
                   </div>
                 </fieldset>
+                <div className="grid gap-1">
+                  <span className="font-medium">Text size</span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label="Decrease text size"
+                      disabled={fontScale <= FONT_SCALE_MIN}
+                      onClick={() => useTheme.getState().zoom(-1)}
+                    >
+                      A−
+                    </Button>
+                    <span aria-live="polite" className="w-12 text-center tabular-nums">
+                      {Math.round(fontScale * 100)}%
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label="Increase text size"
+                      disabled={fontScale >= FONT_SCALE_MAX}
+                      onClick={() => useTheme.getState().zoom(1)}
+                    >
+                      A+
+                    </Button>
+                    <Button variant="ghost" size="sm" disabled={fontScale === 1} onClick={() => useTheme.getState().zoom(0)}>
+                      Reset
+                    </Button>
+                  </div>
+                  <span className="text-muted-foreground">Also ⌘= / ⌘- / ⌘0. Applies at once.</span>
+                </div>
                 <NumberField
                   label="Informer grace (seconds)"
                   hint="How long an unused informer keeps running (10–3600)."

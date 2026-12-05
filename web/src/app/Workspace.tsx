@@ -1,5 +1,5 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, Merge, X } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useClusterStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
@@ -7,6 +7,7 @@ import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { HEALTH_DOT_CLASS, shortName, STATE_LABEL } from '@/features/clusters/health'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { useDiscovery } from '@/features/nav/discovery'
+import { Splitter } from '@/features/layout/Splitter'
 import { ApplicationsView } from '@/features/nav/ApplicationsView'
 import { ClusterOverview } from '@/features/overview/ClusterOverview'
 import { Filters } from '@/features/resources/Filters'
@@ -14,17 +15,59 @@ import { ResourceTable } from '@/features/resources/ResourceTable'
 import { usePodMetrics } from '@/features/resources/usePodMetrics'
 import { usePaneCluster, usePaneSubscription } from '@/features/resources/useSubscription'
 import { cn } from '@/lib/utils'
-import { usePane, usePanes } from '@/state/panes'
+import { MIN_PANE_SIZE, usePane, usePanes } from '@/state/panes'
 import type { ObjectRef } from '@/transport/types'
 
 /**
- * The workspace pane container (spec §6.2). Task 19 renders exactly one
- * pane from state/panes.ts; Task 26 splits it into up to four.
+ * The workspace (spec §6.2): up to four panes side by side ('h') or stacked
+ * ('v'), each with its own cluster, type, filters and guards. Splitters
+ * resize them (at least MIN_PANE_SIZE px); the last pane takes the rest.
  */
 export function Workspace() {
-  const paneId = usePanes((s) => s.panes[0]?.id)
-  if (!paneId) return null
-  return <PaneView paneId={paneId} />
+  const ids = usePanes((s) => s.panes.map((p) => p.id).join(' '))
+  const dir = usePanes((s) => s.splitDir)
+  const sizes = usePanes((s) => s.paneSizes)
+  const setPaneSize = usePanes((s) => s.setPaneSize)
+  const paneIds = ids ? ids.split(' ') : []
+  const els = useRef(new Map<string, HTMLElement>())
+  const horizontal = dir === 'h'
+  return (
+    <div className={cn('flex min-h-0 min-w-0 flex-1', !horizontal && 'flex-col')}>
+      {paneIds.map((id, i) => {
+        const last = i === paneIds.length - 1
+        const size = last ? undefined : sizes[id]
+        return (
+          <Fragment key={id}>
+            <div
+              ref={(el) => {
+                if (el) els.current.set(id, el)
+                else els.current.delete(id)
+              }}
+              className={cn('flex min-h-0 min-w-0', size === undefined && 'flex-1')}
+              style={size === undefined ? undefined : { [horizontal ? 'width' : 'height']: size, flexShrink: 0 }}
+            >
+              <PaneView paneId={id} closable={paneIds.length > 1} />
+            </div>
+            {!last && (
+              <Splitter
+                label="Resize pane"
+                orientation={horizontal ? 'vertical' : 'horizontal'}
+                min={MIN_PANE_SIZE}
+                max={4000}
+                value={sizes[id]}
+                measure={() => {
+                  const el = els.current.get(id)
+                  return (horizontal ? el?.offsetWidth : el?.offsetHeight) ?? MIN_PANE_SIZE
+                }}
+                onChange={(px) => setPaneSize(id, px)}
+                className={horizontal ? 'border-l' : 'border-t'}
+              />
+            )}
+          </Fragment>
+        )
+      })}
+    </div>
+  )
 }
 
 /**
@@ -32,7 +75,7 @@ export function Workspace() {
  * (spec §6.4): the cluster Overview, Applications, or filters and the live
  * table of a resource type.
  */
-export function PaneView({ paneId }: { paneId: string }) {
+export function PaneView({ paneId, closable = false }: { paneId: string; closable?: boolean }) {
   const clusters = useClusterStore()
   const cluster = usePaneCluster(paneId)
   const info = useStore(clusters, (s) => s.clusters.find((c) => c.id === cluster))
@@ -44,17 +87,24 @@ export function PaneView({ paneId }: { paneId: string }) {
   const { state, error, loading } = usePaneSubscription(paneId)
   const [bulkDelete, setBulkDelete] = useState<ObjectRef[] | null>(null)
 
-  // Namespaces and selection belong to a cluster: reset them when the
-  // pane's cluster changes.
+  // Namespaces and selection belong to a cluster. An explicit cluster change
+  // resets them in the store (patchPane); a pane that follows the focused
+  // cluster (no cluster of its own) resets them here.
   const prevCluster = useRef(cluster)
+  const followsFocus = !pane?.cluster
   useEffect(() => {
     if (prevCluster.current !== cluster) {
       prevCluster.current = cluster
-      update(paneId, { namespaces: [], selection: null, sort: null, hiddenColumns: [], gpuFilter: undefined })
+      if (followsFocus) update(paneId, { namespaces: [], selection: null, sort: null, hiddenColumns: [], gpuFilter: undefined })
     }
-  }, [cluster, paneId, update])
+  }, [cluster, paneId, update, followsFocus])
 
   const usable = useClusterUsable(cluster)
+  const focused = usePanes((s) => s.focused === paneId)
+  const compare = pane?.compareClusters
+  const compareNames = useStore(clusters, (s) =>
+    (compare ?? []).map((id) => shortName(s.clusters.find((c) => c.id === id)?.name ?? id)).join(', '),
+  )
   const connect = useStore(clusters, (s) => s.connect)
 
   let body
@@ -104,7 +154,16 @@ export function PaneView({ paneId }: { paneId: string }) {
     )
 
   return (
-    <section aria-label="Pane" className="flex min-w-0 flex-1 flex-col" data-pane-id={paneId}>
+    <section
+      aria-label={`Pane ${info ? info.name : 'no cluster'}`}
+      className={cn('flex min-w-0 flex-1 flex-col', closable && focused && 'ring-1 ring-primary/40 ring-inset')}
+      data-pane-id={paneId}
+      data-focused={focused || undefined}
+      data-production={info?.tags.production || undefined}
+      onPointerDownCapture={() => {
+        if (!focused) usePanes.getState().focus(paneId)
+      }}
+    >
       <div
         className={cn(
           'flex h-9 shrink-0 items-center gap-2 border-b px-3 text-sm',
@@ -127,7 +186,35 @@ export function PaneView({ paneId }: { paneId: string }) {
         ) : (
           <span className="text-muted-foreground">No cluster selected</span>
         )}
+        {closable && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="ml-auto size-6"
+            aria-label="Close pane"
+            title="Close pane (⌘W)"
+            onClick={() => usePanes.getState().closePane(paneId)}
+          >
+            <X />
+          </Button>
+        )}
       </div>
+      {compare && compare.length > 1 && (
+        <div className="flex shrink-0 items-center gap-2 border-b bg-accent/40 px-3 py-1 text-xs">
+          <Merge aria-hidden className="size-3.5" />
+          <span className="truncate" title={compareNames}>
+            Comparing {compare.length} clusters: {compareNames}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto h-6 px-2 text-xs"
+            onClick={() => update(paneId, { compareClusters: undefined })}
+          >
+            Stop comparing
+          </Button>
+        </div>
+      )}
       {body}
       {bulkDelete && info && (
         <ConfirmDeleteDialog

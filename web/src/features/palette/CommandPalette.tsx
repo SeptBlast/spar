@@ -35,11 +35,17 @@ export function CommandPalette({
   onOpenChange,
   onToggleDebug,
   onOpenSettings,
+  onCompare,
+  onCompareWith,
 }: {
   open: boolean
   onOpenChange(open: boolean): void
   onToggleDebug(): void
   onOpenSettings(): void
+  /** Compare the focused pane's type across clusters. */
+  onCompare(): void
+  /** Diff the focused pane's selection with another cluster. */
+  onCompareWith(): void
 }) {
   const clusters = useClusterStore()
   const dock = useDockStore()
@@ -81,9 +87,31 @@ export function CommandPalette({
         toggleDock: () => dock.getState().toggle(),
         toggleDebug: onToggleDebug,
         openSettings: onOpenSettings,
+        zoom: (d) => useTheme.getState().zoom(d),
+        split: (dir) => usePanes.getState().split(paneId, dir),
+        closePane: usePanes.getState().panes.length > 1 ? () => usePanes.getState().closePane(paneId) : undefined,
+        compare: onCompare,
+        compareWith: onCompareWith,
       },
     })
-  }, [open, infos, types, pane, rows, selection, readOnly, theme, clusters, cluster, paneId, dock, onToggleDebug, onOpenSettings])
+  }, [
+    open,
+    infos,
+    types,
+    pane,
+    rows,
+    selection,
+    readOnly,
+    theme,
+    clusters,
+    cluster,
+    paneId,
+    dock,
+    onToggleDebug,
+    onOpenSettings,
+    onCompare,
+    onCompareWith,
+  ])
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase()

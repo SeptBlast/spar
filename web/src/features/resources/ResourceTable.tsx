@@ -30,6 +30,7 @@ import { GpuFilterChips } from '@/features/gpu/GpuFilterChips'
 import { Splitter } from '@/features/layout/Splitter'
 import { formatAge, useNow } from '@/lib/age'
 import { parseQuantity } from '@/lib/quantity'
+import { shortName } from '@/features/clusters/health'
 import { cn } from '@/lib/utils'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, columnWidthKey, usePane, usePanes } from '@/state/panes'
 import { useVisibleRows } from '@/state/visibleRows'
@@ -53,6 +54,7 @@ const features = tableFeatures({ rowSortingFeature, columnVisibilityFeature, row
 const helper = createColumnHelper<typeof features, Row>()
 
 const SELECT_COLUMN = '__select'
+const CLUSTER_COLUMN = 'Cluster'
 const WARNING_COLUMN = '__warning'
 const CPU_COLUMN = 'CPU'
 const MEMORY_COLUMN = 'Memory'
@@ -166,6 +168,7 @@ export function ResourceTable({
   const setColumnWidth = usePanes((s) => s.setColumnWidth)
   const pods = isPodsGVR(gvr)
   const nodes = isNodesGVR(gvr)
+  const merged = (pane?.compareClusters?.length ?? 0) > 1
   const gpuFilter = nodes ? pane?.gpuFilter : undefined
   const usage = metrics?.usage ?? null
   // Sort and column visibility are controlled by the pane (persisted by the
@@ -314,6 +317,19 @@ export function ResourceTable({
         }) as ColumnDef<typeof features, Row, unknown>,
       )
     })
+    // Merged compare: which cluster each row comes from, right after Name.
+    if (merged && cols.length > 0) {
+      defs.splice(
+        2,
+        0,
+        helper.accessor((r: Row) => r.cluster, {
+          id: CLUSTER_COLUMN,
+          header: 'Cluster',
+          enableSorting: false,
+          cell: ({ row }) => <span title={row.original.cluster}>{shortName(row.original.cluster)}</span>,
+        }) as ColumnDef<typeof features, Row, unknown>,
+      )
+    }
     if (cols.length > 0) {
       defs.push(
         helper.accessor((r: Row) => r.createdAt, {
@@ -355,7 +371,7 @@ export function ResourceTable({
         .map((x) => x.d)
     }
     return defs
-  }, [state.columns, pods, nodes, paneId, types, usage])
+  }, [state.columns, pods, nodes, paneId, types, usage, merged])
 
   const table = useTable({
     features,

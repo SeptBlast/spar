@@ -46,7 +46,25 @@ export type Pane = {
    * the catalog or hotbar. Task 26 sets it; absent means unlocked.
    */
   locked?: boolean
+  /**
+   * Panes in the same link group share gvr, namespaces and search (compare
+   * side by side, spec §4.10); absent means not linked.
+   */
+  linkGroup?: string
+  /**
+   * Merged compare mode: the pane's table lists these clusters together
+   * (one multi-cluster Subscribe). Absent means just the pane's cluster.
+   */
+  compareClusters?: string[]
 }
+
+/** The most panes the workspace splits into (spec §6.2). */
+export const MAX_PANES = 4
+/** Narrowest a pane may be dragged (spec §6.2). */
+export const MIN_PANE_SIZE = 360
+
+/** Fields linked panes keep equal. */
+const LINKED = ['gvr', 'namespaces', 'search'] as const
 
 export interface PanesState {
   panes: Pane[]
@@ -98,6 +116,22 @@ export interface PanesState {
    * Focus moves to the first remaining pane when the closed one had it.
    */
   closePane(id: string): void
+  /**
+   * Split a pane: a new pane with the same cluster, view, type and filters
+   * (no selection) is added after it and focused. Returns false at
+   * MAX_PANES. `dir` sets the workspace direction: 'h' side by side, 'v'
+   * stacked.
+   */
+  split(id: string, dir: 'h' | 'v'): boolean
+  /** Focus a pane (the detail panel follows it). */
+  focus(id: string): void
+  /** Put exactly `paneIds` in link group `groupId` (other members leave it). */
+  linkFilters(groupId: string, paneIds: string[]): void
+  /** Direction of the split: 'h' panes side by side, 'v' stacked. */
+  splitDir: 'h' | 'v'
+  /** Pane sizes in px along splitDir; the last pane takes the rest. */
+  paneSizes: Record<string, number>
+  setPaneSize(id: string, px: number): void
 }
 
 export const FIRST_PANE = 'pane-1'
@@ -146,7 +180,7 @@ export interface PaneHistory {
 /** The data part of a fresh store: one empty, focused pane. */
 export function initialPanesState(): Pick<
   PanesState,
-  'panes' | 'focused' | 'navExpanded' | 'history' | 'columnWidths' | 'detailWidth' | 'detailOpen'
+  'panes' | 'focused' | 'navExpanded' | 'history' | 'columnWidths' | 'detailWidth' | 'detailOpen' | 'splitDir' | 'paneSizes'
 > {
   return {
     panes: [newPane(FIRST_PANE)],
@@ -156,6 +190,8 @@ export function initialPanesState(): Pick<
     columnWidths: {},
     detailWidth: DEFAULT_DETAIL_WIDTH,
     detailOpen: true,
+    splitDir: 'h',
+    paneSizes: {},
   }
 }
 
@@ -183,10 +219,34 @@ function patchPane(p: Pane, patch: Partial<Omit<Pane, 'id'>>): Pane {
     if (!('shownColumns' in patch)) next.shownColumns = []
     if (!('selection' in patch)) next.selection = null
     if (!('gpuFilter' in patch)) delete next.gpuFilter
+    // Namespaces belong to a cluster.
+    if ('cluster' in patch && p.cluster !== next.cluster && !('namespaces' in patch)) next.namespaces = []
+    // Merged compare is set up for one type: a new type or cluster ends it.
+    if (!('compareClusters' in patch)) delete next.compareClusters
   }
   // A selection always belongs to the pane's cluster.
   if (next.selection && next.cluster && next.selection.cluster !== next.cluster) next.selection = null
   return next
+}
+
+/**
+ * withLinked applies the linked fields of `patch` (applied to pane `id`) to
+ * the other panes in its link group.
+ */
+function withLinked(panes: Pane[], id: string, patch: Partial<Omit<Pane, 'id'>>): Pane[] {
+  const group = panes.find((p) => p.id === id)?.linkGroup
+  const shared: Partial<Pane> = {}
+  for (const k of LINKED) if (k in patch) Object.assign(shared, { [k]: patch[k] })
+  if (!group || Object.keys(shared).length === 0) return panes
+  return panes.map((p) => (p.id !== id && p.linkGroup === group ? patchPane(p, shared) : p))
+}
+
+let paneSeq = 1
+const newPaneId = (taken: Pane[]) => {
+  let id: string
+  do id = `pane-${++paneSeq}`
+  while (taken.some((p) => p.id === id))
+  return id
 }
 
 export const usePanes = create<PanesState>()((set, get) => ({
@@ -196,7 +256,11 @@ export const usePanes = create<PanesState>()((set, get) => ({
       const cur = s.panes.find((p) => p.id === id)
       if (!cur) return {}
       const next = patchPane(cur, patch)
-      const panes = s.panes.map((p) => (p.id === id ? next : p))
+      const panes = withLinked(
+        s.panes.map((p) => (p.id === id ? next : p)),
+        id,
+        patch,
+      )
       const h = s.history[id]
       const moved = !sameGVR(cur.gvr, next.gvr) || cur.view !== next.view || cur.cluster !== next.cluster
       if (!moved || !h || h.forward.length === 0) return { panes }
@@ -209,7 +273,14 @@ export const usePanes = create<PanesState>()((set, get) => ({
       const panes = s.panes.filter((p) => p.id !== id)
       const history = { ...s.history }
       delete history[id]
-      return { panes, history, focused: s.focused === id ? panes[0].id : s.focused }
+      const paneSizes = { ...s.paneSizes }
+      delete paneSizes[id]
+      // A group of one is no group.
+      const group = s.panes.find((p) => p.id === id)?.linkGroup
+      const rest = panes.map((p) =>
+        group && p.linkGroup === group && panes.filter((q) => q.linkGroup === group).length < 2 ? { ...p, linkGroup: undefined } : p,
+      )
+      return { panes: rest, history, paneSizes, focused: s.focused === id ? panes[0].id : s.focused }
     })
   },
   navigate(id, patch) {
@@ -218,7 +289,11 @@ export const usePanes = create<PanesState>()((set, get) => ({
       if (!cur) return {}
       const h = s.history[id] ?? { back: [], forward: [] }
       return {
-        panes: s.panes.map((p) => (p.id === id ? patchPane(p, patch) : p)),
+        panes: withLinked(
+          s.panes.map((p) => (p.id === id ? patchPane(p, patch) : p)),
+          id,
+          patch,
+        ),
         history: { ...s.history, [id]: { back: push(h.back, location(cur)), forward: [] } },
       }
     })
@@ -247,6 +322,38 @@ export const usePanes = create<PanesState>()((set, get) => ({
       }
     })
   },
+  splitDir: 'h',
+  paneSizes: {},
+  split(id, dir) {
+    const s = get()
+    const i = s.panes.findIndex((p) => p.id === id)
+    if (i < 0 || s.panes.length >= MAX_PANES) return false
+    const src = s.panes[i]
+    const pane: Pane = { ...src, id: newPaneId(s.panes), selection: null, linkGroup: undefined, locked: undefined }
+    const panes = [...s.panes.slice(0, i + 1), pane, ...s.panes.slice(i + 1)]
+    // Sizes are per direction: a new direction starts evenly.
+    set({ panes, focused: pane.id, splitDir: dir, paneSizes: dir === s.splitDir ? s.paneSizes : {} })
+    return true
+  },
+  focus(id) {
+    if (get().panes.some((p) => p.id === id)) set({ focused: id })
+  },
+  linkFilters(groupId, paneIds) {
+    set((s) => {
+      const lead = s.panes.find((p) => p.id === paneIds[0])
+      const linked = paneIds.length > 1
+      return {
+        panes: s.panes.map((p) => {
+          if (linked && paneIds.includes(p.id)) {
+            const shared = lead ? { gvr: lead.gvr, namespaces: lead.namespaces, search: lead.search } : {}
+            return { ...p, ...shared, linkGroup: groupId }
+          }
+          return p.linkGroup === groupId ? { ...p, linkGroup: undefined } : p
+        }),
+      }
+    })
+  },
+  setPaneSize: (id, px) => set((s) => ({ paneSizes: { ...s.paneSizes, [id]: Math.max(MIN_PANE_SIZE, Math.round(px)) } })),
   canGoBack(id) {
     return (get().history[id]?.back.length ?? 0) > 0
   },

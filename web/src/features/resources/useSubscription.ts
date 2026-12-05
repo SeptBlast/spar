@@ -148,10 +148,13 @@ export function usePaneQuery(paneId: string): Query | null {
   const namespaces = pane?.namespaces
   const labelSelector = pane?.labelSelector ?? ''
   const search = pane?.search ?? ''
+  const compare = pane?.compareClusters
   return useMemo(() => {
     if (!gvr || !cluster) return null
-    return { clusters: [cluster], gvr, namespaces: namespaces ?? [], labelSelector, search }
-  }, [gvr, namespaces, labelSelector, search, cluster])
+    // Merged compare mode lists several clusters in one subscription.
+    const clusters = compare && compare.length > 1 ? compare : [cluster]
+    return { clusters, gvr, namespaces: namespaces ?? [], labelSelector, search }
+  }, [gvr, namespaces, labelSelector, search, cluster, compare])
 }
 
 /**
