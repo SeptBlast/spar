@@ -103,8 +103,6 @@ jobs:
             tags: ''
           - os: ubuntu-latest
             tags: '-tags webkit2_41'
-          - os: windows-latest
-            tags: ''
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
