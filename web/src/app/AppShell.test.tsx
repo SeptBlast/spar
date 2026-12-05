@@ -1,6 +1,7 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { isMac } from '@/features/catalog/keyboard'
 import { createClusterStore } from '@/features/clusters/clusterStore'
 import { createDockStore, DEFAULT_DOCK_HEIGHT } from '@/features/dock/dockStore'
 import { DETAIL_MAX_WIDTH, DETAIL_MIN_WIDTH, initialPanesState, usePanes } from '@/state/panes'
@@ -39,6 +40,7 @@ async function shell(production: boolean, opts: ShellOpts = {}) {
     GetHotbar: async () => opts.hotbar ?? [],
     ListResourceTypes: async (id) => opts.types?.[id] ?? [NODE_TYPE],
     Unsubscribe: async () => {},
+    Debug: async () => ({ activeInformers: 3, subscriptions: 2, sessions: 0 }),
     Subscribe: async (q) => {
       const id = `sub-${q.gvr.resource}`
       setTimeout(() =>
@@ -183,6 +185,19 @@ describe('AppShell', () => {
     act(() => dock.getState().toggle())
     act(() => dock.getState().toggle())
     expect(screen.getByRole('region', { name: 'Dock' }).style.height).toBe(`${DEFAULT_DOCK_HEIGHT + 16}px`)
+  })
+
+  it('⌘K opens the palette; a command runs and closes it', async () => {
+    // cmdk scrolls the active item into view; jsdom has no layout.
+    Element.prototype.scrollIntoView ??= () => {}
+    await shell(false)
+    fireEvent.keyDown(document.body, { key: 'k', code: 'KeyK', ctrlKey: !isMac, metaKey: isMac })
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' })
+    await userEvent.type(within(dialog).getByRole('combobox'), 'debug panel')
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const debug = await screen.findByRole('complementary', { name: 'Debug' })
+    expect(await within(debug).findByText('3')).toBeInTheDocument()
   })
 })
 

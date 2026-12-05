@@ -1,0 +1,136 @@
+import { useMemo, useState } from 'react'
+import { useStore } from 'zustand'
+import { useClusterStore, useDockStore } from '@/app/spar'
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+} from '@/components/ui/command'
+import { useClusterGuards } from '@/features/actions/useClusterGuards'
+import { useClusterUsable } from '@/features/clusters/useClusterUsable'
+import { runNav } from '@/features/keyboard/keyActions'
+import { useDiscovery } from '@/features/nav/discovery'
+import { usePaneCluster } from '@/features/resources/useSubscription'
+import { useTheme } from '@/features/theme/theme'
+import { useIntents } from '@/state/intents'
+import { usePanes } from '@/state/panes'
+import { useVisibleRows } from '@/state/visibleRows'
+import { buildCommands, type Command, type CommandGroup as Group } from './commands'
+
+const GROUPS: Group[] = ['Actions', 'Objects', 'Resources', 'Clusters', 'View']
+/** Object jumps listed at once; the rest are reached by typing more. */
+const MAX_OBJECTS = 50
+
+/**
+ * CommandPalette is the ⌘K dialog (spec §6.7) over buildCommands. Object
+ * jumps only list once the user types (a pane can hold thousands of rows).
+ * Disabled commands show their reason.
+ */
+export function CommandPalette({
+  open,
+  onOpenChange,
+  onToggleDebug,
+}: {
+  open: boolean
+  onOpenChange(open: boolean): void
+  onToggleDebug(): void
+}) {
+  const clusters = useClusterStore()
+  const dock = useDockStore()
+  const infos = useStore(clusters, (s) => s.clusters)
+  const paneId = usePanes((s) => s.focused)
+  const pane = usePanes((s) => s.panes.find((p) => p.id === s.focused))
+  const cluster = usePaneCluster(paneId)
+  const usable = useClusterUsable(cluster)
+  const types = useDiscovery(cluster, usable)?.types
+  const rows = useVisibleRows((s) => s.byPane[paneId])
+  const selection = pane?.selection ?? null
+  const { readOnly } = useClusterGuards(selection?.cluster ?? cluster)
+  const theme = useTheme((s) => s.theme)
+  const [query, setQuery] = useState('')
+
+  const commands = useMemo(() => {
+    if (!open) return []
+    const { update, setDetailOpen } = usePanes.getState()
+    return buildCommands({
+      clusters: infos,
+      types: types ?? [],
+      gvr: pane?.view === 'resources' ? (pane.gvr ?? null) : null,
+      rows: rows ?? [],
+      selection,
+      readOnly,
+      theme,
+      run: {
+        activate: (id) => void clusters.getState().activate(id),
+        goToType: (gvr) => {
+          if (cluster) update(paneId, { cluster, view: 'resources', gvr, selection: null })
+        },
+        select: (ref) => update(paneId, { selection: ref }),
+        action: (a) => {
+          setDetailOpen(true)
+          useIntents.getState().send(paneId, a)
+        },
+        nav: runNav,
+        setTheme: (t) => useTheme.getState().setTheme(t),
+        toggleDock: () => dock.getState().toggle(),
+        toggleDebug: onToggleDebug,
+      },
+    })
+  }, [open, infos, types, pane, rows, selection, readOnly, theme, clusters, cluster, paneId, dock, onToggleDebug])
+
+  const grouped = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const out = new Map<Group, Command[]>()
+    let objects = 0
+    for (const c of commands) {
+      if (c.group === 'Objects') {
+        if (!q || objects >= MAX_OBJECTS || !c.title.toLowerCase().includes(q)) continue
+        objects++
+      }
+      out.set(c.group, [...(out.get(c.group) ?? []), c])
+    }
+    return out
+  }, [commands, query])
+
+  const close = (o: boolean) => {
+    if (!o) setQuery('')
+    onOpenChange(o)
+  }
+
+  return (
+    <CommandDialog open={open} onOpenChange={close} title="Command palette" description="Run a command or jump to an object">
+      <CommandInput placeholder="Type a command, resource or object…" value={query} onValueChange={setQuery} />
+      <CommandList>
+        <CommandEmpty>No matches.</CommandEmpty>
+        {GROUPS.map((g) => {
+          const items = grouped.get(g)
+          if (!items?.length) return null
+          return (
+            <CommandGroup key={g} heading={g}>
+              {items.map((c) => (
+                <CommandItem
+                  key={c.id}
+                  value={`${c.title} ${c.id}`}
+                  keywords={c.keywords}
+                  disabled={!!c.disabled}
+                  onSelect={() => {
+                    close(false)
+                    c.run()
+                  }}
+                >
+                  <span className="truncate">{c.title}</span>
+                  {c.disabled && <span className="text-xs text-muted-foreground">{c.disabled}</span>}
+                  {c.shortcut && <CommandShortcut>{c.shortcut}</CommandShortcut>}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )
+        })}
+      </CommandList>
+    </CommandDialog>
+  )
+}

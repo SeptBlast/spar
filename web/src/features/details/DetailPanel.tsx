@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { createElement, lazy, Suspense, useState, type ReactNode } from 'react'
+import { createElement, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { useDockStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -7,6 +7,7 @@ import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { podTarget } from '@/features/dock/podTarget'
 import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
+import { useIntents } from '@/state/intents'
 import { usePane, usePanes } from '@/state/panes'
 import type { ObjectRef } from '@/transport/types'
 import { EventsTab } from './EventsTab'
@@ -56,6 +57,23 @@ function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }
     setTabState(t)
   }
   const select = (ref: ObjectRef | null) => update(paneId, { selection: ref })
+  const pod = objRef.gvr.group === '' && objRef.gvr.resource === 'pods'
+  const openLogs = () => void dock.getState().openLogs(podTarget(objRef, object))
+  const openShell = () => void dock.getState().openExec(podTarget(objRef, object))
+
+  // Keymap and palette actions (state/intents). Guards match the buttons:
+  // no shell or delete on a read-only cluster or a deleted object.
+  const intent = useIntents((s) => (s.intent?.paneId === paneId ? s.intent : null))
+  useEffect(() => {
+    if (!intent) return
+    useIntents.getState().clear()
+    if (intent.action === 'edit') setTab('yaml')
+    else if (intent.action === 'logs' && pod) openLogs()
+    else if (intent.action === 'shell' && pod && !readOnly && !deleted) openShell()
+    else if (intent.action === 'delete' && !readOnly && !deleted) setDeleting(true)
+    // Handlers read the latest render; only a new intent re-runs this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intent])
   const kindOverview = overviewFor(objRef)
   const node = isNodesRef(objRef)
   const nodeResources = useNodeResources(objRef, node)
@@ -79,8 +97,8 @@ function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }
         deleted={deleted}
         onEdit={() => setTab('yaml')}
         onDelete={() => setDeleting(true)}
-        onLogs={() => void dock.getState().openLogs(podTarget(objRef, object))}
-        onShell={() => void dock.getState().openExec(podTarget(objRef, object))}
+        onLogs={openLogs}
+        onShell={openShell}
       />
 
       {deleted && (

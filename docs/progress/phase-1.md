@@ -2,17 +2,17 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-12-05 (Task 32 done; PR #1 merged)
+- Last updated: 2026-12-06 (Task 22 done; PRs #1 and #2 merged)
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-21, 24, 25, 27-32 and 28b are done (29 of 33 plan tasks). PR #1 (Tasks up to 21) was merged into `main` on 2026-12-05; later tasks go in their own PRs. Task 21 still needs its independent review and live check. Draft PR: https://github.com/SeptBlast/spar/pull/1
+Progress: Tasks 1-22, 24, 25, 27-32 and 28b are done (30 of 33 plan tasks). PR #1 (Tasks up to 21) and PR #2 (Task 32) are merged into `main`; Task 22 is on `feat/phase-1-palette`. Task 21 still needs its independent review and live check. Draft PR: https://github.com/SeptBlast/spar/pull/1
 
 > **RESUMED 2026-12-05.** Development was paused on 2026-10-21 at 11:23 IST and resumed on 2026-12-05 in a new session.
 >
 > - The original Task 21 implementer agent could not be resumed, so the main agent finished Task 21 from `task-21-report.md` and committed `e7bc50e` (`feat(ui): dock with log viewer and terminal`). 273 web tests pass, the web build succeeds, `make lint` reports 0 issues and `go test ./internal/...` passes.
 > - **Task 21 still needs:** the independent review (no reviewer agent was available in that session), the live check (follow a busy pod's logs; open a shell, run `top`, resize the window), and a manual check that the Blob download works in the Wails WKWebView.
-> - **What remains of Phase 1:** Task 32 (resizable columns, detail panel, dock), Task 22 (command palette, keyboard, persistence, theme, debug panel), Task 33 (settings and in-app kubeconfig editing), Task 26 (multiple live contexts), Task 23 (kind e2e, Playwright smoke, CI, developer docs), then the final whole-branch review. Planned order: 22, 33, 26, 23.
+> - **What remains of Phase 1:** Task 32 (resizable columns, detail panel, dock), Task 22 (command palette, keyboard, persistence, theme, debug panel), Task 33 (settings and in-app kubeconfig editing), Task 26 (multiple live contexts), Task 23 (kind e2e, Playwright smoke, CI, developer docs), then the final whole-branch review. Planned order: 33, 26, 23.
 > - **Draft PR:** https://github.com/SeptBlast/spar/pull/1 (`feat/phase-1-core` into `main`). Merge only after the final review and the owner's approval.
 > - **Preview app:** `~/Applications/Spar Preview.app`, built from the detached worktree `~/open-source-project/spar-preview` at origin `feat/phase-1-core`. Refresh with `.superpowers/refresh-preview.sh`.
 
@@ -41,7 +41,7 @@ Progress: Tasks 1-21, 24, 25, 27-32 and 28b are done (29 of 33 plan tasks). PR #
 | 19 | Resource sidebar, filters, virtualised live table, pane model | done | 84a5e0e, 80c84c2 | 1 fix round (syncing state; filters respect external pane writes; per-type table reset). Live: 5.7k pods on prod-01, ~32 DOM rows |
 | 20 | Detail panel, YAML editor with conflict handling, guarded delete | done | 2abb706 | clean (approved; minors carried to Task 31) |
 | 21 | Bottom dock: logs and terminal | done (review and live check pending) | e7bc50e | not yet reviewed |
-| 22 | Command palette, keyboard, persistence, theme, debug panel | not started | - | - |
+| 22 | Command palette, keyboard, persistence, theme, debug panel | done (review pending) | branch `feat/phase-1-palette` | not yet reviewed |
 | 23 | kind e2e, Playwright smoke, CI, developer docs | not started | - | - |
 | 24 | Accelerator model, GPU columns, resource summaries (backend) | done | daa1c69, b5a2621, 97e9524 | 2 fix rounds (MIG units; untrusted family labels; paged pod list; whole-token product matching; scheduler sidecar rule) |
 | 25 | GPU-first UI (icon, resources card, cluster overview) | done | 82a905f, 0fc5849 | 1 fix round (pod totals single-sourced in backend PodResources incl. sidecars, overhead and unbounded limits; MIG labelling; stale summary cache) |
@@ -51,7 +51,7 @@ Progress: Tasks 1-21, 24, 25, 27-32 and 28b are done (29 of 33 plan tasks). PR #
 | 29 | Per-cluster navigation tree (incl. Applications, Device Resources) | done | 6ff8d0b, 825d04d | 1 fix round (panes follow explicit activations only; incremental Applications grouping; discovery retry) |
 | 30 | Pod table: container circles, QoS, links, metrics-server usage | done | f59f572, 4c0ee7b | 1 fix round (waiting state, live not-ready warning, evicted warning, guarded metrics polling) |
 | 31 | Rich Pod detail | done | 18d6700, fd77108 | 1 fix round (fixture coverage for sidecars and probes; safe clipboard and quoting; accelerator list sync test) |
-| 32 | Resizable columns, detail panel, dock | done (review pending) | branch `feat/phase-1-resize` | not yet reviewed |
+| 32 | Resizable columns, detail panel, dock | done (review pending) | PR #2 (merged) | not yet reviewed |
 | 33 | Settings and in-app kubeconfig editing | not started | - | - |
 
 Notes:
@@ -99,7 +99,11 @@ Dependencies are the in-repo imports in non-test files at `ecc529d`.
 | `dock` | Bottom dock: `Dock` (tab strip, resize handle, ⌘J toggle, ⌘W close), `dockStore` (sessions, ring buffers, exec backlog, orphan events, serialize/hydrate for Task 22), `podTarget` (containers with init/sidecar kinds) | 21 |
 | `editor` | Monaco YAML editor, conflict dialog, editor theme | 20 |
 | `gpu` | `AcceleratorIcon`, `familyTokens` (vendor tints and contrast-checked colours), `GpuFilterChips` and `gpuFilter` (`pane.gpuFilter`) | 25 |
+| `debug` | `DebugPanel` (⌘⇧D): polls `Debug()` every 2 s | 22 |
+| `keyboard` | `useKeymap` (⌘K, ⌘⇧D, j/k, Enter, Esc, /, e, l, s, Ctrl+D) and `keyActions` shared with the palette | 22 |
 | `layout` | `Splitter`: role="separator" drag handle with arrow keys (16px), Home/End, Enter to collapse; used by table columns, the detail panel and the dock | 32 |
+| `palette` | `CommandPalette` (cmdk, ⌘K) over `buildCommands`: clusters, resource types, object jump, selection actions (mutations disabled on read-only), view and theme commands with shortcuts | 22 |
+| `theme` | `useTheme` light/dark/system and `useApplyTheme` | 22 |
 | `logs` | `LogsPane` (virtualised view, container picker, follow, previous, timestamps, wrap, literal/regex search with highlights, matching-only, download), `RingBuffer` with sequence numbers, `logSearch` | 21 |
 | `nav` | Per-cluster navigation tree built from discovery, Applications grouping, discovery cache, follow-the-catalog hook | 29 |
 | `overview` | `ClusterOverview` with the GPU inventory, and `summaryCache` for tooltips | 25 |
@@ -408,6 +412,15 @@ Grouped by task. **Fixed** means a later task's brief, findings or report resolv
 - Auto-fit measures only rendered (virtualised) rows. **Open (minor).**
 - Not yet independently reviewed; no manual drag check in the desktop app. **Open.**
 
+**Task 22**
+- Live clusters are not persisted or reconnected on launch: reconnecting would run credential plugins without a click (ADR 0008). Panes keep their cluster and show the Connect placeholder. **Decision.**
+- "Filters per type" are not stored separately; each pane's own filters persist with the pane. Pane history is not persisted. **Decision.**
+- Keymap and palette actions reach the detail panel through `state/intents`; the panel applies the same guards as its buttons. "Reveal secret…" opens the YAML tab, where the existing confirm step reveals. **Decision.**
+- Object jumps in the palette list only after typing, at most 50, to keep thousands of rows out of the DOM. **Decision.**
+- Plain keys run in the bubble phase after component handlers; Enter is ignored on buttons, tabs, tree items and separators. **Decision.**
+- Task 25 carry-overs (`usePodResources` flash, `syncSummaryCache` scope, `cache.Peek` conn check) are still open. **Open.**
+- No independent review; no keyboard-only walkthrough or informer-drop check in the desktop app (acceptance criterion 7). **Open.**
+
 **Task 31**
 - Wails clipboard `ok === false` branch untested; events loaded twice (overview and tab); `MetricsSlot` polls the whole namespace for one Pod. **Open.**
 
@@ -437,7 +450,7 @@ make test            # go test ./internal/...
 make lint            # golangci-lint run ./...
 make test-envtest    # integration suite against a real kube-apiserver
 make perf            # 10k-pod snapshot benchmark
-npm --prefix web ci && npm --prefix web test      # UI tests (280 at Task 32)
+npm --prefix web ci && npm --prefix web test      # UI tests (292 at Task 22)
 make dev             # Wails dev app with hot reload (use a scratch kubeconfig; it shows every context it finds)
 make build           # cmd/spar/build/bin/Spar.app
 ```
@@ -450,4 +463,4 @@ make build           # cmd/spar/build/bin/Spar.app
 2. Read the ledger `.superpowers/sdd/2026-10-20-phase-1-core-desktop/progress.md` (the last entry is the Task 21 DONE line).
 3. Review Task 21 (`ecc529d..e7bc50e`) and do its live check before starting Task 32. Carry the Task 25 deferred items (see section 7) into Task 22.
 4. The loop for each task: implementer writes tests first, then code; an independent reviewer checks the commit range; Critical and Important findings go to a fix round with a re-review; minors go into the ledger. Then update the build log, HLD and README, push, and refresh the preview.
-5. Continue in order: 22, 33, 26, 23, then the final whole-branch review. Merge draft PR #1 only after that review and the owner's approval.
+5. Continue in order: 33, 26, 23, then the final whole-branch review. Merge draft PR #1 only after that review and the owner's approval.

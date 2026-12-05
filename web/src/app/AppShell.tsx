@@ -1,5 +1,5 @@
 import { PanelBottom, PanelRight } from 'lucide-react'
-import { useEffect, type CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { useStore } from 'zustand'
 import { useDockStore } from '@/app/spar'
 import { usePaneHistoryKeys } from '@/app/usePaneHistoryKeys'
@@ -8,30 +8,23 @@ import { Button } from '@/components/ui/button'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { ClusterTree } from '@/features/catalog/ClusterTree'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
+import { DebugPanel } from '@/features/debug/DebugPanel'
 import { DetailPanel } from '@/features/details/DetailPanel'
 import { Dock } from '@/features/dock/Dock'
+import { useKeymap } from '@/features/keyboard/useKeymap'
 import { Splitter } from '@/features/layout/Splitter'
 import { useRefreshNav } from '@/features/nav/discovery'
 import { NavTree } from '@/features/nav/NavTree'
 import { usePanesFollowCatalog, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
+import { CommandPalette } from '@/features/palette/CommandPalette'
 import { usePaneCluster } from '@/features/resources/useSubscription'
+import { useApplyTheme } from '@/features/theme/theme'
 import { cn } from '@/lib/utils'
 import { DETAIL_MAX_WIDTH, DETAIL_MIN_WIDTH, usePanes } from '@/state/panes'
 
 /** Wails v2 treats elements with this CSS variable as a window drag region. */
 const dragRegion = { '--wails-draggable': 'drag' } as CSSProperties
 const noDrag = { '--wails-draggable': 'no-drag' } as CSSProperties
-
-/** Follows the OS light/dark preference. Task 22 adds the explicit switch. */
-function useSystemTheme() {
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const apply = () => document.documentElement.classList.toggle('dark', mq.matches)
-    apply()
-    mq.addEventListener('change', apply)
-    return () => mq.removeEventListener('change', apply)
-  }, [])
-}
 
 interface AppShellProps {
   clusters: ClusterStore
@@ -47,10 +40,15 @@ interface AppShellProps {
  * set with splitters and kept in the stores for Task 22 to persist.
  * The dock (logs and shells) is toggled with ⌘J. A production cluster in the
  * focused pane puts a red accent border on the shell. Components below
- * reach the transport and cluster store through SparProvider.
+ * reach the transport and cluster store through SparProvider. ⌘K opens
+ * the command palette and ⌘⇧D the debug panel (useKeymap).
  */
 export function AppShell({ clusters, desktop }: AppShellProps) {
-  useSystemTheme()
+  useApplyTheme()
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [debugOpen, setDebugOpen] = useState(false)
+  const toggleDebug = () => setDebugOpen((v) => !v)
+  useKeymap({ onPalette: () => setPaletteOpen((v) => !v), onDebug: toggleDebug })
   const detailOpen = usePanes((s) => s.detailOpen)
   const detailWidth = usePanes((s) => s.detailWidth)
   const { setDetailOpen, setDetailWidth } = usePanes.getState()
@@ -132,6 +130,8 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
           <Dock />
         </div>
       </div>
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onToggleDebug={toggleDebug} />
+      {debugOpen && <DebugPanel onClose={() => setDebugOpen(false)} />}
     </div>
   )
 }
