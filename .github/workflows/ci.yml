@@ -52,6 +52,7 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     needs: [go, web]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -84,13 +85,16 @@ jobs:
           CI: 'true'
           # wails dev on Linux needs the webkit2gtk 4.1 build tag.
           WAILS_DEV_FLAGS: -tags webkit2_41
+        timeout-minutes: 12
         run: xvfb-run --auto-servernum npx playwright test
       - name: Playwright report
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report
-          path: web/playwright-report
+          path: |
+            web/playwright-report
+            web/test-results
           retention-days: 7
 
   build:

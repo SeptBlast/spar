@@ -6,10 +6,13 @@ import { expect, test } from '@playwright/test'
 const CONTEXT = `kind-${process.env.SPAR_E2E_KIND ?? 'spar-e2e'}`
 const POD = 'spar-smoke'
 
-const kubectl = (...args: string[]) => execFileSync('kubectl', ['--context', CONTEXT, ...args], { encoding: 'utf8' })
+// Synchronous calls block Playwright's own timers, so each one has a hard timeout.
+const kubectl = (...args: string[]) =>
+  execFileSync('kubectl', ['--context', CONTEXT, ...args], { encoding: 'utf8', timeout: 90_000 })
 
 test.beforeAll(() => {
-  kubectl('delete', 'pod', POD, '-n', 'default', '--ignore-not-found', '--grace-period=0')
+  test.setTimeout(120_000)
+  kubectl('delete', 'pod', POD, '-n', 'default', '--ignore-not-found', '--force', '--grace-period=0')
   kubectl(
     'run',
     POD,
@@ -22,7 +25,7 @@ test.beforeAll(() => {
     '-c',
     'i=0; while true; do i=$((i+1)); echo "smoke-$i"; sleep 1; done',
   )
-  kubectl('wait', '--for=condition=Ready', `pod/${POD}`, '-n', 'default', '--timeout=180s')
+  kubectl('wait', '--for=condition=Ready', `pod/${POD}`, '-n', 'default', '--timeout=75s')
 })
 
 test.afterAll(() => {
