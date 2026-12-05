@@ -18,6 +18,9 @@ import { NavTree } from '@/features/nav/NavTree'
 import { usePanesFollowCatalog, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
 import { CommandPalette } from '@/features/palette/CommandPalette'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
+import { CompareDialog } from '@/features/compare/CompareDialog'
+import { ObjectDiff } from '@/features/compare/ObjectDiff'
+import type { GVR, ObjectRef } from '@/transport/types'
 import { usePaneCluster } from '@/features/resources/useSubscription'
 import { useApplyTheme } from '@/features/theme/theme'
 import { cn } from '@/lib/utils'
@@ -49,10 +52,31 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [debugOpen, setDebugOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // Compare dialogs (Task 26) act on the focused pane as it was when opened.
+  const [comparing, setComparing] = useState<{ paneId: string; gvr: GVR; cluster: string } | null>(null)
+  const [diffing, setDiffing] = useState<ObjectRef | null>(null)
+  const openCompare = () => {
+    const s = usePanes.getState()
+    const p = s.panes.find((x) => x.id === s.focused)
+    const cluster = p?.cluster || clusters.getState().focusedCluster
+    if (p?.gvr && cluster) setComparing({ paneId: p.id, gvr: p.gvr, cluster })
+  }
+  const openCompareWith = () => {
+    const s = usePanes.getState()
+    const sel = s.panes.find((x) => x.id === s.focused)?.selection
+    if (sel) setDiffing(sel)
+  }
   const toggleDebug = () => setDebugOpen((v) => !v)
-  useKeymap({ onPalette: () => setPaletteOpen((v) => !v), onDebug: toggleDebug, onSettings: () => setSettingsOpen(true) })
+  useKeymap({
+    onPalette: () => setPaletteOpen((v) => !v),
+    onDebug: toggleDebug,
+    onSettings: () => setSettingsOpen(true),
+  })
   const detailOpen = usePanes((s) => s.detailOpen)
   const detailWidth = usePanes((s) => s.detailWidth)
+  // The detail panel only appears once an object is selected in the focused pane.
+  const hasSelection = usePanes((s) => !!s.panes.find((p) => p.id === s.focused)?.selection)
+  const showDetail = detailOpen && hasSelection
   const { setDetailOpen, setDetailWidth } = usePanes.getState()
   const dock = useDockStore()
   const dockOpen = useStore(dock, (s) => s.open)
@@ -92,7 +116,9 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
             size="icon"
             className="size-7"
             aria-label="Toggle detail panel"
-            aria-pressed={detailOpen}
+            aria-pressed={showDetail}
+            disabled={!hasSelection}
+            title={hasSelection ? undefined : 'Select an object to see its details'}
             onClick={() => setDetailOpen(!detailOpen)}
           >
             <PanelRight />
@@ -108,18 +134,20 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
             <main aria-label="Workspace" data-region="workspace" className="flex min-w-0 flex-1">
               <Workspace />
             </main>
-            <Splitter
-              label="Resize details"
-              orientation="vertical"
-              reverse
-              min={DETAIL_MIN_WIDTH}
-              max={DETAIL_MAX_WIDTH}
-              value={detailWidth}
-              onChange={setDetailWidth}
-              onCollapse={() => setDetailOpen(!detailOpen)}
-              className="border-l"
-            />
-            {detailOpen && (
+            {hasSelection && (
+              <Splitter
+                label="Resize details"
+                orientation="vertical"
+                reverse
+                min={DETAIL_MIN_WIDTH}
+                max={DETAIL_MAX_WIDTH}
+                value={detailWidth}
+                onChange={setDetailWidth}
+                onCollapse={() => setDetailOpen(!detailOpen)}
+                className="border-l"
+              />
+            )}
+            {showDetail && (
               <aside
                 aria-label="Details"
                 data-region="detail"
@@ -138,8 +166,20 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
         onOpenChange={setPaletteOpen}
         onToggleDebug={toggleDebug}
         onOpenSettings={() => setSettingsOpen(true)}
+        onCompare={openCompare}
+        onCompareWith={openCompareWith}
       />
       {settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} />}
+      {comparing && (
+        <CompareDialog
+          paneId={comparing.paneId}
+          gvr={comparing.gvr}
+          kind={comparing.gvr.resource}
+          cluster={comparing.cluster}
+          onOpenChange={(o) => !o && setComparing(null)}
+        />
+      )}
+      {diffing && <ObjectDiff left={diffing} onOpenChange={(o) => !o && setDiffing(null)} />}
       {debugOpen && <DebugPanel onClose={() => setDebugOpen(false)} />}
     </div>
   )

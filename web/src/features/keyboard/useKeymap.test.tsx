@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { isMac } from '@/features/catalog/keyboard'
+import { FONT_SCALE_MAX, useTheme } from '@/features/theme/theme'
 import { useIntents } from '@/state/intents'
 import { initialPanesState, usePanes } from '@/state/panes'
 import { useVisibleRows } from '@/state/visibleRows'
@@ -105,5 +107,20 @@ describe('useKeymap', () => {
     fireEvent.keyDown(document.body, { key: 'D', code: 'KeyD', metaKey: true, shiftKey: true })
     fireEvent.keyDown(document.body, { key: 'D', code: 'KeyD', ctrlKey: true, shiftKey: true })
     expect(onDebug).toHaveBeenCalledOnce()
+  })
+
+  it('⌘= / ⌘- / ⌘0 change the text size within bounds', () => {
+    setup()
+    const mod = isMac ? { metaKey: true } : { ctrlKey: true }
+    const key = (code: string) => fireEvent.keyDown(document.body, { code, ...mod })
+    useTheme.getState().setFontScale(1)
+    key('Equal')
+    expect(useTheme.getState().fontScale).toBe(1.1)
+    for (let i = 0; i < 10; i++) key('Equal')
+    expect(useTheme.getState().fontScale).toBe(FONT_SCALE_MAX)
+    key('Minus')
+    expect(useTheme.getState().fontScale).toBe(1.4)
+    key('Digit0')
+    expect(useTheme.getState().fontScale).toBe(1)
   })
 })

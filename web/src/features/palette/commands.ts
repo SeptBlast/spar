@@ -40,6 +40,14 @@ export interface CommandContext {
     toggleDock(): void
     toggleDebug(): void
     openSettings?(): void
+    zoom?(dir: 1 | -1 | 0): void
+    /** Panes (Task 26). */
+    split?(dir: 'h' | 'v'): void
+    closePane?(): void
+    /** Compare the focused pane's type across live clusters. */
+    compare?(): void
+    /** Diff the selection against another cluster. */
+    compareWith?(): void
   }
 }
 
@@ -104,7 +112,13 @@ export function buildCommands(ctx: CommandContext): Command[] {
         title: r.name,
         group: 'Objects',
         keywords: [r.namespace, gvr.resource],
-        run: () => run.select({ cluster: r.cluster, gvr, namespace: r.namespace, name: r.name }),
+        run: () =>
+          run.select({
+            cluster: r.cluster,
+            gvr,
+            namespace: r.namespace,
+            name: r.name,
+          }),
       })
     }
   }
@@ -123,8 +137,49 @@ export function buildCommands(ctx: CommandContext): Command[] {
     })
     out.push(action('edit', 'Edit YAML'))
     if (isPods(sel.gvr)) out.push(action('logs', 'Logs'), action('shell', 'Shell', ro))
-    if (isSecrets(sel.gvr)) out.push({ ...action('edit', 'Reveal secret…', ro), id: 'action:reveal', shortcut: undefined })
+    if (isSecrets(sel.gvr))
+      out.push({
+        ...action('edit', 'Reveal secret…', ro),
+        id: 'action:reveal',
+        shortcut: undefined,
+      })
     out.push(action('delete', 'Delete…', ro))
+    if (run.compareWith) {
+      out.push({
+        id: 'action:compare-with',
+        title: 'Compare with…',
+        group: 'Actions',
+        keywords: [sel.name, 'diff', 'cluster'],
+        run: run.compareWith,
+      })
+    }
+  }
+  if (gvr && run.compare) {
+    const kind = ctx.types.find((t) => t.gvr.group === gvr.group && t.gvr.resource === gvr.resource)?.kind ?? gvr.resource
+    out.push({
+      id: 'view:compare',
+      title: `Compare ${kind} across clusters…`,
+      group: 'View',
+      keywords: ['compare', 'merge', 'clusters'],
+      run: run.compare,
+    })
+  }
+  if (run.split) {
+    const split = run.split
+    out.push(
+      { id: 'view:split-h', title: 'Split pane right', group: 'View', keywords: ['pane'], shortcut: `${MOD}\\`, run: () => split('h') },
+      {
+        id: 'view:split-v',
+        title: 'Split pane down',
+        group: 'View',
+        keywords: ['pane'],
+        shortcut: isMac ? '⌘⇧\\' : 'Ctrl+Shift+\\',
+        run: () => split('v'),
+      },
+    )
+  }
+  if (run.closePane) {
+    out.push({ id: 'view:close-pane', title: 'Close pane', group: 'View', keywords: ['pane'], shortcut: `${MOD}W`, run: run.closePane })
   }
 
   const nav = run.nav
@@ -137,14 +192,70 @@ export function buildCommands(ctx: CommandContext): Command[] {
       shortcut: SHORTCUTS[a],
       run: () => nav(a),
     })
-    out.push(n('next', 'Select next row'), n('prev', 'Select previous row'), n('open', 'Open details'), n('close', 'Close details'), n('search', 'Focus search'))
+    out.push(
+      n('next', 'Select next row'),
+      n('prev', 'Select previous row'),
+      n('open', 'Open details'),
+      n('close', 'Close details'),
+      n('search', 'Focus search'),
+    )
   }
   out.push(
-    { id: 'view:dock', title: 'Toggle dock', group: 'View', keywords: ['logs', 'terminal'], shortcut: SHORTCUTS.dock, run: run.toggleDock },
-    { id: 'view:debug', title: 'Toggle debug panel', group: 'View', keywords: ['informers'], shortcut: SHORTCUTS.debug, run: run.toggleDebug },
+    {
+      id: 'view:dock',
+      title: 'Toggle dock',
+      group: 'View',
+      keywords: ['logs', 'terminal'],
+      shortcut: SHORTCUTS.dock,
+      run: run.toggleDock,
+    },
+    {
+      id: 'view:debug',
+      title: 'Toggle debug panel',
+      group: 'View',
+      keywords: ['informers'],
+      shortcut: SHORTCUTS.debug,
+      run: run.toggleDebug,
+    },
   )
   if (run.openSettings) {
-    out.push({ id: 'view:settings', title: 'Open Settings', group: 'View', keywords: ['preferences', 'kubeconfig', 'config'], shortcut: SHORTCUTS.settings, run: run.openSettings })
+    out.push({
+      id: 'view:settings',
+      title: 'Open Settings',
+      group: 'View',
+      keywords: ['preferences', 'kubeconfig', 'config'],
+      shortcut: SHORTCUTS.settings,
+      run: run.openSettings,
+    })
+  }
+  if (run.zoom) {
+    const zoom = run.zoom
+    out.push(
+      {
+        id: 'view:zoom-in',
+        title: 'Increase text size',
+        group: 'View',
+        keywords: ['font', 'zoom', 'bigger'],
+        shortcut: `${MOD}=`,
+        run: () => zoom(1),
+      },
+      {
+        id: 'view:zoom-out',
+        title: 'Decrease text size',
+        group: 'View',
+        keywords: ['font', 'zoom', 'smaller'],
+        shortcut: `${MOD}-`,
+        run: () => zoom(-1),
+      },
+      {
+        id: 'view:zoom-reset',
+        title: 'Reset text size',
+        group: 'View',
+        keywords: ['font', 'zoom', 'default'],
+        shortcut: `${MOD}0`,
+        run: () => zoom(0),
+      },
+    )
   }
   for (const t of THEMES) {
     out.push({

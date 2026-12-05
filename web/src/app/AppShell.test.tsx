@@ -155,6 +155,15 @@ describe('AppShell', () => {
 
   it('detail splitter clamps to min/max and collapses', async () => {
     await shell(false)
+    // No selection: no detail panel, and its toggle is disabled.
+    expect(screen.queryByRole('complementary', { name: 'Details' })).toBeNull()
+    expect(screen.queryByRole('separator', { name: 'Resize details' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Toggle detail panel' })).toBeDisabled()
+    act(() =>
+      usePanes.getState().update('pane-1', {
+        selection: { cluster: 'c1', gvr: NODE_TYPE.gvr, namespace: '', name: 'n1' },
+      }),
+    )
     const sep = screen.getByRole('separator', { name: 'Resize details' })
     expect(screen.getByRole('complementary', { name: 'Details' }).style.width).toBe('360px')
     sep.focus()

@@ -5,6 +5,7 @@ import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { STATE_LABEL } from '@/features/clusters/health'
 import { gpuTooltip, syncSummaryCache, useSummaryCache } from '@/features/overview/summaryCache'
 import { cn } from '@/lib/utils'
+import { isMac } from './keyboard'
 import type { ClusterInfo } from '@/transport/types'
 import { ClusterAvatar, HealthDot } from './ClusterAvatar'
 import { Hotbar } from './Hotbar'
@@ -434,7 +435,15 @@ function ClusterItem({
       data-live={live ? 'true' : undefined}
       tabIndex={tabIndex}
       onFocus={(e) => e.target === e.currentTarget && onFocus()}
-      onClick={() => void activate(id)}
+      onClick={(e) => {
+        // ⌘-click (Ctrl off macOS) toggles the live set without moving any pane.
+        if (isMac ? e.metaKey : e.ctrlKey) {
+          if (live) store.getState().dropLive(id)
+          else void store.getState().connect(id, { focus: false })
+          return
+        }
+        void activate(id)
+      }}
       className={ITEM_FOCUS}
     >
       <div
