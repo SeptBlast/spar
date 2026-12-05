@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	corev1 "k8s.io/api/core/v1"
@@ -82,6 +83,10 @@ func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, 
 	defer cancel()
 
 	var lastSize atomic.Uint32 // cols<<16 | rows; 0 means none yet
+	// early is the input sent before the shell printed anything. If bash
+	// turns out missing, it is replayed into the /bin/sh fallback.
+	var earlyMu sync.Mutex
+	var early []byte
 	stdout := &chunkWriter{out: out}
 	command := req.Command
 	canFallback := len(command) == 0
@@ -103,10 +108,53 @@ func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, 
 		if v := lastSize.Load(); v != 0 {
 			sizes.push(remotecommand.TerminalSize{Width: uint16(v >> 16), Height: uint16(v)})
 		}
-		s.SetInput(func(b []byte) error {
-			_, err := stdinW.Write(b)
-			return err
+		// Input goes through a queue drained by one writer per attempt, so
+		// SessionInput never blocks on the pipe (it blocks until the stream
+		// reads) and order holds: the backlog first, then live input.
+		queue := make(chan []byte, 1024)
+		go func() {
+			for {
+				select {
+				case b := <-queue:
+					if _, err := stdinW.Write(b); err != nil {
+						return
+					}
+				case <-actx.Done():
+					return
+				}
+			}
+		}()
+		keep := func(b []byte) {
+			earlyMu.Lock()
+			if stdout.n.Load() == 0 && len(early)+len(b) <= maxPendingInput {
+				early = append(early, b...)
+			}
+			earlyMu.Unlock()
+		}
+		var qmu sync.Mutex // installs the handler and queues the backlog atomically
+		enqueue := func(b []byte) error {
+			select {
+			case queue <- b:
+				return nil
+			default:
+				return apierr.New(apierr.Invalid, "shell input is not being read")
+			}
+		}
+		earlyMu.Lock()
+		backlog := append([]byte(nil), early...)
+		earlyMu.Unlock()
+		qmu.Lock()
+		pending := s.TakeInput(func(b []byte) error {
+			qmu.Lock()
+			defer qmu.Unlock()
+			keep(b)
+			return enqueue(append([]byte(nil), b...))
 		})
+		keep(pending)
+		if backlog = append(backlog, pending...); len(backlog) > 0 {
+			_ = enqueue(backlog)
+		}
+		qmu.Unlock()
 		s.SetResize(func(cols, rows uint16) error {
 			lastSize.Store(uint32(cols)<<16 | uint32(rows))
 			sizes.push(remotecommand.TerminalSize{Width: cols, Height: rows})

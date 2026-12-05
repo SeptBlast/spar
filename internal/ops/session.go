@@ -23,7 +23,13 @@ type Session struct {
 	mu     sync.Mutex
 	input  func([]byte) error
 	resize func(cols, rows uint16) error
+	// pending is exec input received before an input handler was set: the
+	// UI may type as soon as OpenExec returns, before the stream starts.
+	pending []byte
 }
+
+// maxPendingInput bounds input buffered before a shell is ready.
+const maxPendingInput = 64 << 10
 
 // SetInput installs the handler that receives UI input for this session.
 func (s *Session) SetInput(f func([]byte) error) {
@@ -37,6 +43,37 @@ func (s *Session) SetResize(f func(cols, rows uint16) error) {
 	s.mu.Lock()
 	s.resize = f
 	s.mu.Unlock()
+}
+
+// TakeInput installs the input handler and returns the input buffered
+// before it, in order; the caller delivers that first.
+func (s *Session) TakeInput(f func([]byte) error) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.input = f
+	p := s.pending
+	s.pending = nil
+	return p
+}
+
+// write sends b to the input handler, or buffers it for an exec session
+// whose handler is not installed yet.
+func (s *Session) write(b []byte) error {
+	s.mu.Lock()
+	f := s.input
+	if f == nil {
+		defer s.mu.Unlock()
+		if s.Kind != "exec" {
+			return apierr.New(apierr.Invalid, "session does not accept input")
+		}
+		if len(s.pending)+len(b) > maxPendingInput {
+			return apierr.New(apierr.Invalid, "shell is not ready yet")
+		}
+		s.pending = append(s.pending, b...)
+		return nil
+	}
+	s.mu.Unlock()
+	return f(b)
 }
 
 func (s *Session) inputFn() func([]byte) error {
@@ -144,11 +181,7 @@ func (r *Registry) Input(id string, b []byte) error {
 	if err != nil {
 		return err
 	}
-	f := s.inputFn()
-	if f == nil {
-		return apierr.New(apierr.Invalid, "session does not accept input")
-	}
-	return f(b)
+	return s.write(b)
 }
 
 // Resize forwards a terminal resize to the session.
