@@ -124,14 +124,16 @@ Planned keys, not read yet: per-cluster `aiPolicy` (`off | local-only | any`) an
 ### Prerequisites
 
 - **Go 1.27** (see `go.mod`).
-- **Node 26** with npm (the web app uses `npm ci`).
+- **Node 26** and npm (the web app uses `npm ci`).
 - **Wails CLI v2.17.0:**
   ```sh
   go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.0
   ```
   The Makefile finds `wails` on `PATH`, else in `$(go env GOPATH)/bin`.
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
-- For `make lint`: `golangci-lint`.
+- **Linux:** `sudo apt-get install libgtk-3-dev libwebkit2gtk-4.1-dev`, and build with `-tags webkit2_41`.
+- `golangci-lint` for `make lint`.
+- For end-to-end tests: Docker (or Colima), [kind](https://kind.sigs.k8s.io/), `kubectl`, and Playwright's Chromium (`npx --prefix web playwright install chromium`).
 
 ### Commands
 
@@ -142,11 +144,33 @@ Planned keys, not read yet: per-cluster `aiPolicy` (`off | local-only | any`) an
 | `make test` | Go unit tests: `go test ./internal/...`. |
 | `make lint` | `golangci-lint run ./...`. |
 | `make test-envtest` | Integration tests against a real kube-apiserver and etcd (envtest, Kubernetes 1.37; assets fetched by a pinned `setup-envtest`). |
-| `make perf` | The 10k-pod benchmark (envtest, tags `envtest perf`): cold and warm snapshot time and heap. |
-| `npm --prefix web test` | Frontend unit tests (Vitest + Testing Library). |
+| `make perf` | 10k-pod benchmark (envtest, tags `envtest perf`): cold and warm snapshot time and heap. |
+| `make test-e2e` | Go end-to-end tests against kind: log following, exec, bash to sh fallback. |
+| `npm --prefix web test` | Frontend unit tests (Vitest and Testing Library). |
+| `npx --prefix web playwright test` | UI smoke test of the real app through `wails dev` against kind. |
 | `make web` | Builds only the frontend into `web/dist`. |
 
-`SPAR_HOME=/some/dir` points Spar at a scratch config and audit log, which is handy for `make dev` against a test kubeconfig (`KUBECONFIG=...`).
+`SPAR_HOME=/some/dir` points Spar at a scratch config and audit log, which is handy for `make dev` against a test kubeconfig.
+
+### End-to-end tests
+
+```sh
+kind create cluster --config test/e2e/kind.yaml   # cluster "spar-e2e", context kind-spar-e2e
+make test-e2e
+(cd web && npx playwright test)                    # starts wails dev with only the kind cluster
+kind delete cluster --name spar-e2e
+```
+
+`kind create cluster` switches your kubectl current-context to `kind-spar-e2e`; switch back with `kubectl config use-context <yours>`. The Playwright run uses a temporary `SPAR_HOME` whose only kubeconfig source is the kind cluster, so it never sees your other clusters or `~/.spar`.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+
+- **go:** `make lint`, `make test`, `make test-envtest`.
+- **web:** `npm ci`, `npm test`, `npm run build`.
+- **e2e:** a kind cluster, `make test-e2e`, then the Playwright smoke test under `xvfb` on Linux.
+- **build:** `wails build` on macOS, Ubuntu (`-tags webkit2_41`) and Windows, with the app uploaded as an artifact.
 
 ### Live measurements (read-only)
 
@@ -160,7 +184,7 @@ It only issues GET, LIST and WATCH requests, plus the SelfSubjectAccessReviews t
 
 ### Preview app (local only)
 
-`.superpowers/refresh-preview.sh` rebuilds a "Spar Preview" app from the latest pushed `feat/phase-1-core` in a separate worktree (`../spar-preview`), copies it to `~/Applications/Spar Preview.app` and opens it. It is a local maintainer script: `.superpowers/` is gitignored, so the script is not in the repository.
+`.superpowers/refresh-preview.sh` rebuilds a separate "Spar Preview" app from a pushed branch in a separate worktree (`../spar-preview`), copies it to `~/Applications/Spar Preview.app` and opens it. It is a local maintainer script: `.superpowers/` is gitignored, so the script is not in the repository.
 
 ## License
 

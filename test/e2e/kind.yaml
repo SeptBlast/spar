@@ -1,0 +1,7 @@
+# kind cluster for `make test-e2e`:
+#   kind create cluster --config test/e2e/kind.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: spar-e2e
+nodes:
+  - role: control-plane

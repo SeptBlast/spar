@@ -20,3 +20,7 @@ cmd/spar/build/darwin/Info.dev.plist
 
 # SDD scratch
 .superpowers/
+
+# Playwright
+web/test-results/
+web/playwright-report/
