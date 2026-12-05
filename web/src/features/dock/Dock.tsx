@@ -1,20 +1,20 @@
 import { FileText, SquareTerminal, X } from 'lucide-react'
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useRef } from 'react'
 import { useStore } from 'zustand'
 import { useDockStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { chordBlocked, isMac } from '@/features/catalog/keyboard'
+import { Splitter } from '@/features/layout/Splitter'
 import { LogsPane } from '@/features/logs/LogsPane'
 import { TerminalPane } from '@/features/terminal/TerminalPane'
 import { cn } from '@/lib/utils'
+import { MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT } from './dockStore'
 
 /** ⌘<key> on macOS, Ctrl+<key> elsewhere; no other modifiers. */
 function primaryChord(e: KeyboardEvent, code: string): boolean {
   const primary = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
   return primary && !e.altKey && !e.shiftKey && e.code === code
 }
-
-const RESIZE_STEP = 16
 
 /**
  * Dock is the bottom dock (spec §6.7): a tab strip of log and shell tabs
@@ -50,26 +50,6 @@ export function Dock() {
 
   if (!open) return null
 
-  const startResize = (e: PointerEvent<HTMLDivElement>) => {
-    const startY = e.clientY
-    const startH = height
-    const el = e.currentTarget
-    el.setPointerCapture(e.pointerId)
-    const move = (ev: globalThis.PointerEvent) => dock.getState().setHeight(startH + startY - ev.clientY)
-    const up = () => {
-      el.removeEventListener('pointermove', move)
-      el.removeEventListener('pointerup', up)
-    }
-    el.addEventListener('pointermove', move)
-    el.addEventListener('pointerup', up)
-  }
-  const keyResize = (e: ReactKeyboardEvent) => {
-    if (e.key === 'ArrowUp') dock.getState().setHeight(height + RESIZE_STEP)
-    else if (e.key === 'ArrowDown') dock.getState().setHeight(height - RESIZE_STEP)
-    else return
-    e.preventDefault()
-  }
-
   return (
     <section
       ref={root}
@@ -78,15 +58,16 @@ export function Dock() {
       className="relative flex shrink-0 flex-col border-t bg-background"
       style={{ height }}
     >
-      <div
-        role="separator"
-        aria-label="Resize dock"
-        aria-orientation="horizontal"
-        aria-valuenow={height}
-        tabIndex={0}
-        onPointerDown={startResize}
-        onKeyDown={keyResize}
-        className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize focus-visible:bg-ring/50"
+      <Splitter
+        label="Resize dock"
+        orientation="horizontal"
+        reverse
+        min={MIN_DOCK_HEIGHT}
+        max={MAX_DOCK_HEIGHT}
+        value={height}
+        onChange={(px) => dock.getState().setHeight(px)}
+        onCollapse={() => dock.getState().setOpen(false)}
+        className="absolute inset-x-0 -top-0.5 z-10"
       />
       <div role="tablist" aria-label="Dock tabs" className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-1">
         {tabs.map((x) => {

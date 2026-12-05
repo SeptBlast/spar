@@ -27,10 +27,11 @@ import { GuardedButton } from '@/features/actions/GuardedButton'
 import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
 import { filterByGpu } from '@/features/gpu/gpuFilter'
 import { GpuFilterChips } from '@/features/gpu/GpuFilterChips'
+import { Splitter } from '@/features/layout/Splitter'
 import { formatAge, useNow } from '@/lib/age'
 import { parseQuantity } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
-import { usePane, usePanes } from '@/state/panes'
+import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, columnWidthKey, usePane, usePanes } from '@/state/panes'
 import {
   AGE_COLUMN,
   cellValue,
@@ -160,6 +161,8 @@ export function ResourceTable({
   const pane = usePane(paneId)
   const update = usePanes((s) => s.update)
   const gvr = pane?.gvr ?? null
+  const widths = usePanes((s) => (gvr ? s.columnWidths[columnWidthKey(gvr)] : undefined))
+  const setColumnWidth = usePanes((s) => s.setColumnWidth)
   const pods = isPodsGVR(gvr)
   const nodes = isNodesGVR(gvr)
   const gpuFilter = nodes ? pane?.gpuFilter : undefined
@@ -379,8 +382,24 @@ export function ResourceTable({
 
   const visibleLeaf = table.getVisibleLeafColumns()
   const template = visibleLeaf
-    .map((c) => FIXED_WIDTH[c.id] ?? (c.id === 'Name' ? 'minmax(200px,2fr)' : 'minmax(80px,1fr)'))
+    .map((c) =>
+      widths?.[c.id] !== undefined
+        ? `${widths[c.id]}px`
+        : (FIXED_WIDTH[c.id] ?? (c.id === 'Name' ? 'minmax(200px,2fr)' : 'minmax(80px,1fr)')),
+    )
     .join(' ')
+
+  const headerEls = useRef(new Map<string, HTMLElement>())
+  // Double-click on a column edge: fit the widest rendered cell or header.
+  const autoFit = (id: string) => {
+    if (!gvr) return
+    let widest = 0
+    for (const el of scrollRef.current?.querySelectorAll<HTMLElement>('[data-column]') ?? []) {
+      if (el.dataset.column === id) widest = Math.max(widest, el.firstElementChild?.scrollWidth ?? 0)
+    }
+    // px-2 padding on both sides.
+    if (widest > 0) setColumnWidth(gvr, id, widest + 16)
+  }
 
   const select = (r: Row) => {
     if (!gvr) return
@@ -477,7 +496,12 @@ export function ResourceTable({
                   return (
                     <th
                       key={h.id}
-                      className="flex items-center truncate px-2 py-1.5 text-left font-medium text-muted-foreground"
+                      data-column={h.column.id}
+                      ref={(el) => {
+                        if (el) headerEls.current.set(h.column.id, el)
+                        else headerEls.current.delete(h.column.id)
+                      }}
+                      className="relative flex items-center truncate px-2 py-1.5 text-left font-medium text-muted-foreground"
                       aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}
                     >
                       {h.isPlaceholder ? null : canSort ? (
@@ -494,6 +518,19 @@ export function ResourceTable({
                         </button>
                       ) : (
                         <table.FlexRender header={h} />
+                      )}
+                      {gvr && h.column.id !== SELECT_COLUMN && (
+                        <Splitter
+                          label={`Resize column ${COLUMN_LABEL[h.column.id] ?? h.column.id}`}
+                          orientation="vertical"
+                          min={COLUMN_MIN_WIDTH}
+                          max={COLUMN_MAX_WIDTH}
+                          value={widths?.[h.column.id]}
+                          measure={() => headerEls.current.get(h.column.id)?.offsetWidth ?? COLUMN_MIN_WIDTH}
+                          onChange={(px) => setColumnWidth(gvr, h.column.id, px)}
+                          onDoubleClick={() => autoFit(h.column.id)}
+                          className="absolute inset-y-0 right-0"
+                        />
                       )}
                     </th>
                   )
@@ -515,7 +552,7 @@ export function ResourceTable({
                   onClick={select}
                 >
                   {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id} className="flex items-center truncate px-2">
+                    <td key={cell.id} data-column={cell.column.id} className="flex items-center truncate px-2">
                       <span className="truncate">
                         <table.FlexRender cell={cell} />
                       </span>

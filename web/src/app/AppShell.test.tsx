@@ -2,7 +2,8 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { createClusterStore } from '@/features/clusters/clusterStore'
-import { initialPanesState, usePanes } from '@/state/panes'
+import { createDockStore, DEFAULT_DOCK_HEIGHT } from '@/features/dock/dockStore'
+import { DETAIL_MAX_WIDTH, DETAIL_MIN_WIDTH, initialPanesState, usePanes } from '@/state/panes'
 import { clusterInfo } from '@/test/spar'
 import { createMemoryTransport } from '@/transport/memory'
 import type { ClusterInfo, ResourceType, Row } from '@/transport/types'
@@ -47,16 +48,17 @@ async function shell(production: boolean, opts: ShellOpts = {}) {
     },
   })
   const clusters = createClusterStore(t)
+  const dock = createDockStore(t, clusters)
   await act(async () => {
     await clusters.getState().start()
     clusters.getState().focus('c1')
   })
   render(
-    <SparProvider transport={t} clusters={clusters}>
+    <SparProvider transport={t} clusters={clusters} dock={dock}>
       <AppShell clusters={clusters} desktop />
     </SparProvider>,
   )
-  return { root: screen.getByTestId('app-shell'), clusters, t }
+  return { root: screen.getByTestId('app-shell'), clusters, t, dock }
 }
 
 function node(name: string): Row {
@@ -148,4 +150,39 @@ describe('AppShell', () => {
     expect(root).not.toHaveAttribute('data-production')
     expect(root.className).not.toContain('border-production')
   })
+
+  it('detail splitter clamps to min/max and collapses', async () => {
+    await shell(false)
+    const sep = screen.getByRole('separator', { name: 'Resize details' })
+    expect(screen.getByRole('complementary', { name: 'Details' }).style.width).toBe('360px')
+    sep.focus()
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(usePanes.getState().detailWidth).toBe(376)
+    await userEvent.keyboard('{Home}')
+    expect(usePanes.getState().detailWidth).toBe(DETAIL_MAX_WIDTH)
+    await userEvent.keyboard('{End}')
+    expect(usePanes.getState().detailWidth).toBe(DETAIL_MIN_WIDTH)
+    // Enter collapses; the splitter stays so Enter can bring the panel back.
+    await userEvent.keyboard('{Enter}')
+    expect(screen.queryByRole('complementary', { name: 'Details' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Toggle detail panel' })).toHaveAttribute('aria-pressed', 'false')
+    screen.getByRole('separator', { name: 'Resize details' }).focus()
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('complementary', { name: 'Details' }).style.width).toBe(`${DETAIL_MIN_WIDTH}px`)
+  })
+
+  it('dock height persists', async () => {
+    const { dock } = await shell(false)
+    act(() => dock.getState().setOpen(true))
+    const sep = screen.getByRole('separator', { name: 'Resize dock' })
+    sep.focus()
+    await userEvent.keyboard('{ArrowUp}')
+    expect(dock.getState().serialize().height).toBe(DEFAULT_DOCK_HEIGHT + 16)
+    expect(screen.getByRole('region', { name: 'Dock' }).style.height).toBe(`${DEFAULT_DOCK_HEIGHT + 16}px`)
+    // Hiding and showing the dock keeps its height.
+    act(() => dock.getState().toggle())
+    act(() => dock.getState().toggle())
+    expect(screen.getByRole('region', { name: 'Dock' }).style.height).toBe(`${DEFAULT_DOCK_HEIGHT + 16}px`)
+  })
 })
+
