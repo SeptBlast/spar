@@ -3,18 +3,12 @@ import { useEffect, useRef } from 'react'
 import { useStore } from 'zustand'
 import { useDockStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
-import { chordBlocked, isMac } from '@/features/catalog/keyboard'
+import { chordBlocked, primaryChord } from '@/features/catalog/keyboard'
 import { Splitter } from '@/features/layout/Splitter'
 import { LogsPane } from '@/features/logs/LogsPane'
 import { TerminalPane } from '@/features/terminal/TerminalPane'
 import { cn } from '@/lib/utils'
 import { MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT } from './dockStore'
-
-/** ⌘<key> on macOS, Ctrl+<key> elsewhere; no other modifiers. */
-function primaryChord(e: KeyboardEvent, code: string): boolean {
-  const primary = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
-  return primary && !e.altKey && !e.shiftKey && e.code === code
-}
 
 /**
  * Dock is the bottom dock (spec §6.7): a tab strip of log and shell tabs

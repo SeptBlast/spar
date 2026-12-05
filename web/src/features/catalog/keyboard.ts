@@ -38,3 +38,12 @@ export function historyChord(e: KeyboardEvent): 'back' | 'forward' | null {
   if (e.code === 'BracketRight' || e.key === ']') return 'forward'
   return null
 }
+
+/**
+ * primaryChord reports ⌘<code> on macOS or Ctrl+<code> elsewhere, with
+ * exactly the given Shift state and no other modifier.
+ */
+export function primaryChord(e: KeyboardEvent, code: string, shift = false): boolean {
+  const primary = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+  return primary && !e.altKey && e.shiftKey === shift && e.code === code
+}

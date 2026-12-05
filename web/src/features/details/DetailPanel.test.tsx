@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
+import { useIntents } from '@/state/intents'
 import { usePanes } from '@/state/panes'
 import { clusterInfo, renderWithSpar } from '@/test/spar'
 import type { MemoryHandlers, MemoryTransport } from '@/transport/memory'
@@ -471,4 +472,21 @@ describe('DetailPanel secrets', () => {
     expect(b).toBeDisabled()
     expect(b.closest('[title]')).toHaveAttribute('title', READ_ONLY_TOOLTIP)
   })
+
+  it('keyboard and palette intents honour the read-only guard', async () => {
+    const ro = await open((t) => ({ ...objectHandlers(t), OpenExec: async () => 'x1' }), { readOnly: true })
+    expect(await screen.findByRole('region', { name: 'Properties' })).toBeInTheDocument()
+    act(() => useIntents.getState().send('pane-1', 'delete'))
+    act(() => useIntents.getState().send('pane-1', 'shell'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(ro.dock.getState().tabs).toEqual([])
+    expect(useIntents.getState().intent).toBeNull()
+    ro.unmount()
+
+    await open((t) => objectHandlers(t))
+    expect(await screen.findByRole('region', { name: 'Properties' })).toBeInTheDocument()
+    act(() => useIntents.getState().send('pane-1', 'delete'))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
 })
+

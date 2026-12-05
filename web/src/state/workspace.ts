@@ -1,0 +1,139 @@
+import type { DockSnapshot, DockStore } from '@/features/dock/dockStore'
+import { THEMES, useTheme, type Theme } from '@/features/theme/theme'
+import { newPane, usePanes, type Pane, type PanesState } from './panes'
+
+export const WORKSPACE_KEY = 'spar.workspace.v1'
+const SAVE_DEBOUNCE_MS = 500
+
+/**
+ * The persisted workspace (spec §6.7). Clusters are not reconnected on
+ * launch (no implicit contact, ADR 0008): panes keep their cluster and show
+ * the Connect placeholder until the user connects. Dock tabs come back as
+ * Reconnect placeholders, never as live sessions. Pane history is not kept.
+ */
+export interface Workspace {
+  v: 1
+  panes: Pane[]
+  focused: string
+  navExpanded: PanesState['navExpanded']
+  columnWidths: PanesState['columnWidths']
+  detailWidth: number
+  detailOpen: boolean
+  dock: DockSnapshot
+  theme: Theme
+}
+
+export function snapshotWorkspace(dock: DockStore): Workspace {
+  const p = usePanes.getState()
+  return {
+    v: 1,
+    panes: p.panes,
+    focused: p.focused,
+    navExpanded: p.navExpanded,
+    columnWidths: p.columnWidths,
+    detailWidth: p.detailWidth,
+    detailOpen: p.detailOpen,
+    dock: dock.getState().serialize(),
+    theme: useTheme.getState().theme,
+  }
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+function validPane(v: unknown): v is Pane {
+  return isObj(v) && typeof v.id === 'string' && typeof v.cluster === 'string' && typeof v.view === 'string'
+}
+
+function validDock(v: unknown): v is DockSnapshot {
+  return (
+    isObj(v) &&
+    typeof v.height === 'number' &&
+    Array.isArray(v.tabs) &&
+    v.tabs.every((t) => isObj(t) && typeof t.id === 'string' && (t.kind === 'logs' || t.kind === 'exec') && isObj(t.ref))
+  )
+}
+
+/**
+ * loadWorkspace reads the saved workspace, or null when there is none or
+ * it is unreadable (bad JSON, another version, a wrong shape). Never throws.
+ */
+export function loadWorkspace(storage: Storage): Workspace | null {
+  let raw: unknown
+  try {
+    const text = storage.getItem(WORKSPACE_KEY)
+    if (text === null) return null
+    raw = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!isObj(raw) || raw.v !== 1) return null
+  if (!Array.isArray(raw.panes) || raw.panes.length === 0 || !raw.panes.every(validPane)) return null
+  if (!validDock(raw.dock)) return null
+  return {
+    v: 1,
+    panes: raw.panes,
+    focused: typeof raw.focused === 'string' ? raw.focused : raw.panes[0].id,
+    navExpanded: isObj(raw.navExpanded) ? (raw.navExpanded as Workspace['navExpanded']) : {},
+    columnWidths: isObj(raw.columnWidths) ? (raw.columnWidths as Workspace['columnWidths']) : {},
+    detailWidth: typeof raw.detailWidth === 'number' ? raw.detailWidth : NaN,
+    detailOpen: raw.detailOpen !== false,
+    dock: raw.dock,
+    theme: THEMES.includes(raw.theme as Theme) ? (raw.theme as Theme) : 'system',
+  }
+}
+
+export function saveWorkspace(storage: Storage, ws: Workspace) {
+  try {
+    storage.setItem(WORKSPACE_KEY, JSON.stringify(ws))
+  } catch {
+    // Quota or a disabled storage: the workspace is simply not saved.
+  }
+}
+
+/** restoreWorkspace applies a loaded workspace to the stores. */
+export function restoreWorkspace(ws: Workspace, dock: DockStore) {
+  // Fill fields added after the save with their defaults.
+  const panes = ws.panes.map((p) => ({ ...newPane(p.id), ...p }))
+  const p = usePanes.getState()
+  usePanes.setState({
+    panes,
+    focused: panes.some((x) => x.id === ws.focused) ? ws.focused : panes[0].id,
+    navExpanded: ws.navExpanded,
+    columnWidths: ws.columnWidths,
+    detailOpen: ws.detailOpen,
+    history: {},
+  })
+  if (Number.isFinite(ws.detailWidth)) p.setDetailWidth(ws.detailWidth)
+  dock.getState().hydrate(ws.dock)
+  useTheme.getState().setTheme(ws.theme)
+}
+
+/**
+ * startWorkspacePersistence restores the saved workspace, then saves it
+ * (debounced) whenever the panes, dock or theme change. Returns a stop
+ * function that flushes a pending save.
+ */
+export function startWorkspacePersistence(dock: DockStore, storage: Storage = localStorage): () => void {
+  const ws = loadWorkspace(storage)
+  if (ws) restoreWorkspace(ws, dock)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const save = () => {
+    clearTimeout(timer)
+    timer = undefined
+    saveWorkspace(storage, snapshotWorkspace(dock))
+  }
+  const schedule = () => {
+    clearTimeout(timer)
+    timer = setTimeout(save, SAVE_DEBOUNCE_MS)
+  }
+  const unsubs = [usePanes.subscribe(schedule), dock.subscribe(schedule), useTheme.subscribe(schedule)]
+  const flush = () => {
+    if (timer !== undefined) save()
+  }
+  window.addEventListener('beforeunload', flush)
+  return () => {
+    flush()
+    window.removeEventListener('beforeunload', flush)
+    for (const u of unsubs) u()
+  }
+}

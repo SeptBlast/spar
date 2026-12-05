@@ -32,6 +32,7 @@ import { formatAge, useNow } from '@/lib/age'
 import { parseQuantity } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, columnWidthKey, usePane, usePanes } from '@/state/panes'
+import { useVisibleRows } from '@/state/visibleRows'
 import {
   AGE_COLUMN,
   cellValue,
@@ -389,6 +390,22 @@ export function ResourceTable({
     )
     .join(' ')
 
+  // Publish the display order for j/k and the palette's object jump.
+  useEffect(() => {
+    useVisibleRows.getState().set(paneId, data)
+  }, [paneId, data])
+
+  // Keep the selected row in view when it moves (j/k, palette jump).
+  const selection = pane?.selection
+  const selectedIndex = selection
+    ? rows.findIndex(
+        (r) => r.original.cluster === selection.cluster && r.original.namespace === selection.namespace && r.original.name === selection.name,
+      )
+    : -1
+  useEffect(() => {
+    if (selectedIndex >= 0) virtualizer.scrollToIndex(selectedIndex, { align: 'auto' })
+  }, [selectedIndex, virtualizer])
+
   const headerEls = useRef(new Map<string, HTMLElement>())
   // Double-click on a column edge: fit the widest rendered cell or header.
   const autoFit = (id: string) => {
@@ -549,6 +566,7 @@ export function ResourceTable({
                   start={item.start}
                   template={template}
                   selected={row.getIsSelected()}
+                  current={item.index === selectedIndex}
                   onClick={select}
                 >
                   {row.getVisibleCells().map((cell) => (
@@ -580,11 +598,13 @@ interface BodyRowProps {
   start: number
   template: string
   selected: boolean
+  /** The row shown in the detail panel. */
+  current: boolean
   onClick(r: Row): void
   children: ReactNode
 }
 
-function BodyRow({ row, index, start, template, selected, onClick, children }: BodyRowProps) {
+function BodyRow({ row, index, start, template, selected, current, onClick, children }: BodyRowProps) {
   return (
     <tr
       data-testid="resource-row"
@@ -592,6 +612,7 @@ function BodyRow({ row, index, start, template, selected, onClick, children }: B
       data-status={row.status}
       aria-rowindex={index + 1}
       aria-selected={selected}
+      aria-current={current || undefined}
       onClick={(e: MouseEvent) => {
         if ((e.target as HTMLElement).closest('input')) return
         onClick(row)
@@ -600,6 +621,7 @@ function BodyRow({ row, index, start, template, selected, onClick, children }: B
         'absolute grid w-full cursor-default border-b border-border/50 hover:bg-accent/50',
         STATUS_STRIPE[row.status],
         selected && 'bg-accent',
+        current && 'bg-primary/10 outline outline-1 -outline-offset-1 outline-primary/40',
       )}
       style={{ gridTemplateColumns: template, height: ROW_HEIGHT, transform: `translateY(${start}px)` }}
     >
