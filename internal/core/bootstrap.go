@@ -51,13 +51,11 @@ func Bootstrap(ctx context.Context, emit event.Emitter) (*Core, func(), error) {
 		return nil, nil, apierr.New(apierr.Internal, "open audit log: %v", err)
 	}
 
-	sources := cfg.Kubeconfigs
-	if len(sources) == 0 {
-		sources = cluster.DefaultSources()
-	}
+	sources := EffectiveSources(cfg.Kubeconfigs)
 	clusters := cluster.NewManager(cfg, sources, emit, cluster.ManagerOptions{})
 	// Called under cache.Manager's mutex: Get only, never Connect.
 	informers := cache.NewManager(func(id string) (*cluster.Conn, bool) { return clusters.Get(id) }, cache.Options{
+		Grace: time.Duration(cfg.InformerGraceSeconds) * time.Second, // zero: the default
 		// A 401 (or exec plugin failure) moves the cluster to auth_expired
 		// and Core's disconnect hook stops its informers. Never retried
 		// unattended: the user reconnects explicitly.

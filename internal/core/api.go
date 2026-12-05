@@ -41,6 +41,14 @@ type API interface {
 	ClusterSummary(ctx context.Context, clusterID string) (ClusterSummary, error)
 	PodMetrics(ctx context.Context, clusterID string, namespaces []string) (map[string]Usage, error)
 	Debug(ctx context.Context) (DebugInfo, error)
+	GetSettings(ctx context.Context) (Settings, error)
+	SaveSettings(ctx context.Context, s Settings) error
+	ListKubeconfigFiles(ctx context.Context) ([]string, error)
+	ReadKubeconfig(ctx context.Context, path string) (string, error)
+	WriteKubeconfig(ctx context.Context, path, content string) error
+	RenameContext(ctx context.Context, path, oldName, newName string) error
+	DeleteContext(ctx context.Context, path, name string) error
+	SetContextNamespace(ctx context.Context, path, name, namespace string) error
 }
 
 // GetOptions tunes Get. RevealSecret returns Secret values unmasked.

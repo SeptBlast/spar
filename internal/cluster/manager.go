@@ -126,6 +126,9 @@ type Manager struct {
 	// dropped by MarkAuthExpired. Guarded by mu.
 	onDisconnect []func(id string, conn *Conn)
 
+	// rewatch asks a running Watch to restart on the current sources.
+	rewatch chan struct{}
+
 	debounce    time.Duration // watcher debounce; zero means watchDebounce
 	reloadCount atomic.Int64  // watcher-triggered reloads, for tests
 }
@@ -151,7 +154,7 @@ func NewManager(cfg *config.Config, sources []string, emit event.Emitter, opts M
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	m := &Manager{cfg: cfg, sources: sources, emit: emit, opts: opts, entries: map[string]*entry{}}
+	m := &Manager{cfg: cfg, sources: sources, emit: emit, opts: opts, entries: map[string]*entry{}, rewatch: make(chan struct{}, 1)}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.reload(false)
 	return m
@@ -236,6 +239,29 @@ func (m *Manager) SetHotbar(ids []string, persist func(*config.Config) error) er
 			return err
 		}
 	}
+	return nil
+}
+
+// Config returns a copy of the configuration, read under the manager lock.
+func (m *Manager) Config() *config.Config {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cfg.Clone()
+}
+
+// UpdateConfig replaces the configuration under the manager lock after
+// persist (when non-nil) accepts next; on a persist error the old one stays.
+// Callers apply side effects (sources, informer grace) themselves.
+func (m *Manager) UpdateConfig(next *config.Config, persist func(*config.Config) error) error {
+	next = next.Clone()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if persist != nil {
+		if err := persist(next); err != nil {
+			return err
+		}
+	}
+	m.cfg = next
 	return nil
 }
 
@@ -530,7 +556,7 @@ func (m *Manager) retryDelays(id string) []time.Duration {
 func (m *Manager) Reload() { m.reload(true) }
 
 func (m *Manager) reload(notify bool) {
-	ctxs, errs := LoadContexts(m.sources)
+	ctxs, errs := LoadContexts(m.Sources())
 	bad := map[string]string{}
 	for _, se := range errs {
 		if se.Err != nil && se.Err.Code != apierr.NotFound {
