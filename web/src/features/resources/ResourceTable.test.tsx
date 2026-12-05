@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyEvent, EMPTY_ROWS, type RowState } from '@/state/rows'
@@ -44,6 +44,38 @@ beforeEach(() => {
 })
 
 describe('ResourceTable', () => {
+  const widths = () => usePanes.getState().columnWidths['/pods'] ?? {}
+
+  it('column resize updates pane columnWidths', async () => {
+    render(<ResourceTable paneId="pane-1" state={stateOf([row(1, '0')])} onSelect={() => {}} />)
+    const handle = screen.getByRole('separator', { name: 'Resize column Restarts' })
+    handle.setPointerCapture = () => {}
+    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
+    fireEvent.pointerMove(handle, { clientX: 160, pointerId: 1 })
+    fireEvent.pointerUp(handle, { pointerId: 1 })
+    const dragged = widths().Restarts
+    expect(dragged).toBeGreaterThan(0)
+    handle.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(widths().Restarts).toBe(dragged + 16)
+    // The grid uses the stored width.
+    expect(bodyRows()[0].style.gridTemplateColumns).toContain(`${dragged + 16}px`)
+    // Widths belong to the resource type and survive switching away and back.
+    act(() => usePanes.getState().update('pane-1', { gvr: { group: 'apps', version: 'v1', resource: 'deployments' } }))
+    act(() => usePanes.getState().update('pane-1', { gvr: { group: '', version: 'v1', resource: 'pods' } }))
+    expect(widths().Restarts).toBe(dragged + 16)
+  })
+
+  it('double-click auto-fits', () => {
+    render(<ResourceTable paneId="pane-1" state={stateOf([row(1, '0'), row(2, '12345')])} onSelect={() => {}} />)
+    const contentWidths = [40, 50, 120]
+    document.querySelectorAll('[data-column="Restarts"]').forEach((el, i) => {
+      Object.defineProperty(el.firstElementChild!, 'scrollWidth', { configurable: true, value: contentWidths[i] ?? 0 })
+    })
+    fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize column Restarts' }))
+    expect(widths().Restarts).toBe(120 + 16)
+  })
+
   it('renders 10,000 rows with fewer than 100 row DOM nodes', () => {
     const rows = Array.from({ length: 10_000 }, (_, i) => row(i, String(i % 7)))
     render(<ResourceTable paneId="pane-1" state={stateOf(rows)} onSelect={() => {}} />)

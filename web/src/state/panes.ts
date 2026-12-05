@@ -57,6 +57,20 @@ export interface PanesState {
    */
   navExpanded: Record<string, string[]>
   /**
+   * Table column widths in px per resource type (columnWidthKey) and
+   * column id (spec §6.7). Shared by all panes and kept across type
+   * switches; a missing entry uses the column's default width.
+   */
+  columnWidths: Record<string, Record<string, number>>
+  /** Set (or with null, reset) one column's width for a resource type. */
+  setColumnWidth(gvr: GVR, column: string, px: number | null): void
+  /** Detail panel width in px, clamped to [DETAIL_MIN_WIDTH, DETAIL_MAX_WIDTH]. */
+  detailWidth: number
+  /** False when the detail panel is collapsed. */
+  detailOpen: boolean
+  setDetailWidth(px: number): void
+  setDetailOpen(open: boolean): void
+  /**
    * Patch a pane. Changing `gvr` or `cluster` also resets `sort`,
    * `hiddenColumns`, `shownColumns`, `gpuFilter` and `selection` unless the same patch
    * sets them. Changing `gvr`, `view` or `cluster` outside history (sidebar,
@@ -88,6 +102,19 @@ export interface PanesState {
 
 export const FIRST_PANE = 'pane-1'
 
+export const DEFAULT_DETAIL_WIDTH = 360
+export const DETAIL_MIN_WIDTH = 280
+export const DETAIL_MAX_WIDTH = 900
+export const COLUMN_MIN_WIDTH = 40
+export const COLUMN_MAX_WIDTH = 1200
+
+/** columnWidthKey identifies a resource type for column widths (any version). */
+export function columnWidthKey(gvr: Pick<GVR, 'group' | 'resource'>): string {
+  return `${gvr.group}/${gvr.resource}`
+}
+
+const clamp = (px: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, px)))
+
 export function newPane(id: string): Pane {
   return {
     id,
@@ -117,8 +144,19 @@ export interface PaneHistory {
 }
 
 /** The data part of a fresh store: one empty, focused pane. */
-export function initialPanesState(): Pick<PanesState, 'panes' | 'focused' | 'navExpanded' | 'history'> {
-  return { panes: [newPane(FIRST_PANE)], focused: FIRST_PANE, navExpanded: {}, history: {} }
+export function initialPanesState(): Pick<
+  PanesState,
+  'panes' | 'focused' | 'navExpanded' | 'history' | 'columnWidths' | 'detailWidth' | 'detailOpen'
+> {
+  return {
+    panes: [newPane(FIRST_PANE)],
+    focused: FIRST_PANE,
+    navExpanded: {},
+    history: {},
+    columnWidths: {},
+    detailWidth: DEFAULT_DETAIL_WIDTH,
+    detailOpen: true,
+  }
 }
 
 function location(p: Pane): PaneLocation {
@@ -215,6 +253,17 @@ export const usePanes = create<PanesState>()((set, get) => ({
   canGoForward(id) {
     return (get().history[id]?.forward.length ?? 0) > 0
   },
+  setColumnWidth(gvr, column, px) {
+    set((s) => {
+      const key = columnWidthKey(gvr)
+      const cur = { ...s.columnWidths[key] }
+      if (px === null) delete cur[column]
+      else cur[column] = clamp(px, COLUMN_MIN_WIDTH, COLUMN_MAX_WIDTH)
+      return { columnWidths: { ...s.columnWidths, [key]: cur } }
+    })
+  },
+  setDetailWidth: (px) => set({ detailWidth: clamp(px, DETAIL_MIN_WIDTH, DETAIL_MAX_WIDTH) }),
+  setDetailOpen: (open) => set({ detailOpen: open }),
   setNavExpanded(cluster, nodeId, open) {
     set((s) => {
       const cur = s.navExpanded[cluster] ?? []

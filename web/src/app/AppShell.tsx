@@ -1,5 +1,5 @@
 import { PanelBottom, PanelRight } from 'lucide-react'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, type CSSProperties } from 'react'
 import { useStore } from 'zustand'
 import { useDockStore } from '@/app/spar'
 import { usePaneHistoryKeys } from '@/app/usePaneHistoryKeys'
@@ -10,12 +10,13 @@ import { ClusterTree } from '@/features/catalog/ClusterTree'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { DetailPanel } from '@/features/details/DetailPanel'
 import { Dock } from '@/features/dock/Dock'
+import { Splitter } from '@/features/layout/Splitter'
 import { useRefreshNav } from '@/features/nav/discovery'
 import { NavTree } from '@/features/nav/NavTree'
 import { usePanesFollowCatalog, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
 import { usePaneCluster } from '@/features/resources/useSubscription'
 import { cn } from '@/lib/utils'
-import { usePanes } from '@/state/panes'
+import { DETAIL_MAX_WIDTH, DETAIL_MIN_WIDTH, usePanes } from '@/state/panes'
 
 /** Wails v2 treats elements with this CSS variable as a window drag region. */
 const dragRegion = { '--wails-draggable': 'drag' } as CSSProperties
@@ -42,14 +43,17 @@ interface AppShellProps {
  * The window layout (spec §6, §6.3, §6.4): cluster catalog tree (with each
  * expanded cluster's navigation tree) | workspace (pane container) | detail
  * panel, with the bottom dock under the workspace. The detail panel follows
- * the focused pane (state/panes.ts).
+ * the focused pane (state/panes.ts); its width and the dock height are
+ * set with splitters and kept in the stores for Task 22 to persist.
  * The dock (logs and shells) is toggled with ⌘J. A production cluster in the
  * focused pane puts a red accent border on the shell. Components below
  * reach the transport and cluster store through SparProvider.
  */
 export function AppShell({ clusters, desktop }: AppShellProps) {
   useSystemTheme()
-  const [detailOpen, setDetailOpen] = useState(true)
+  const detailOpen = usePanes((s) => s.detailOpen)
+  const detailWidth = usePanes((s) => s.detailWidth)
+  const { setDetailOpen, setDetailWidth } = usePanes.getState()
   const dock = useDockStore()
   const dockOpen = useStore(dock, (s) => s.open)
   const focusedPane = usePanes((s) => s.focused)
@@ -88,7 +92,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
             className="size-7"
             aria-label="Toggle detail panel"
             aria-pressed={detailOpen}
-            onClick={() => setDetailOpen((v) => !v)}
+            onClick={() => setDetailOpen(!detailOpen)}
           >
             <PanelRight />
           </Button>
@@ -103,11 +107,23 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
             <main aria-label="Workspace" data-region="workspace" className="flex min-w-0 flex-1">
               <Workspace />
             </main>
+            <Splitter
+              label="Resize details"
+              orientation="vertical"
+              reverse
+              min={DETAIL_MIN_WIDTH}
+              max={DETAIL_MAX_WIDTH}
+              value={detailWidth}
+              onChange={setDetailWidth}
+              onCollapse={() => setDetailOpen(!detailOpen)}
+              className="border-l"
+            />
             {detailOpen && (
               <aside
                 aria-label="Details"
                 data-region="detail"
-                className="flex w-[360px] shrink-0 flex-col border-l bg-background"
+                className="flex shrink-0 flex-col bg-background"
+                style={{ width: detailWidth }}
               >
                 <DetailPanel paneId={focusedPane} />
               </aside>
