@@ -152,12 +152,12 @@ footer{color:var(--muted);font-size:13px;margin-top:40px;text-align:center}
   <p class="lede">One Go core with two entry points (Wails desktop, built; WebSocket server in Phase 5) and one React UI. The backend owns a shared, ref-counted informer cache and pushes precomputed rows in 150&nbsp;ms delta batches. Spar never contacts a cluster, or runs its credential plugin, without an explicit user action.</p>
   <div class="legend" role="list" aria-label="Legend">
     <span class="pill built" role="listitem">Built: code and tests on the branch</span>
-    <span class="pill wip" role="listitem">In progress (paused): Task 21</span>
+    <span class="pill wip" role="listitem">Review pending: Task 21</span>
     <span class="pill planned" role="listitem">Planned: Tasks 22, 23, 26, 32, 33; Phases 2-6</span>
     <span class="pill ext" role="listitem">External system</span>
     <span class="pill phase" role="listitem">P3 · phase tag</span>
   </div>
-  <div class="meta">Reflects branch <code>feat/phase-1-core</code> at <code>ecc529d</code>: Tasks 1-20, 24, 25, 27-31 and 28b done. Task 21 (logs and terminal dock) is in progress and paused, with its work uncommitted. Development paused 2026-10-21 at 11:23 IST. Companion document: <a href="HLD.md">HLD.md</a> (Mermaid, sequence diagrams).</div>
+  <div class="meta">Reflects branch <code>feat/phase-1-core</code> at <code>e7bc50e</code>: Tasks 1-21, 24, 25, 27-31 and 28b done. Task 21 (logs and terminal dock) awaits its independent review and live check. Development resumed 2026-12-05. Companion document: <a href="HLD.md">HLD.md</a> (Mermaid, sequence diagrams).</div>
 </header>
 
 <section id="overview" class="card">
@@ -168,8 +168,8 @@ footer{color:var(--muted);font-size:13px;margin-top:40px;text-align:center}
       <p>Ten Go packages under <code>internal/</code> plus <code>internal/transport/wails</code> and <code>cmd/spar</code>. GPU accelerator model (T24), gzip-LIST cold sync (T27), catalog and hotbar API with no implicit connects (T28), 401 to <code>auth_expired</code> with informer stop (T28b), Pod rows and <code>PodMetrics</code> (T30). envtest, perf and live tests (T17, T27).</p></div>
     <div class="mini"><h3>Built <span class="pill built">Phase 1 UI</span></h3>
       <p>Wails shell, transport, CSP and cluster store (T18); live virtualised tables and pane model (T19); detail panel, YAML editor, conflict view, guarded delete, Secret reveal (T20); catalog tree and hotbar (T28); nav tree, Applications, Device Resources (T29); Pod table, container circles, QoS, links, metrics polling, back/forward (T30); rich Pod detail (T31); GPU-first UI: accelerator icon, filter chips, Resources card, cluster GPU inventory (T25).</p></div>
-    <div class="mini"><h3>In progress, paused <span class="pill wip">Task 21</span></h3>
-      <p>Logs and terminal dock. The ring buffer, dock store, log search and xterm dependencies are written but uncommitted in <code>web/</code>; the log viewer, terminal pane and dock shell remain.</p></div>
+    <div class="mini"><h3>Built, review pending <span class="pill wip">Task 21</span></h3>
+      <p>Logs and terminal dock (<code>e7bc50e</code>): virtualised log viewer with container picker, follow, previous, timestamps, wrap, regex search and download; xterm.js shells with resize; tab strip, height handle and ⌘J toggle. Independent review and live check pending.</p></div>
     <div class="mini"><h3>Planned <span class="pill planned">Phase 1 UI</span></h3>
       <p>In order: resizing (T32), palette, persistence, theme, debug panel (T22), settings and kubeconfig editing (T33), split panes and compare (T26), kind e2e, Playwright and CI (T23), then the final review.</p></div>
     <div class="mini"><h3>Planned <span class="pill planned">Phases 2-6</span></h3>
@@ -347,7 +347,7 @@ footer{color:var(--muted);font-size:13px;margin-top:40px;text-align:center}
       <tr><td>Pod table, circles, QoS, links, PodMetrics, history</td><td><code>resources</code>, <code>core</code>, <code>web/</code></td><td>T30</td><td><span class="pill built">Built</span></td></tr>
       <tr><td>Rich Pod detail, overview registry, detail actions</td><td><code>web/src/features/details/overviews</code></td><td>T31</td><td><span class="pill built">Built</span></td></tr>
       <tr><td>GPU-first UI: icon, filter chips, Resources card, cluster GPU inventory, <code>PodResources</code></td><td><code>web/src/features/gpu</code>, <code>overview</code>, <code>details</code></td><td>T25</td><td><span class="pill built">Built</span></td></tr>
-      <tr><td>Logs and terminal dock</td><td><code>web/src/features/dock</code>, <code>logs</code>, <code>terminal</code></td><td>T21</td><td><span class="pill wip">In progress (paused, uncommitted)</span></td></tr>
+      <tr><td>Logs and terminal dock</td><td><code>web/src/features/dock</code>, <code>logs</code>, <code>terminal</code></td><td>T21</td><td><span class="pill built">Built (review pending)</span></td></tr>
       <tr><td>Resizing, palette, settings, split panes, e2e</td><td><code>web/</code>, <code>test/e2e</code></td><td>T32, 22, 33, 26, 23</td><td><span class="pill planned">Planned</span></td></tr>
       <tr><td>helm, metrics, ai, ws transport</td><td><code>internal/*</code>, <code>cmd/spar-server</code></td><td>Phases 2-5</td><td><span class="pill planned">Planned</span></td></tr>
     </tbody></table></div>

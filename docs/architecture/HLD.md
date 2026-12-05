@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Reflects branch `feat/phase-1-core` at commit `ecc529d` (Phase 1 backend Tasks 1–17, 24, 27, 28, 28b and UI Tasks 18–20, 25, 29–31 done). Development is **paused**; Task 21 is in progress and uncommitted |
+| **Status** | Living document. Reflects branch `feat/phase-1-core` at commit `e7bc50e` (Phase 1 backend Tasks 1–17, 24, 27, 28, 28b and UI Tasks 18–21, 25, 29–31 done). Task 21 awaits its independent review and live check |
 | **Date** | 2026-10-21 |
 | **Sources** | [Design spec](../superpowers/specs/2026-10-19-spar-design.md), [ADRs](../adr/README.md), [Phase 1 plan](../superpowers/plans/2026-10-20-phase-1-core-desktop.md), [Phase 1 build log](../progress/phase-1.md), `internal/*`, `web/src/**`, `cmd/spar`, `test/*` |
 | **Interactive version** | [hld.html](hld.html) (standalone page with the main diagrams) |
@@ -14,7 +14,7 @@ Every diagram uses the same classes:
 | Class | Meaning |
 |---|---|
 | **BUILT** | Code exists on the branch today and is covered by tests: Go under `internal/`, `cmd/spar`, `test/`, and the React UI under `web/src/`. |
-| **IN PROGRESS** | Task 21 (logs and terminal dock). Paused on 2026-10-21; the work is uncommitted in `web/`, so none of it is BUILT yet. |
+| **IN PROGRESS** | None. Task 21 (logs and terminal dock) is BUILT (`e7bc50e`) but not yet independently reviewed or checked on a live cluster. |
 | **PLANNED** | Specified, not yet written: Phase 1 Tasks 22, 23, 26, 32, 33, and Phases 2–6. |
 | **EXTERNAL** | Systems Spar talks to but does not own. |
 
@@ -162,7 +162,7 @@ flowchart TB
 
 | Container | Responsibility | Status |
 |---|---|---|
-| React UI (`web/`) | React 19, TypeScript 7, Vite 8, TanStack Table v9 / Virtual, Monaco (bundled), zustand, Tailwind 4 + shadcn/ui (Radix). Picks its transport at boot (`defaultTransport`): Wails bindings inside the webview, an empty in-memory transport in a plain browser. xterm.js arrives with the dock (Task 21). | BUILT (Tasks 18–20, 25, 29–31); Task 21 IN PROGRESS; Tasks 22, 26, 32, 33 PLANNED |
+| React UI (`web/`) | React 19, TypeScript 7, Vite 8, TanStack Table v9 / Virtual, Monaco (bundled), zustand, Tailwind 4 + shadcn/ui (Radix). Picks its transport at boot (`defaultTransport`): Wails bindings inside the webview, an empty in-memory transport in a plain browser. xterm.js (lazily loaded) for the dock's shells. | BUILT (Tasks 18–21, 25, 29–31); Tasks 22, 26, 32, 33 PLANNED |
 | `cmd/spar` | Wails v2 desktop entry point. Embeds `web/dist`, calls `wailsapp.CoreBootstrap`, bundle id `dev.spar.Spar`. | BUILT (Task 18) |
 | Wails adapter (`internal/transport/wails`) | `App` exposes one method per `core.API` method (a parity test checks this). Recovers panics at the boundary, turns errors into the JSON of `apierr.Error`, pushes events as `runtime.EventsEmit(ctx, "spar:event", ev)`, drops emits after shutdown. | BUILT (Task 18) |
 | WS adapter (`internal/transport/ws`, `cmd/spar-server`) | JSON-RPC over WebSocket, HTTP for OIDC callbacks, static assets and `/pf/{id}/`. | PLANNED (Phase 5) |
@@ -552,7 +552,7 @@ sequenceDiagram
 
 The guards run first, and the audit entry is written last in a `defer`, so refused attempts are audited too. A failed audit write is logged and never fails the user's action. `Delete` follows the same pattern, with one extra guard: on a `production` cluster, `DeleteOptions.Confirm` must equal the object name, or the call returns `invalid`. The UI's `ConfirmDeleteDialog` asks for the name (or "delete N" for a bulk delete on production).
 
-### 7.3 Exec session with bash → sh fallback and resize (BUILT backend; terminal UI IN PROGRESS and paused, Task 21)
+### 7.3 Exec session with bash → sh fallback and resize (BUILT backend and terminal UI, Task 21)
 
 ```mermaid
 sequenceDiagram
@@ -1016,7 +1016,7 @@ flowchart LR
         b1["Backend: Tasks 1-16, 24<br/>perf 27, catalog 28, auth expiry 28b"]
         t17["envtest + perf<br/>Task 17"]
         u1["UI built: 18 shell, 19 table,<br/>20 detail, 29 nav, 30 pods,<br/>31 Pod detail, 25 GPU UI"]
-        u2["Task 21 logs and terminal dock<br/>in progress, paused, uncommitted"]
+        u2["Task 21 logs and terminal dock<br/>built, review pending"]
         u3["Planned: 32 resizing, 22 palette,<br/>33 settings, 26 panes, 23 e2e"]
     end
     P2["Phase 2: Ops<br/>multi-pod logs, port-forward,<br/>actions, drain, node shell, helm,<br/>cloud discovery, GitOps, Security"]
@@ -1035,7 +1035,7 @@ flowchart LR
     class u3,P2,P3,P4,P5,P6 planned
 ```
 
-Phase 1 order (ledger, scope change 2): 31 and 25 are done; remaining 21 (paused) → 32 → 22 → 33 → 26 → 23.
+Phase 1 order (ledger, scope change 2): 31, 25 and 21 are done; remaining 32 → 22 → 33 → 26 → 23.
 
 | Component | Package / path | Phase (task) | Status |
 |---|---|---|---|
@@ -1063,7 +1063,7 @@ Phase 1 order (ledger, scope change 2): 31 and 25 are done; remaining 21 (paused
 | Pod table, container circles, QoS, links, metrics, history | `web/src/features/resources`, `state/` | 1 (T30) | BUILT |
 | Rich Pod detail, overview registry, detail actions | `web/src/features/details/overviews` | 1 (T31) | BUILT |
 | GPU-first UI (`AcceleratorIcon`, `familyTokens`, `GpuFilterChips`, `ResourcesCard`, `ClusterOverview` GPU inventory, `summaryCache`, `usePolledCall`) | `web/src/features/gpu`, `overview`, `details`, `resources` | 1 (T25) | BUILT |
-| Logs / terminal dock | `web/` | 1 (T21) | IN PROGRESS (paused 2026-10-21; uncommitted) |
+| Logs / terminal dock (`Dock`, `dockStore`, `LogsPane`, `RingBuffer`, `TerminalPane`) | `web/src/features/dock`, `logs`, `terminal` | 1 (T21) | BUILT (review pending) |
 | Resizable columns, detail panel, dock | `web/` | 1 (T32) | PLANNED |
 | Palette, keyboard, persistence, theme, debug panel | `web/` | 1 (T22) | PLANNED |
 | Settings and in-app kubeconfig editing | `web/`, `internal/*` | 1 (T33) | PLANNED |
