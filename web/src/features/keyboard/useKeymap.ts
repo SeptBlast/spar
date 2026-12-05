@@ -13,11 +13,11 @@ const ACTIVATABLE = 'button, a[href], summary, [role="button"], [role="tab"], [r
  * useKeymap binds the app keys (spec §6.7): ⌘K palette and ⌘⇧D debug
  * panel from anywhere; j/k move the selection, Enter opens details, Esc
  * closes them, / focuses search, e/l/s/Ctrl+D edit, logs, shell and
- * delete the selection. Plain keys are ignored while typing (inputs,
+ * delete the selection. ⌘, opens Settings. Plain keys are ignored while typing (inputs,
  * Monaco, xterm) or while a dialog is open. The palette lists the same
  * bindings (commands.ts SHORTCUTS).
  */
-export function useKeymap(handlers: { onPalette(): void; onDebug(): void }) {
+export function useKeymap(handlers: { onPalette(): void; onDebug(): void; onSettings?(): void }) {
   const h = useRef(handlers)
   useEffect(() => {
     h.current = handlers
@@ -28,6 +28,11 @@ export function useKeymap(handlers: { onPalette(): void; onDebug(): void }) {
       if (primaryChord(e, 'KeyK')) {
         e.preventDefault()
         h.current.onPalette()
+        return
+      }
+      if (primaryChord(e, 'Comma') && h.current.onSettings) {
+        e.preventDefault()
+        h.current.onSettings()
         return
       }
       if (primaryChord(e, 'KeyD', true)) {

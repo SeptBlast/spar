@@ -17,6 +17,7 @@ import { useRefreshNav } from '@/features/nav/discovery'
 import { NavTree } from '@/features/nav/NavTree'
 import { usePanesFollowCatalog, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
 import { CommandPalette } from '@/features/palette/CommandPalette'
+import { SettingsDialog } from '@/features/settings/SettingsDialog'
 import { usePaneCluster } from '@/features/resources/useSubscription'
 import { useApplyTheme } from '@/features/theme/theme'
 import { cn } from '@/lib/utils'
@@ -41,14 +42,15 @@ interface AppShellProps {
  * The dock (logs and shells) is toggled with ⌘J. A production cluster in the
  * focused pane puts a red accent border on the shell. Components below
  * reach the transport and cluster store through SparProvider. ⌘K opens
- * the command palette and ⌘⇧D the debug panel (useKeymap).
+ * the command palette, ⌘, Settings and ⌘⇧D the debug panel (useKeymap).
  */
 export function AppShell({ clusters, desktop }: AppShellProps) {
   useApplyTheme()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [debugOpen, setDebugOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const toggleDebug = () => setDebugOpen((v) => !v)
-  useKeymap({ onPalette: () => setPaletteOpen((v) => !v), onDebug: toggleDebug })
+  useKeymap({ onPalette: () => setPaletteOpen((v) => !v), onDebug: toggleDebug, onSettings: () => setSettingsOpen(true) })
   const detailOpen = usePanes((s) => s.detailOpen)
   const detailWidth = usePanes((s) => s.detailWidth)
   const { setDetailOpen, setDetailWidth } = usePanes.getState()
@@ -71,6 +73,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
         style={dragRegion}
         className="flex h-9 shrink-0 items-center border-b bg-rail pr-2 pl-20 text-xs text-muted-foreground"
       >
+        <img src="./favicon.svg" alt="" aria-hidden className="mr-1.5 size-4" />
         <span className="font-semibold text-foreground">Spar</span>
         {!desktop && <span className="ml-3">browser preview — no backend</span>}
         <div className="ml-auto flex gap-1" style={noDrag}>
@@ -130,7 +133,13 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
           <Dock />
         </div>
       </div>
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onToggleDebug={toggleDebug} />
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        onToggleDebug={toggleDebug}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+      {settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} />}
       {debugOpen && <DebugPanel onClose={() => setDebugOpen(false)} />}
     </div>
   )

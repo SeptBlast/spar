@@ -34,10 +34,12 @@ export function CommandPalette({
   open,
   onOpenChange,
   onToggleDebug,
+  onOpenSettings,
 }: {
   open: boolean
   onOpenChange(open: boolean): void
   onToggleDebug(): void
+  onOpenSettings(): void
 }) {
   const clusters = useClusterStore()
   const dock = useDockStore()
@@ -78,9 +80,10 @@ export function CommandPalette({
         setTheme: (t) => useTheme.getState().setTheme(t),
         toggleDock: () => dock.getState().toggle(),
         toggleDebug: onToggleDebug,
+        openSettings: onOpenSettings,
       },
     })
-  }, [open, infos, types, pane, rows, selection, readOnly, theme, clusters, cluster, paneId, dock, onToggleDebug])
+  }, [open, infos, types, pane, rows, selection, readOnly, theme, clusters, cluster, paneId, dock, onToggleDebug, onOpenSettings])
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase()

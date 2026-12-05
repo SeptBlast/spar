@@ -299,3 +299,45 @@ func (a *App) PodMetrics(clusterID string, namespaces []string) (map[string]core
 func (a *App) Debug() (core.DebugInfo, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.DebugInfo, error) { return api.Debug(ctx) })
 }
+
+// GetSettings binds core.API.GetSettings.
+func (a *App) GetSettings() (core.Settings, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.Settings, error) { return api.GetSettings(ctx) })
+}
+
+// SaveSettings binds core.API.SaveSettings.
+func (a *App) SaveSettings(s core.Settings) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.SaveSettings(ctx, s) })
+}
+
+// ListKubeconfigFiles binds core.API.ListKubeconfigFiles.
+func (a *App) ListKubeconfigFiles() ([]string, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]string, error) { return api.ListKubeconfigFiles(ctx) })
+}
+
+// ReadKubeconfig binds core.API.ReadKubeconfig.
+func (a *App) ReadKubeconfig(path string) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.ReadKubeconfig(ctx, path) })
+}
+
+// WriteKubeconfig binds core.API.WriteKubeconfig.
+func (a *App) WriteKubeconfig(path, content string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.WriteKubeconfig(ctx, path, content) })
+}
+
+// RenameContext binds core.API.RenameContext.
+func (a *App) RenameContext(path, oldName, newName string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.RenameContext(ctx, path, oldName, newName) })
+}
+
+// DeleteContext binds core.API.DeleteContext.
+func (a *App) DeleteContext(path, name string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.DeleteContext(ctx, path, name) })
+}
+
+// SetContextNamespace binds core.API.SetContextNamespace.
+func (a *App) SetContextNamespace(path, name, namespace string) error {
+	return call0(a, func(ctx context.Context, api core.API) error {
+		return api.SetContextNamespace(ctx, path, name, namespace)
+	})
+}

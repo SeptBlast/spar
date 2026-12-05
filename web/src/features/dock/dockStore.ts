@@ -1,11 +1,12 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import { isUsable, type ClusterStore } from '@/features/clusters/clusterStore'
 import { RingBuffer } from '@/features/logs/ringBuffer'
+import { useAppSettings } from '@/features/settings/appSettings'
 import { toSparError, type Transport } from '@/transport/transport'
 import type { ApiError, ObjectRef, SparEvent } from '@/transport/types'
 
-/** Lines a log tab keeps (spec §6.7): older lines are dropped. */
-export const LOG_CAPACITY = 100_000
+/** Lines a log tab keeps (spec §6.7, a setting): older lines are dropped. */
+const logCapacity = () => useAppSettings.getState().logBufferLines
 /** Characters of shell output kept for a terminal that mounts late. */
 const EXEC_BACKLOG = 1 << 20
 /** Sessions whose early events (before Open* resolved) are held. */
@@ -156,7 +157,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
     }
 
     const resetBuffers = (x: DockTab) => {
-      if (x.kind === 'logs') logBuffers.set(x.id, new RingBuffer<string>(LOG_CAPACITY))
+      if (x.kind === 'logs') logBuffers.set(x.id, new RingBuffer<string>(logCapacity()))
       else execOut.set(x.id, { chunks: [], size: 0 })
     }
 
@@ -287,7 +288,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       logs(id) {
         let b = logBuffers.get(id)
         if (!b) {
-          b = new RingBuffer<string>(LOG_CAPACITY)
+          b = new RingBuffer<string>(logCapacity())
           logBuffers.set(id, b)
         }
         return b

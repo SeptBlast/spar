@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/brand/spar-logo.svg" alt="Spar" width="240"></p>
+
 # Spar
 
 **A modern Kubernetes IDE.** Everything you use Lens for, built from scratch: a fast Go backend, a keyboard-first React UI, built-in AI diagnosis with no paywall, and one codebase that runs as a desktop app or as a shared team server.

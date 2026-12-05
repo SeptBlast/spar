@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTransport } from '@/app/spar'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
+import { useAppSettings } from '@/features/settings/appSettings'
 import { usePane } from '@/state/panes'
 import { toSparError, type SparError } from '@/transport/transport'
 import type { GVR, Usage } from '@/transport/types'
 import { usePaneCluster } from './useSubscription'
 
-/** How often the Pods table polls metrics-server (spec §6.5). */
+/** The default metrics-server poll interval (spec §6.5); a setting. */
 export const METRICS_POLL_MS = 30_000
 
 /** Current pod usage for a table: keyed "namespace/name". */
@@ -78,7 +79,7 @@ export function useNamespaceMetrics(cluster: string | null | undefined, namespac
       const done = (next: PodMetrics) => {
         if (cancelled || n !== seq.current) return
         setState({ key, ...next })
-        timer = setTimeout(poll, METRICS_POLL_MS)
+        timer = setTimeout(poll, useAppSettings.getState().metricsPollSeconds * 1000)
       }
       transport.call('PodMetrics', id, namespaces).then(
         (usage) => done({ usage: usage ?? {}, error: null }),

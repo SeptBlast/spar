@@ -1,0 +1,311 @@
+import { ArrowDown, ArrowUp, X } from 'lucide-react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useStore } from 'zustand'
+import { useClusterStore, useTransport } from '@/app/spar'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { THEMES, useTheme } from '@/features/theme/theme'
+import { toSparError } from '@/transport/transport'
+import type { ClusterTags, Settings } from '@/transport/types'
+import { useAppSettings } from './appSettings'
+import { KubeconfigEditor } from './KubeconfigEditor'
+
+const NO_TAGS: ClusterTags = { production: false, readOnly: false }
+
+function NumberField({ label, value, onChange, hint }: { label: string; value: number; onChange(v: number): void; hint: string }) {
+  const hintId = useId()
+  return (
+    <div className="grid gap-1">
+      <label className="grid gap-1">
+        <span className="font-medium">{label}</span>
+        <input
+          type="number"
+          aria-describedby={hintId}
+          className="w-40 rounded border bg-background px-2 py-1"
+          value={Number.isFinite(value) ? value : ''}
+          onChange={(e) => onChange(e.target.valueAsNumber)}
+        />
+      </label>
+      <span id={hintId} className="text-muted-foreground">
+        {hint}
+      </span>
+    </div>
+  )
+}
+
+function Section({ children }: { children: ReactNode }) {
+  return <div className="grid content-start gap-3 overflow-auto p-1 text-xs">{children}</div>
+}
+
+/**
+ * SettingsDialog (⌘, and the palette, spec §6.7): General (theme and
+ * intervals), Kubeconfig sources, Clusters (tags and colour), Hotbar and
+ * Kubeconfig files (the KubeconfigEditor). The theme applies at once and is
+ * kept with the workspace; everything else is saved with SaveSettings,
+ * which validates and applies it live.
+ */
+export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
+  const t = useTransport()
+  const clusters = useClusterStore()
+  const infos = useStore(clusters, (s) => s.clusters)
+  const theme = useTheme((s) => s.theme)
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [sourcesText, setSourcesText] = useState('')
+  const [files, setFiles] = useState<string[]>([])
+  const [file, setFile] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    // The file list is optional: Settings still opens without it.
+    Promise.all([t.call('GetSettings'), t.call('ListKubeconfigFiles').catch(() => [] as string[])]).then(
+      ([s, f]) => {
+        if (cancelled) return
+        setSettings(s)
+        setSourcesText(s.kubeconfigSources.join('\n'))
+        setFiles(f ?? [])
+      },
+      (e: unknown) => {
+        if (!cancelled) setError(toSparError(e).message)
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [open, t])
+
+  const patch = (p: Partial<Settings>) => setSettings((s) => (s ? { ...s, ...p } : s))
+  const setTags = (id: string, p: Partial<ClusterTags>) =>
+    setSettings((s) => (s ? { ...s, clusters: { ...s.clusters, [id]: { ...NO_TAGS, ...s.clusters[id], ...p } } } : s))
+  const moveHotbar = (i: number, d: number) =>
+    setSettings((s) => {
+      if (!s) return s
+      const h = [...s.hotbar]
+      const j = i + d
+      if (j < 0 || j >= h.length) return s
+      ;[h[i], h[j]] = [h[j], h[i]]
+      return { ...s, hotbar: h }
+    })
+
+  const save = async () => {
+    if (!settings) return
+    const next: Settings = {
+      ...settings,
+      kubeconfigSources: sourcesText
+        .split('\n')
+        .map((x) => x.trim())
+        .filter(Boolean),
+    }
+    setSaving(true)
+    try {
+      await t.call('SaveSettings', next)
+      setError(null)
+      useAppSettings.getState().apply(next)
+      clusters.setState({ hotbar: next.hotbar })
+      await clusters.getState().refresh()
+      setFiles((await t.call('ListKubeconfigFiles').catch(() => [] as string[])) ?? [])
+      onOpenChange(false)
+    } catch (e) {
+      setError(toSparError(e).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const nameOf = (id: string) => infos.find((c) => c.id === id)?.name ?? id
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Settings</DialogTitle>
+          <DialogDescription>Saved to ~/.spar/config.yaml and applied without a restart.</DialogDescription>
+        </DialogHeader>
+        {!settings ? (
+          <p className="text-xs text-muted-foreground">{error ?? 'Loading settings…'}</p>
+        ) : (
+          <Tabs defaultValue="general" className="min-h-0 flex-1">
+            <TabsList>
+              <TabsTrigger value="general">General</TabsTrigger>
+              <TabsTrigger value="sources">Kubeconfig sources</TabsTrigger>
+              <TabsTrigger value="clusters">Clusters</TabsTrigger>
+              <TabsTrigger value="hotbar">Hotbar</TabsTrigger>
+              <TabsTrigger value="files">Kubeconfig files</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="general">
+              <Section>
+                <fieldset className="grid gap-1">
+                  <legend className="mb-1 font-medium">Theme</legend>
+                  <div className="flex gap-3">
+                    {THEMES.map((x) => (
+                      <label key={x} className="inline-flex items-center gap-1">
+                        <input type="radio" name="theme" checked={theme === x} onChange={() => useTheme.getState().setTheme(x)} />
+                        {x[0].toUpperCase() + x.slice(1)}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <NumberField
+                  label="Informer grace (seconds)"
+                  hint="How long an unused informer keeps running (10–3600)."
+                  value={settings.informerGraceSeconds}
+                  onChange={(v) => patch({ informerGraceSeconds: v })}
+                />
+                <NumberField
+                  label="Log buffer (lines)"
+                  hint="Lines each log tab keeps (1,000–1,000,000). Applies to tabs opened afterwards."
+                  value={settings.logBufferLines}
+                  onChange={(v) => patch({ logBufferLines: v })}
+                />
+                <NumberField
+                  label="Metrics poll (seconds)"
+                  hint="How often the Pods table asks metrics-server (5–600)."
+                  value={settings.metricsPollSeconds}
+                  onChange={(v) => patch({ metricsPollSeconds: v })}
+                />
+              </Section>
+            </TabsContent>
+
+            <TabsContent value="sources">
+              <Section>
+                <label className="grid gap-1">
+                  <span className="font-medium">Kubeconfig sources</span>
+                  <textarea
+                    aria-label="Kubeconfig sources"
+                    rows={6}
+                    className="rounded border bg-background p-2 font-mono"
+                    placeholder={settings.defaultSources.join('\n')}
+                    value={sourcesText}
+                    onChange={(e) => setSourcesText(e.target.value)}
+                  />
+                </label>
+                <p className="text-muted-foreground">
+                  One absolute file or folder per line (~/ is expanded). Leave empty to use the defaults:{' '}
+                  <span className="font-mono">{settings.defaultSources.join(', ') || 'none'}</span>.
+                </p>
+              </Section>
+            </TabsContent>
+
+            <TabsContent value="clusters">
+              <Section>
+                {infos.length === 0 && <p className="text-muted-foreground">No clusters.</p>}
+                <ul className="grid gap-1">
+                  {infos.map((c) => {
+                    const tags = { ...NO_TAGS, ...settings.clusters[c.id] }
+                    return (
+                      <li key={c.id} className="flex items-center gap-3">
+                        <span className="min-w-0 flex-1 truncate" title={c.id}>
+                          {c.name}
+                        </span>
+                        <label className="inline-flex items-center gap-1">
+                          <input
+                            type="checkbox"
+                            aria-label={`${c.name} production`}
+                            checked={tags.production}
+                            onChange={(e) => setTags(c.id, { production: e.target.checked })}
+                          />
+                          Production
+                        </label>
+                        <label className="inline-flex items-center gap-1">
+                          <input
+                            type="checkbox"
+                            aria-label={`${c.name} read-only`}
+                            checked={tags.readOnly}
+                            onChange={(e) => setTags(c.id, { readOnly: e.target.checked })}
+                          />
+                          Read-only
+                        </label>
+                        <input
+                          aria-label={`${c.name} colour`}
+                          className="w-28 rounded border bg-background px-1 py-0.5"
+                          placeholder="auto"
+                          value={tags.color ?? ''}
+                          onChange={(e) => setTags(c.id, { color: e.target.value || undefined })}
+                        />
+                      </li>
+                    )
+                  })}
+                </ul>
+              </Section>
+            </TabsContent>
+
+            <TabsContent value="hotbar">
+              <Section>
+                {settings.hotbar.length === 0 && <p className="text-muted-foreground">Nothing pinned. Pin clusters from the catalog.</p>}
+                <ol className="grid gap-1">
+                  {settings.hotbar.map((id, i) => (
+                    <li key={id} className="flex items-center gap-1">
+                      <span className="w-5 text-muted-foreground">{i + 1}</span>
+                      <span className="min-w-0 flex-1 truncate">{nameOf(id)}</span>
+                      <Button size="icon-xs" variant="ghost" aria-label={`Move ${nameOf(id)} up`} disabled={i === 0} onClick={() => moveHotbar(i, -1)}>
+                        <ArrowUp />
+                      </Button>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={`Move ${nameOf(id)} down`}
+                        disabled={i === settings.hotbar.length - 1}
+                        onClick={() => moveHotbar(i, 1)}
+                      >
+                        <ArrowDown />
+                      </Button>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={`Unpin ${nameOf(id)}`}
+                        onClick={() => patch({ hotbar: settings.hotbar.filter((x) => x !== id) })}
+                      >
+                        <X />
+                      </Button>
+                    </li>
+                  ))}
+                </ol>
+              </Section>
+            </TabsContent>
+
+            <TabsContent value="files" className="flex min-h-0 gap-3">
+              <ul aria-label="Kubeconfig files" className="grid w-56 shrink-0 content-start gap-0.5 overflow-auto text-xs">
+                {files.length === 0 && <li className="text-muted-foreground">No kubeconfig files found.</li>}
+                {files.map((f) => (
+                  <li key={f}>
+                    <button
+                      type="button"
+                      className="w-full truncate rounded px-1 py-0.5 text-left font-mono hover:bg-accent aria-[current=true]:bg-accent"
+                      aria-current={f === file}
+                      title={f}
+                      onClick={() => setFile(f)}
+                    >
+                      {f}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {file ? (
+                <KubeconfigEditor key={file} path={file} />
+              ) : (
+                <p className="text-xs text-muted-foreground">Pick a file to edit. Saves are validated and keep a .bak copy.</p>
+              )}
+            </TabsContent>
+          </Tabs>
+        )}
+        {settings && error && (
+          <p role="alert" className="text-xs text-status-error">
+            {error}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button disabled={!settings || saving} onClick={() => void save()}>
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

@@ -28,6 +28,27 @@ type Config struct {
 	// Hotbar is the pinned cluster IDs in display order. Entries for
 	// clusters that no longer exist are kept and hidden by the UI.
 	Hotbar []string `json:"hotbar,omitempty"`
+	// InformerGraceSeconds is how long an unused informer keeps running;
+	// zero means the default.
+	InformerGraceSeconds int `json:"informerGraceSeconds,omitempty"`
+	// LogBufferLines is how many lines a log tab keeps; zero means the default.
+	LogBufferLines int `json:"logBufferLines,omitempty"`
+	// MetricsPollSeconds is the metrics-server polling interval; zero means the default.
+	MetricsPollSeconds int `json:"metricsPollSeconds,omitempty"`
+}
+
+// Clone returns a copy that shares no slices or maps with c.
+func (c *Config) Clone() *Config {
+	out := *c
+	out.Kubeconfigs = append([]string(nil), c.Kubeconfigs...)
+	out.Hotbar = append([]string(nil), c.Hotbar...)
+	if c.Clusters != nil {
+		out.Clusters = make(map[string]ClusterTags, len(c.Clusters))
+		for k, v := range c.Clusters {
+			out.Clusters[k] = v
+		}
+	}
+	return &out
 }
 
 // Dir returns $SPAR_HOME or ~/.spar, creating it with mode 0700.

@@ -39,6 +39,7 @@ export interface CommandContext {
     setTheme(t: Theme): void
     toggleDock(): void
     toggleDebug(): void
+    openSettings?(): void
   }
 }
 
@@ -47,6 +48,7 @@ export const SHORTCUTS = {
   palette: `${MOD}K`,
   dock: `${MOD}J`,
   debug: isMac ? '⌘⇧D' : 'Ctrl+Shift+D',
+  settings: `${MOD},`,
   next: 'J',
   prev: 'K',
   open: '↵',
@@ -141,6 +143,9 @@ export function buildCommands(ctx: CommandContext): Command[] {
     { id: 'view:dock', title: 'Toggle dock', group: 'View', keywords: ['logs', 'terminal'], shortcut: SHORTCUTS.dock, run: run.toggleDock },
     { id: 'view:debug', title: 'Toggle debug panel', group: 'View', keywords: ['informers'], shortcut: SHORTCUTS.debug, run: run.toggleDebug },
   )
+  if (run.openSettings) {
+    out.push({ id: 'view:settings', title: 'Open Settings', group: 'View', keywords: ['preferences', 'kubeconfig', 'config'], shortcut: SHORTCUTS.settings, run: run.openSettings })
+  }
   for (const t of THEMES) {
     out.push({
       id: `theme:${t}`,

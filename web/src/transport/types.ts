@@ -278,6 +278,19 @@ export interface ClusterSummary {
   gpus: GPUInventoryRow[] | null
 }
 
+/** core.Settings */
+export interface Settings {
+  /** Files or folders; empty means defaultSources. */
+  kubeconfigSources: string[]
+  /** Read-only: the sources an empty list uses. */
+  defaultSources: string[]
+  clusters: Record<string, ClusterTags>
+  hotbar: string[]
+  informerGraceSeconds: number
+  logBufferLines: number
+  metricsPollSeconds: number
+}
+
 /** core.DebugInfo */
 export interface DebugInfo {
   activeInformers: number
@@ -315,6 +328,17 @@ export interface ApiMethods {
   /** Keyed "namespace/name"; not_found when metrics-server is not installed. */
   PodMetrics(clusterID: string, namespaces: string[]): Promise<Record<string, Usage> | null>
   Debug(): Promise<DebugInfo>
+  GetSettings(): Promise<Settings>
+  /** Validates (invalid), writes config.yaml and applies it live. */
+  SaveSettings(s: Settings): Promise<void>
+  ListKubeconfigFiles(): Promise<string[] | null>
+  /** forbidden for a path outside the configured sources. */
+  ReadKubeconfig(path: string): Promise<string>
+  /** invalid with the parse error; keeps <path>.bak; audited. */
+  WriteKubeconfig(path: string, content: string): Promise<void>
+  RenameContext(path: string, oldName: string, newName: string): Promise<void>
+  DeleteContext(path: string, name: string): Promise<void>
+  SetContextNamespace(path: string, name: string, namespace: string): Promise<void>
 }
 
 export type ApiMethodName = keyof ApiMethods
@@ -344,6 +368,14 @@ export const API_METHODS = [
   'ClusterSummary',
   'PodMetrics',
   'Debug',
+  'GetSettings',
+  'SaveSettings',
+  'ListKubeconfigFiles',
+  'ReadKubeconfig',
+  'WriteKubeconfig',
+  'RenameContext',
+  'DeleteContext',
+  'SetContextNamespace',
 ] as const satisfies readonly ApiMethodName[]
 
 // Compile-time check that API_METHODS lists every ApiMethods key.

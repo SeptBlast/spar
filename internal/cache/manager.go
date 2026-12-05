@@ -289,6 +289,17 @@ func (e *entry) recordSync(k Key, log *timingLog) {
 	})
 }
 
+// SetGrace changes the idle grace period for informers released from now
+// on; informers already waiting keep their timer. d <= 0 means DefaultGrace.
+func (m *Manager) SetGrace(d time.Duration) {
+	if d <= 0 {
+		d = DefaultGrace
+	}
+	m.mu.Lock()
+	m.grace = d
+	m.mu.Unlock()
+}
+
 // release drops one reference to e, starting the grace timer at zero.
 func (m *Manager) release(k Key, e *entry) {
 	m.mu.Lock()

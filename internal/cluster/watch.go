@@ -14,15 +14,28 @@ const watchDebounce = 300 * time.Millisecond
 // Watch reloads the manager's sources when kubeconfig files change. It
 // watches each source's parent directory (so rename-on-save and file creation
 // are seen) plus every directory source, and debounces bursts of events into
-// a single Reload. It blocks until ctx is done or the watcher fails.
+// a single Reload. SetSources restarts it on the new sources. It blocks
+// until ctx is done or the watcher fails.
 func (m *Manager) Watch(ctx context.Context) error {
+	for {
+		restart, err := m.watchOnce(ctx)
+		if !restart {
+			return err
+		}
+	}
+}
+
+// watchOnce watches the current sources until ctx is done, the watcher
+// fails, or SetSources asks for a restart (restart true).
+func (m *Manager) watchOnce(ctx context.Context) (restart bool, _ error) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = w.Close() }()
 
-	sources := make([]string, 0, len(m.sources))
+	current := m.Sources()
+	sources := make([]string, 0, len(current))
 	added := map[string]bool{}
 	add := func(dir string) {
 		if added[dir] {
@@ -35,7 +48,7 @@ func (m *Manager) Watch(ctx context.Context) error {
 			added[dir] = true
 		}
 	}
-	for _, s := range m.sources {
+	for _, s := range current {
 		s = filepath.Clean(s)
 		sources = append(sources, s)
 		add(filepath.Dir(s))
@@ -64,15 +77,17 @@ func (m *Manager) Watch(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
+		case <-m.rewatch:
+			return true, nil
 		case err, ok := <-w.Errors:
 			if !ok {
-				return nil
+				return false, nil
 			}
-			return err
+			return false, err
 		case ev, ok := <-w.Events:
 			if !ok {
-				return nil
+				return false, nil
 			}
 			if ev.Op == fsnotify.Chmod || !relevant(ev.Name) {
 				continue
@@ -89,7 +104,7 @@ func (m *Manager) Watch(ctx context.Context) error {
 		case <-timer.C():
 			armed = false
 			if err := ctx.Err(); err != nil {
-				return err // cancelled while the timer fired: do not reload
+				return false, err // cancelled while the timer fired: do not reload
 			}
 			m.reloadCount.Add(1)
 			m.Reload()

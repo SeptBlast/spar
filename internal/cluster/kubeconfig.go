@@ -136,7 +136,9 @@ func expand(p string) ([]string, *apierr.Error) {
 	}
 	var files []string
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".") || !e.Type().IsRegular() {
+		// Dot files (including Spar's temp files) and in-app write backups
+		// are not kubeconfigs of their own.
+		if strings.HasPrefix(e.Name(), ".") || strings.HasSuffix(e.Name(), backupSuffix) || !e.Type().IsRegular() {
 			continue
 		}
 		files = append(files, filepath.Join(p, e.Name()))
