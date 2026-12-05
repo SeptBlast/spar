@@ -1,0 +1,226 @@
+package wails
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/cluster"
+	"github.com/SeptBlast/spar/internal/core"
+	"github.com/SeptBlast/spar/internal/event"
+)
+
+// stubAPI implements core.API; unimplemented methods panic via the nil
+// embedded interface, so a test only touches what it overrides.
+type stubAPI struct {
+	core.API
+	connectErr error
+	gotID      string
+	gotCtx     context.Context
+}
+
+func (s *stubAPI) ConnectCluster(ctx context.Context, id string) error {
+	s.gotCtx, s.gotID = ctx, id
+	return s.connectErr
+}
+
+func (s *stubAPI) ListClusters(ctx context.Context) ([]cluster.Info, error) {
+	return nil, errors.New("plain failure")
+}
+
+type ctxKey struct{}
+
+func TestAppErrorsAreJSON(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ctxKey{}, "wails")
+	stub := &stubAPI{connectErr: apierr.New(apierr.Forbidden, "no access to %s", "c1")}
+	a := NewWithAPI(stub)
+	a.Startup(ctx)
+
+	err := a.ConnectCluster("c1")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	var got apierr.Error
+	if jerr := json.Unmarshal([]byte(err.Error()), &got); jerr != nil {
+		t.Fatalf("error is not JSON: %q: %v", err.Error(), jerr)
+	}
+	if got.Code != apierr.Forbidden || got.Message != "no access to c1" {
+		t.Fatalf("got %+v", got)
+	}
+	if stub.gotID != "c1" || stub.gotCtx != ctx {
+		t.Fatalf("api not called with startup ctx and id: %q", stub.gotID)
+	}
+	// The returned error must be a plain error, not the *apierr.Error, so
+	// Wails rejects with exactly the JSON string.
+	var ae *apierr.Error
+	if errors.As(err, &ae) {
+		t.Fatal("returned error should not unwrap to *apierr.Error")
+	}
+}
+
+func TestAppNonAPIErrorsBecomeInternalJSON(t *testing.T) {
+	a := NewWithAPI(&stubAPI{})
+	a.Startup(context.Background())
+	_, err := a.ListClusters()
+	var got apierr.Error
+	if jerr := json.Unmarshal([]byte(err.Error()), &got); jerr != nil {
+		t.Fatalf("error is not JSON: %v", jerr)
+	}
+	if got.Code != apierr.Internal || got.Message != "plain failure" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestAppNotStartedIsInternal(t *testing.T) {
+	a := NewWithAPI(nil)
+	err := a.ConnectCluster("x")
+	var got apierr.Error
+	if err == nil || json.Unmarshal([]byte(err.Error()), &got) != nil || got.Code != apierr.Internal {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestAppSuccessReturnsNil(t *testing.T) {
+	a := NewWithAPI(&stubAPI{})
+	a.Startup(context.Background())
+	if err := a.ConnectCluster("ok"); err != nil {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Every core.API method is bound with the same name and arguments minus ctx.
+func TestAppBindsEveryAPIMethod(t *testing.T) {
+	apiT := reflect.TypeFor[core.API]()
+	appT := reflect.TypeFor[*App]()
+	ctxT := reflect.TypeFor[context.Context]()
+	for i := range apiT.NumMethod() {
+		m := apiT.Method(i)
+		am, ok := appT.MethodByName(m.Name)
+		if !ok {
+			t.Errorf("App lacks %s", m.Name)
+			continue
+		}
+		if m.Type.NumIn() == 0 || m.Type.In(0) != ctxT {
+			t.Fatalf("%s: first arg is not context", m.Name)
+		}
+		// am.Type includes the receiver at In(0).
+		if am.Type.NumIn() != m.Type.NumIn() {
+			t.Errorf("%s: arg count %d, want %d", m.Name, am.Type.NumIn()-1, m.Type.NumIn()-1)
+			continue
+		}
+		for j := 1; j < m.Type.NumIn(); j++ {
+			if am.Type.In(j) != m.Type.In(j) {
+				t.Errorf("%s: arg %d is %v, want %v", m.Name, j, am.Type.In(j), m.Type.In(j))
+			}
+		}
+		if am.Type.NumOut() != m.Type.NumOut() {
+			t.Errorf("%s: result count differs", m.Name)
+			continue
+		}
+		for j := range m.Type.NumOut() {
+			if am.Type.Out(j) != m.Type.Out(j) {
+				t.Errorf("%s: result %d is %v, want %v", m.Name, j, am.Type.Out(j), m.Type.Out(j))
+			}
+		}
+	}
+}
+
+func TestEmitterSendsOnSparEventChannel(t *testing.T) {
+	type call struct {
+		ctx  context.Context
+		name string
+		data []any
+	}
+	var calls []call
+	orig := eventsEmit
+	eventsEmit = func(ctx context.Context, name string, data ...any) {
+		calls = append(calls, call{ctx, name, data})
+	}
+	t.Cleanup(func() { eventsEmit = orig })
+
+	ctx := context.Background()
+	var emit event.Emitter
+	a := New(func(_ context.Context, e event.Emitter) (core.API, func(), error) {
+		emit = e
+		return &stubAPI{}, func() {}, nil
+	})
+	a.Startup(ctx)
+	ev := event.Event{Type: "cluster-state"}
+	emit(ev)
+	if len(calls) != 1 || calls[0].name != "spar:event" || calls[0].ctx != ctx {
+		t.Fatalf("calls = %+v", calls)
+	}
+	if got, ok := calls[0].data[0].(event.Event); !ok || got.Type != "cluster-state" {
+		t.Fatalf("payload = %#v", calls[0].data)
+	}
+}
+
+func TestShutdownRunsBootstrapCleanupOnce(t *testing.T) {
+	n := 0
+	a := New(func(context.Context, event.Emitter) (core.API, func(), error) {
+		return &stubAPI{}, func() { n++ }, nil
+	})
+	a.Startup(context.Background())
+	a.Shutdown(context.Background())
+	a.Shutdown(context.Background())
+	if n != 1 {
+		t.Fatalf("cleanup ran %d times", n)
+	}
+}
+
+func TestStartupBootstrapFailureSurfacesOnCalls(t *testing.T) {
+	a := New(func(context.Context, event.Emitter) (core.API, func(), error) {
+		return nil, nil, apierr.New(apierr.Internal, "config broken")
+	})
+	a.Startup(context.Background())
+	err := a.ConnectCluster("x")
+	var got apierr.Error
+	if err == nil || json.Unmarshal([]byte(err.Error()), &got) != nil || got.Message != "config broken" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A panicking backend method must still reject with the JSON error contract.
+func TestAppPanicIsInternalJSON(t *testing.T) {
+	a := NewWithAPI(&stubAPI{}) // Debug is unimplemented: nil interface panics
+	a.Startup(context.Background())
+	_, err := a.Debug()
+	if err == nil {
+		t.Fatal("expected error from panicking method")
+	}
+	var got apierr.Error
+	if jerr := json.Unmarshal([]byte(err.Error()), &got); jerr != nil {
+		t.Fatalf("error is not JSON: %q: %v", err.Error(), jerr)
+	}
+	if got.Code != apierr.Internal {
+		t.Fatalf("got %+v", got)
+	}
+	// call0 path too.
+	if err := a.Unsubscribe("s"); err == nil || json.Unmarshal([]byte(err.Error()), &got) != nil || got.Code != apierr.Internal {
+		t.Fatalf("call0 panic: %v", err)
+	}
+}
+
+func TestEmitterNoopAfterShutdown(t *testing.T) {
+	n := 0
+	orig := eventsEmit
+	eventsEmit = func(context.Context, string, ...any) { n++ }
+	t.Cleanup(func() { eventsEmit = orig })
+
+	var emit event.Emitter
+	a := New(func(_ context.Context, e event.Emitter) (core.API, func(), error) {
+		emit = e
+		// Backend shutdown may still emit (e.g. session-closed).
+		return &stubAPI{}, func() { emit(event.Event{Type: "session-closed"}) }, nil
+	})
+	a.Startup(context.Background())
+	emit(event.Event{Type: "cluster-state"})
+	a.Shutdown(context.Background())
+	emit(event.Event{Type: "cluster-state"})
+	if n != 1 {
+		t.Fatalf("emitted %d events, want 1 (none after Shutdown)", n)
+	}
+}

@@ -1,0 +1,301 @@
+// Package wails is the Wails v2 desktop adapter. App is the struct bound to
+// the webview: it exposes one method per core.API method (Wails supplies the
+// context), turns every error into the JSON string of an *apierr.Error, and
+// pushes every backend event on the single "spar:event" channel.
+package wails
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"runtime/debug"
+	"sync"
+	"sync/atomic"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/cluster"
+	"github.com/SeptBlast/spar/internal/config"
+	"github.com/SeptBlast/spar/internal/core"
+	"github.com/SeptBlast/spar/internal/event"
+	"github.com/SeptBlast/spar/internal/ops"
+	"github.com/SeptBlast/spar/internal/resources"
+	"github.com/SeptBlast/spar/internal/stream"
+)
+
+// EventChannel is the one Wails event name every backend event is sent on.
+const EventChannel = "spar:event"
+
+// eventsEmit is runtime.EventsEmit; tests replace it.
+var eventsEmit = runtime.EventsEmit
+
+// BootstrapFunc builds the backend once the Wails context exists. It matches
+// core.Bootstrap with the concrete *core.Core widened to core.API.
+type BootstrapFunc func(ctx context.Context, emit event.Emitter) (core.API, func(), error)
+
+// CoreBootstrap adapts core.Bootstrap to a BootstrapFunc.
+func CoreBootstrap(ctx context.Context, emit event.Emitter) (core.API, func(), error) {
+	c, shutdown, err := core.Bootstrap(ctx, emit)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, shutdown, nil
+}
+
+// App is bound to the Wails webview.
+type App struct {
+	boot BootstrapFunc
+
+	mu       sync.RWMutex
+	ctx      context.Context
+	api      core.API
+	bootErr  error
+	shutdown func()
+	stopOnce sync.Once
+	// stopped silences the emitter once Shutdown begins: the Wails context
+	// is going away and the backend may still emit while it stops.
+	stopped atomic.Bool
+}
+
+// New returns an App that builds its backend with boot during Startup.
+func New(boot BootstrapFunc) *App {
+	return &App{boot: boot}
+}
+
+// NewWithAPI returns an App over an existing API (tests, embedding).
+func NewWithAPI(api core.API) *App {
+	return &App{api: api}
+}
+
+// Startup is the Wails OnStartup hook. It stores the Wails context, which
+// every bound call is made with, and bootstraps the backend.
+func (a *App) Startup(ctx context.Context) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ctx = ctx
+	if a.boot == nil {
+		return
+	}
+	api, shutdown, err := a.boot(ctx, func(ev event.Event) {
+		if a.stopped.Load() {
+			return
+		}
+		eventsEmit(ctx, EventChannel, ev)
+	})
+	if err != nil {
+		a.bootErr = err
+		return
+	}
+	a.api, a.shutdown = api, shutdown
+}
+
+// Shutdown is the Wails OnShutdown hook. It is safe to call more than once.
+func (a *App) Shutdown(context.Context) {
+	a.stopOnce.Do(func() {
+		a.stopped.Store(true)
+		a.mu.RLock()
+		stop := a.shutdown
+		a.mu.RUnlock()
+		if stop != nil {
+			stop()
+		}
+	})
+}
+
+// backend returns the call context and API, or a JSON error when the backend
+// is not available.
+func (a *App) backend() (context.Context, core.API, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.bootErr != nil {
+		return nil, nil, wrap(a.bootErr)
+	}
+	if a.api == nil {
+		return nil, nil, wrap(apierr.New(apierr.Internal, "backend not started"))
+	}
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return ctx, a.api, nil
+}
+
+// wrap returns err as a plain error whose text is the JSON of its
+// *apierr.Error, which is what Wails rejects the JS promise with.
+func wrap(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(apierr.As(err).Error())
+}
+
+// panicErr logs a recovered panic and returns it as an Internal JSON error,
+// so the JS promise still rejects with the error contract.
+func panicErr(r any) error {
+	slog.Error("wails: panic in bound call", "panic", r, "stack", string(debug.Stack()))
+	return errors.New(apierr.New(apierr.Internal, "panic: %v", r).Error())
+}
+
+// call0 runs an API method with no result besides error.
+func call0(a *App, f func(context.Context, core.API) error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = panicErr(r)
+		}
+	}()
+	ctx, api, err := a.backend()
+	if err != nil {
+		return err
+	}
+	return wrap(f(ctx, api))
+}
+
+// call1 runs an API method with one result.
+func call1[T any](a *App, f func(context.Context, core.API) (T, error)) (v T, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			var zero T
+			v, err = zero, panicErr(r)
+		}
+	}()
+	ctx, api, err := a.backend()
+	if err != nil {
+		return v, err
+	}
+	v, err = f(ctx, api)
+	if err != nil {
+		var zero T
+		return zero, wrap(err)
+	}
+	return v, nil
+}
+
+// ListClusters binds core.API.ListClusters.
+func (a *App) ListClusters() ([]cluster.Info, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]cluster.Info, error) {
+		return api.ListClusters(ctx)
+	})
+}
+
+// ConnectCluster binds core.API.ConnectCluster.
+func (a *App) ConnectCluster(id string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.ConnectCluster(ctx, id) })
+}
+
+// SetClusterTags binds core.API.SetClusterTags.
+func (a *App) SetClusterTags(id string, tags config.ClusterTags) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.SetClusterTags(ctx, id, tags) })
+}
+
+// GetHotbar binds core.API.GetHotbar.
+func (a *App) GetHotbar() ([]string, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]string, error) { return api.GetHotbar(ctx) })
+}
+
+// SetHotbar binds core.API.SetHotbar.
+func (a *App) SetHotbar(ids []string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.SetHotbar(ctx, ids) })
+}
+
+// ListResourceTypes binds core.API.ListResourceTypes.
+func (a *App) ListResourceTypes(clusterID string) ([]resources.ResourceType, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]resources.ResourceType, error) {
+		return api.ListResourceTypes(ctx, clusterID)
+	})
+}
+
+// Subscribe binds core.API.Subscribe.
+func (a *App) Subscribe(q stream.Query) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.Subscribe(ctx, q) })
+}
+
+// SubscribeObject binds core.API.SubscribeObject.
+func (a *App) SubscribeObject(ref stream.ObjectRef) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.SubscribeObject(ctx, ref) })
+}
+
+// Unsubscribe binds core.API.Unsubscribe.
+func (a *App) Unsubscribe(id string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.Unsubscribe(ctx, id) })
+}
+
+// Get binds core.API.Get.
+func (a *App) Get(ref stream.ObjectRef, opts core.GetOptions) (*core.Object, error) {
+	return call1(a, func(ctx context.Context, api core.API) (*core.Object, error) { return api.Get(ctx, ref, opts) })
+}
+
+// Events binds core.API.Events.
+func (a *App) Events(ref stream.ObjectRef) ([]core.EventItem, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]core.EventItem, error) { return api.Events(ctx, ref) })
+}
+
+// Apply binds core.API.Apply.
+func (a *App) Apply(ref stream.ObjectRef, yaml string, resourceVersion string) (*core.Object, error) {
+	return call1(a, func(ctx context.Context, api core.API) (*core.Object, error) {
+		return api.Apply(ctx, ref, yaml, resourceVersion)
+	})
+}
+
+// Delete binds core.API.Delete.
+func (a *App) Delete(ref stream.ObjectRef, opts core.DeleteOptions) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.Delete(ctx, ref, opts) })
+}
+
+// OpenLogs binds core.API.OpenLogs.
+func (a *App) OpenLogs(req ops.LogsRequest) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.OpenLogs(ctx, req) })
+}
+
+// OpenExec binds core.API.OpenExec.
+func (a *App) OpenExec(req ops.ExecRequest) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.OpenExec(ctx, req) })
+}
+
+// SessionInput binds core.API.SessionInput.
+func (a *App) SessionInput(id string, data string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.SessionInput(ctx, id, data) })
+}
+
+// SessionResize binds core.API.SessionResize.
+func (a *App) SessionResize(id string, cols, rows uint16) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.SessionResize(ctx, id, cols, rows) })
+}
+
+// CloseSession binds core.API.CloseSession.
+func (a *App) CloseSession(id string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.CloseSession(ctx, id) })
+}
+
+// NodeResources binds core.API.NodeResources.
+func (a *App) NodeResources(ref stream.ObjectRef) (core.ResourceSummary, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.ResourceSummary, error) {
+		return api.NodeResources(ctx, ref)
+	})
+}
+
+// PodResources binds core.API.PodResources.
+func (a *App) PodResources(ref stream.ObjectRef) (core.ResourceSummary, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.ResourceSummary, error) {
+		return api.PodResources(ctx, ref)
+	})
+}
+
+// ClusterSummary binds core.API.ClusterSummary.
+func (a *App) ClusterSummary(clusterID string) (core.ClusterSummary, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.ClusterSummary, error) {
+		return api.ClusterSummary(ctx, clusterID)
+	})
+}
+
+// PodMetrics binds core.API.PodMetrics.
+func (a *App) PodMetrics(clusterID string, namespaces []string) (map[string]core.Usage, error) {
+	return call1(a, func(ctx context.Context, api core.API) (map[string]core.Usage, error) {
+		return api.PodMetrics(ctx, clusterID, namespaces)
+	})
+}
+
+// Debug binds core.API.Debug.
+func (a *App) Debug() (core.DebugInfo, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.DebugInfo, error) { return api.Debug(ctx) })
+}

@@ -1,0 +1,5 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: default}
+spec: {replicas: 3}
+status: {readyReplicas: 1, updatedReplicas: 3, availableReplicas: 1}

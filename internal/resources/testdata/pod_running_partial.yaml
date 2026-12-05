@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: part, namespace: default}
+spec: {containers: [{name: a}, {name: b}]}
+status:
+  phase: Running
+  containerStatuses:
+  - {name: a, ready: true, restartCount: 0, state: {running: {}}}
+  - {name: b, ready: false, restartCount: 0, state: {running: {}}}

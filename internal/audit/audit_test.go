@@ -1,0 +1,125 @@
+package audit
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestRecordAppendsJSONL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := NewFileLogger(path)
+	if err != nil {
+		t.Fatalf("NewFileLogger: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+
+	e1 := Entry{TS: time.Date(2026, 10, 20, 1, 2, 3, 0, time.UTC), User: "alice", Cluster: "c1", Verb: "apply", Group: "apps", Version: "v1", Resource: "deployments", Namespace: "default", Name: "web", Result: "ok"}
+	e2 := Entry{TS: time.Date(2026, 10, 20, 1, 2, 4, 0, time.UTC), User: "alice", Cluster: "c1", Verb: "exec", Version: "v1", Resource: "pods", Namespace: "default", Name: "web-0", Result: "error", Error: "boom"}
+	if err := l.Record(e1); err != nil {
+		t.Fatalf("Record e1: %v", err)
+	}
+	if err := l.Record(e2); err != nil {
+		t.Fatalf("Record e2: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	got := readLines(t, path)
+	if len(got) != 2 {
+		t.Fatalf("want 2 lines, got %d: %q", len(got), got)
+	}
+	var first, second Entry
+	if err := json.Unmarshal([]byte(got[0]), &first); err != nil {
+		t.Fatalf("line 1 not JSON: %v", err)
+	}
+	if err := json.Unmarshal([]byte(got[1]), &second); err != nil {
+		t.Fatalf("line 2 not JSON: %v", err)
+	}
+	if first.Name != "web" || first.Verb != "apply" || !first.TS.Equal(e1.TS) {
+		t.Errorf("line 1 mismatch: %+v", first)
+	}
+	if second.Error != "boom" || second.Result != "error" {
+		t.Errorf("line 2 mismatch: %+v", second)
+	}
+}
+
+func TestFileMode0600(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := NewFileLogger(path)
+	if err != nil {
+		t.Fatalf("NewFileLogger: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Errorf("mode = %o, want 600", mode)
+	}
+}
+
+func TestConcurrentRecordsNotInterleaved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := NewFileLogger(path)
+	if err != nil {
+		t.Fatalf("NewFileLogger: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 100)
+	for i := 0; i < 100; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs <- l.Record(Entry{User: "u", Verb: "apply", Name: "obj", Namespace: "ns", Result: "ok", Version: "v1", Resource: "configmaps", Group: "", Cluster: "c", TS: time.Now().UTC()})
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("Record: %v", err)
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	lines := readLines(t, path)
+	if len(lines) != 100 {
+		t.Fatalf("want 100 lines, got %d", len(lines))
+	}
+	for i, line := range lines {
+		var e Entry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("line %d not valid JSON: %v", i, err)
+		}
+	}
+}
+
+func readLines(t *testing.T, path string) []string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	var lines []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		lines = append(lines, sc.Text())
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	return lines
+}

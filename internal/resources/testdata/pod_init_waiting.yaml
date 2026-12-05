@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: init, namespace: default}
+spec: {initContainers: [{name: setup}], containers: [{name: app}]}
+status:
+  phase: Pending
+  initContainerStatuses:
+  - name: setup
+    ready: false
+    restartCount: 0
+    state:
+      waiting: {reason: ImagePullBackOff}

@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Config
+clusters:
+- name: 6443-cluster
+  cluster:
+    server: https://127.0.0.1:6443
+users:
+- name: tok
+  user:
+    token: fake-token
+contexts:
+- name: dev
+  context:
+    cluster: 6443-cluster
+    user: tok
+    namespace: team-a
+- name: prod
+  context:
+    cluster: 6443-cluster
+    user: tok
+current-context: dev

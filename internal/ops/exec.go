@@ -1,0 +1,209 @@
+package ops
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/url"
+	"strings"
+	"sync/atomic"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/remotecommand"
+	utilexec "k8s.io/client-go/util/exec"
+	"k8s.io/streaming/pkg/httpstream"
+
+	"github.com/SeptBlast/spar/internal/apierr"
+)
+
+const (
+	defaultShell  = "/bin/bash"
+	fallbackShell = "/bin/sh"
+)
+
+// ExecRequest selects the pod container to open a shell in. An empty
+// Command means /bin/bash, falling back to /bin/sh if bash is missing.
+type ExecRequest struct {
+	Cluster   string   `json:"cluster"`
+	Namespace string   `json:"namespace"`
+	Pod       string   `json:"pod"`
+	Container string   `json:"container"`
+	Command   []string `json:"command"`
+}
+
+// executorFactory builds the executor for an exec request URL.
+type executorFactory func(*rest.Config, string, *url.URL) (remotecommand.Executor, error)
+
+// ExecOptions tunes Exec. The zero value selects the production executor.
+type ExecOptions struct {
+	// Factory overrides executor construction (tests inject it). The method
+	// argument is "POST"; the default factory ignores it and builds a
+	// websocket executor with SPDY fallback.
+	Factory executorFactory
+}
+
+func defaultExecutorFactory(cfg *rest.Config, _ string, u *url.URL) (remotecommand.Executor, error) {
+	ws, err := remotecommand.NewWebSocketExecutor(cfg, "GET", u.String())
+	if err != nil {
+		return nil, err
+	}
+	spdy, err := remotecommand.NewSPDYExecutor(cfg, "POST", u)
+	if err != nil {
+		return nil, err
+	}
+	return remotecommand.NewFallbackExecutor(ws, spdy, func(err error) bool {
+		return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
+	})
+}
+
+// Exec runs an interactive TTY shell in the pod container, wiring the
+// session's input and resize handlers and sending stdout chunks to out.
+func Exec(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, req ExecRequest, s *Session, out func([]byte)) error {
+	return ExecWith(ctx, cfg, kube, req, s, out, ExecOptions{})
+}
+
+// ExecWith is Exec with explicit options.
+func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, req ExecRequest, s *Session, out func([]byte), opts ExecOptions) error {
+	if req.Namespace == "" || req.Pod == "" {
+		return apierr.New(apierr.Invalid, "namespace and pod are required")
+	}
+	factory := opts.Factory
+	if factory == nil {
+		factory = defaultExecutorFactory
+	}
+
+	// A child context lets every attempt's resize goroutine end when
+	// ExecWith returns, independent of the caller's cancellation.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var lastSize atomic.Uint32 // cols<<16 | rows; 0 means none yet
+	stdout := &chunkWriter{out: out}
+	command := req.Command
+	canFallback := len(command) == 0
+	if canFallback {
+		command = []string{defaultShell}
+	}
+
+	run := func(cmd []string) error {
+		// Each attempt owns its stdin pipe and size queue so goroutines
+		// left behind by a failed attempt cannot steal input or resizes.
+		actx, acancel := context.WithCancel(ctx)
+		stdinR, stdinW := io.Pipe()
+		defer func() {
+			acancel()
+			_ = stdinR.Close()
+			_ = stdinW.Close()
+		}()
+		sizes := &sizeQueue{ctx: actx, ch: make(chan remotecommand.TerminalSize, 1)}
+		if v := lastSize.Load(); v != 0 {
+			sizes.push(remotecommand.TerminalSize{Width: uint16(v >> 16), Height: uint16(v)})
+		}
+		s.SetInput(func(b []byte) error {
+			_, err := stdinW.Write(b)
+			return err
+		})
+		s.SetResize(func(cols, rows uint16) error {
+			lastSize.Store(uint32(cols)<<16 | uint32(rows))
+			sizes.push(remotecommand.TerminalSize{Width: cols, Height: rows})
+			return nil
+		})
+		return execOnce(actx, cfg, kube, req, cmd, factory, stdinR, stdout, sizes)
+	}
+
+	err := run(command)
+	if err != nil && ctx.Err() == nil && canFallback && stdout.n.Load() == 0 &&
+		!apierrors.IsNotFound(err) && shellMissing(err) {
+		err = run([]string{fallbackShell})
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		var ce utilexec.CodeExitError
+		if errors.As(err, &ce) {
+			return nil // the shell ran and exited non-zero: a normal end
+		}
+		return apierr.FromK8s(err)
+	}
+	return nil
+}
+
+func execOnce(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, req ExecRequest, command []string,
+	factory executorFactory, stdin io.Reader, stdout io.Writer, sizes remotecommand.TerminalSizeQueue) error {
+	u := kube.CoreV1().RESTClient().Post().
+		Resource("pods").Namespace(req.Namespace).Name(req.Pod).SubResource("exec").
+		VersionedParams(&corev1.PodExecOptions{
+			Container: req.Container,
+			Command:   command,
+			Stdin:     true,
+			Stdout:    true,
+			Stderr:    false,
+			TTY:       true,
+		}, scheme.ParameterCodec).URL()
+
+	exec, err := factory(cfg, "POST", u)
+	if err != nil {
+		return err
+	}
+	return exec.StreamWithContext(ctx, remotecommand.StreamOptions{
+		Stdin:             stdin,
+		Stdout:            stdout,
+		Tty:               true,
+		TerminalSizeQueue: sizes,
+	})
+}
+
+func shellMissing(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not found") || strings.Contains(msg, "no such file")
+}
+
+// chunkWriter forwards each write to out as a fresh copy.
+type chunkWriter struct {
+	out func([]byte)
+	n   atomic.Int64
+}
+
+func (w *chunkWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	w.n.Add(int64(len(p)))
+	w.out(append([]byte(nil), p...))
+	return len(p), nil
+}
+
+// sizeQueue holds at most one pending size; newer sizes replace stale ones.
+type sizeQueue struct {
+	ctx context.Context
+	ch  chan remotecommand.TerminalSize
+}
+
+func (q *sizeQueue) push(sz remotecommand.TerminalSize) {
+	for {
+		select {
+		case q.ch <- sz:
+			return
+		default:
+		}
+		select {
+		case <-q.ch:
+		default:
+		}
+	}
+}
+
+// Next implements remotecommand.TerminalSizeQueue; nil means stop.
+func (q *sizeQueue) Next() *remotecommand.TerminalSize {
+	select {
+	case sz := <-q.ch:
+		return &sz
+	case <-q.ctx.Done():
+		return nil
+	}
+}
