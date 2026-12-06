@@ -44,7 +44,9 @@ const container = (name: string) => screen.getByRole('region', { name: `Containe
 describe('PodOverview', () => {
   it('is registered for pods', () => {
     expect(overviewFor(ISTIO_POD_REF)).toBe(PodOverview)
-    expect(overviewFor({ ...ISTIO_POD_REF, gvr: RS })).toBeUndefined()
+    // ReplicaSets have their own (workload) renderer; unknown kinds fall back.
+    expect(overviewFor({ ...ISTIO_POD_REF, gvr: RS })).toBeDefined()
+    expect(overviewFor({ ...ISTIO_POD_REF, gvr: { group: 'x.io', version: 'v1', resource: 'widgets' } })).toBeUndefined()
   })
 
   it('PodOverview renders properties, volumes grouped by type, init and main containers', async () => {

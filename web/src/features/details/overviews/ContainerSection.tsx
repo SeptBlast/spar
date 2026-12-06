@@ -32,7 +32,11 @@ function ResourceChips({ values, testId }: { values: Obj; testId: string }) {
       {entries.map(([k, v]) => {
         const accel = isAccelerator(k)
         return (
-          <Chip key={k} data-accelerator={accel ? 'true' : undefined} className={cn(accel && 'border-primary/60 font-semibold text-primary')}>
+          <Chip
+            key={k}
+            data-accelerator={accel ? 'true' : undefined}
+            className={cn(accel && 'border-primary/60 font-semibold text-primary')}
+          >
             {`${k}: ${str(v)}`}
           </Chip>
         )
@@ -68,9 +72,10 @@ export function ContainerSection({
   status: Obj | undefined
   init: boolean
   now: Date
-  readOnly: boolean
-  onLogs(container: string): void
-  onShell(container: string): void
+  /** Absent (with onLogs/onShell) for a pod template: there is no pod to open. */
+  readOnly?: boolean
+  onLogs?(container: string): void
+  onShell?(container: string): void
 }) {
   const name = str(spec.name)
   const cs = containerState(spec, status, init)
@@ -85,7 +90,10 @@ export function ContainerSection({
   const limits = record(resources.limits)
   const command = strings(spec.command)
   const args = strings(spec.args)
-  const statusText = status ? describeState(record(status.state), now, cs.state === 'running' ? cs.ready : undefined) : ''
+  const statusText = status
+    ? describeState(record(status.state), now, cs.state === 'running' ? cs.ready : undefined)
+    : ''
+  const template = !onLogs
 
   return (
     <section aria-label={`Container ${name}`} className="grid gap-2 rounded border p-2">
@@ -100,30 +108,32 @@ export function ContainerSection({
         />
         <span className="truncate">{name}</span>
         {cs.sidecar && <span className="font-normal text-muted-foreground">sidecar</span>}
-        <span className="ml-auto flex gap-0.5 font-normal">
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`Logs ${name}`}
-            title={`Logs of ${name}`}
-            onClick={() => onLogs(name)}
-          >
-            <FileText aria-hidden />
-          </Button>
-          <GuardedButton
-            size="icon-xs"
-            variant="ghost"
-            readOnly={readOnly}
-            aria-label={`Shell ${name}`}
-            title={readOnly ? undefined : `Shell in ${name}`}
-            onClick={() => onShell(name)}
-          >
-            <SquareTerminal aria-hidden />
-          </GuardedButton>
-        </span>
+        {onLogs && onShell && (
+          <span className="ml-auto flex gap-0.5 font-normal">
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Logs ${name}`}
+              title={`Logs of ${name}`}
+              onClick={() => onLogs(name)}
+            >
+              <FileText aria-hidden />
+            </Button>
+            <GuardedButton
+              size="icon-xs"
+              variant="ghost"
+              readOnly={!!readOnly}
+              aria-label={`Shell ${name}`}
+              title={readOnly ? undefined : `Shell in ${name}`}
+              onClick={() => onShell(name)}
+            >
+              <SquareTerminal aria-hidden />
+            </GuardedButton>
+          </span>
+        )}
       </h4>
       <PropertiesTable>
-        <Prop label="Status">{statusText || 'Waiting (not reported yet)'}</Prop>
+        {!template && <Prop label="Status">{statusText || 'Waiting (not reported yet)'}</Prop>}
         <Prop label="Last Status">{status ? describeState(record(status.lastState), now) : ''}</Prop>
         <Prop label="Restarts">{status ? String(cs.restarts) : ''}</Prop>
         <Prop label="Image">{str(spec.image)}</Prop>
@@ -158,7 +168,11 @@ export function ContainerSection({
                   const n = str(e.name)
                   const ref = e.valueFrom !== undefined
                   return (
-                    <li key={`${n}-${i}`} data-testid={`env-${n}`} className="grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-2">
+                    <li
+                      key={`${n}-${i}`}
+                      data-testid={`env-${n}`}
+                      className="grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-2"
+                    >
                       <span className="font-mono">{n}</span>
                       <span className={cn('min-w-0 break-words font-mono', ref && 'text-muted-foreground italic')}>
                         {ref ? envReference(record(e.valueFrom)) : str(e.value)}
@@ -194,7 +208,9 @@ export function ContainerSection({
                         from {str(m.name)}
                         {sub ? ` (${sub})` : ''}
                       </span>
-                      <span className={cn('rounded border px-1 text-[10px]', m.readOnly === true && 'text-status-warn')}>
+                      <span
+                        className={cn('rounded border px-1 text-[10px]', m.readOnly === true && 'text-status-warn')}
+                      >
                         {m.readOnly === true ? 'ro' : 'rw'}
                       </span>
                     </li>
@@ -216,7 +232,9 @@ export function ContainerSection({
         <Prop label="Requests">
           {Object.keys(requests).length > 0 ? <ResourceChips values={requests} testId="requests" /> : null}
         </Prop>
-        <Prop label="Limits">{Object.keys(limits).length > 0 ? <ResourceChips values={limits} testId="limits" /> : null}</Prop>
+        <Prop label="Limits">
+          {Object.keys(limits).length > 0 ? <ResourceChips values={limits} testId="limits" /> : null}
+        </Prop>
       </PropertiesTable>
       <p className="text-[11px] text-muted-foreground">Container metrics charts arrive in Phase 3.</p>
     </section>
