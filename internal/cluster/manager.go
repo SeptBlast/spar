@@ -353,6 +353,32 @@ func (m *Manager) MarkAuthExpired(id string, conn *Conn, msg string) {
 	}
 }
 
+// Disconnect is the user ending a cluster's connection: it cancels any retry,
+// drops the cached Conn, sets Disconnected and emits cluster-state. It
+// returns the dropped connection (nil when there was none) and false when id
+// is unknown. Unlike MarkAuthExpired it runs no OnDisconnect hooks: the
+// caller (Core) releases the cluster's informers and subscriptions itself,
+// with a "disconnected" reason. A connect in flight is not cancelled; its
+// result is discarded on the next state change. Never dials.
+func (m *Manager) Disconnect(id string) (*Conn, bool) {
+	m.mu.Lock()
+	e := m.entries[id]
+	if m.closed || e == nil {
+		m.mu.Unlock()
+		return nil, e != nil
+	}
+	conn := e.conn
+	e.stopRetryLocked()
+	changed := e.state != Disconnected
+	e.state, e.message, e.conn = Disconnected, "", nil
+	info := m.infoLocked(e)
+	m.mu.Unlock()
+	if changed {
+		m.send(info)
+	}
+	return conn, true
+}
+
 // Connect establishes (or returns) the connection for id. Concurrent calls
 // for one cluster share a single attempt. Failures are *apierr.Error whose
 // code is "unreachable" or "auth_expired".

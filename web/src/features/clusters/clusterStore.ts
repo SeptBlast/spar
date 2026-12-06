@@ -51,6 +51,12 @@ export interface ClusterStoreState {
   connect(id: string, opts?: { focus?: boolean }): Promise<void>
   /** Remove from the live set (Task 26 ⌘-click toggle off). */
   dropLive(id: string): void
+  /**
+   * End the cluster's connection (DisconnectCluster): it leaves the live
+   * set and collapses, its tables and informers stop, nothing reconnects
+   * until the user connects again. Panes keep showing it, disconnected.
+   */
+  disconnect(id: string): Promise<void>
   focus(id: string | null): void
   /** Expand or collapse a cluster in the tree; expanding makes it live. */
   setExpanded(id: string, open: boolean): void
@@ -222,6 +228,20 @@ export function createClusterStore(transport: Transport): ClusterStore {
           liveClusters: s.liveClusters.filter((x) => x !== id),
           focusedCluster: s.focusedCluster === id ? null : s.focusedCluster,
         }))
+      },
+
+      async disconnect(id) {
+        // Collapse it too: an expanded cluster reconnects (setExpanded).
+        set((s) => ({
+          liveClusters: s.liveClusters.filter((x) => x !== id),
+          expanded: s.expanded.filter((x) => x !== id),
+          connectErrors: { ...s.connectErrors, [id]: undefined },
+        }))
+        try {
+          await transport.call('DisconnectCluster', id)
+        } catch (e) {
+          set((s) => ({ connectErrors: { ...s.connectErrors, [id]: toSparError(e) } }))
+        }
       },
 
       focus(id) {

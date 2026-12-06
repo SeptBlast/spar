@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Merge, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Merge, Unplug, X } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useClusterStore } from '@/app/spar'
@@ -182,6 +182,18 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
               <span className="rounded bg-production/15 px-1.5 text-xs font-medium text-production">production</span>
             )}
             {info.tags.readOnly && <span className="text-xs text-muted-foreground">read-only</span>}
+            {usable && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-6 text-muted-foreground hover:text-status-error"
+                aria-label={`Disconnect ${info.name}`}
+                title="Disconnect"
+                onClick={() => void clusters.getState().disconnect(info.id)}
+              >
+                <Unplug />
+              </Button>
+            )}
           </>
         ) : (
           <span className="text-muted-foreground">No cluster selected</span>

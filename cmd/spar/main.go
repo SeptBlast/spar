@@ -31,7 +31,9 @@ func main() {
 		OnShutdown: app.Shutdown,
 		Bind:       []any{app},
 		Mac: &mac.Options{
-			TitleBar: mac.TitleBarHiddenInset(),
+			// Standard 28px title band (no toolbar): the traffic lights sit centred in
+			// it, and the web header matches that height in px (AppShell).
+			TitleBar: mac.TitleBarHidden(),
 			About:    &mac.AboutInfo{Title: "Spar", Message: "Kubernetes IDE"},
 		},
 	})

@@ -75,47 +75,68 @@ export function DetailActions({ objRef, readOnly, deleted, onEdit, onDelete, onL
   }
 
   return (
-    <div role="toolbar" aria-label="Actions" className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1">
+    // Icon-only actions: the tooltip (title) and the accessible name say what
+    // each does; a read-only cluster's tooltip on guarded ones says why not.
+    <div role="toolbar" aria-label="Actions" className="flex shrink-0 flex-wrap items-center gap-0.5 border-b px-2 py-1">
       {pod && (
-        <Button variant="ghost" size="xs" onClick={onLogs}>
+        <Button variant="ghost" size="icon-xs" aria-label="Logs" title="Logs (L)" onClick={onLogs}>
           <FileText aria-hidden />
-          Logs
         </Button>
       )}
       {pod && (
-        <GuardedButton variant="ghost" size="xs" readOnly={readOnly} disabled={deleted} onClick={onShell}>
+        <GuardedButton
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Shell"
+          title={readOnly ? undefined : 'Shell (S)'}
+          readOnly={readOnly}
+          disabled={deleted}
+          onClick={onShell}
+        >
           <SquareTerminal aria-hidden />
-          Shell
         </GuardedButton>
       )}
-      <GuardedButton variant="ghost" size="xs" readOnly={readOnly} disabled={deleted} onClick={onEdit}>
+      <GuardedButton
+        variant="ghost"
+        size="icon-xs"
+        aria-label="Edit"
+        title={readOnly ? undefined : 'Edit YAML (E)'}
+        readOnly={readOnly}
+        disabled={deleted}
+        onClick={onEdit}
+      >
         <Pencil aria-hidden />
-        Edit
       </GuardedButton>
       <GuardedButton
         variant="ghost"
-        size="xs"
+        size="icon-xs"
         className="text-status-error"
+        aria-label="Delete"
+        title={readOnly ? undefined : 'Delete… (⌃D)'}
         readOnly={readOnly}
         disabled={deleted}
         onClick={onDelete}
       >
         <Trash2 aria-hidden />
-        Delete
       </GuardedButton>
-      <Button variant="ghost" size="xs" onClick={() => copy(objRef.name, 'name')}>
+      <span aria-hidden className="mx-1 h-4 w-px bg-border" />
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label="Copy name"
+        title={`Copy name: ${objRef.name}`}
+        onClick={() => copy(objRef.name, 'name')}
+      >
         <Copy aria-hidden />
-        Copy name
       </Button>
       <Button
         variant="ghost"
-        size="xs"
+        size="icon-xs"
         aria-label="Copy kubectl command"
-        title={kubectlGetCommand(objRef, context)}
+        title={`Copy: ${kubectlGetCommand(objRef, context)}`}
         onClick={() => copy(kubectlGetCommand(objRef, context), 'kubectl command')}
       >
         <Terminal aria-hidden />
-        Copy kubectl
       </Button>
       {copied && (
         <span role="status" className="ml-1 text-xs text-muted-foreground">

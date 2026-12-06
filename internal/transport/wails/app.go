@@ -183,6 +183,11 @@ func (a *App) ConnectCluster(id string) error {
 	return call0(a, func(ctx context.Context, api core.API) error { return api.ConnectCluster(ctx, id) })
 }
 
+// DisconnectCluster binds core.API.DisconnectCluster.
+func (a *App) DisconnectCluster(id string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.DisconnectCluster(ctx, id) })
+}
+
 // SetClusterTags binds core.API.SetClusterTags.
 func (a *App) SetClusterTags(id string, tags config.ClusterTags) error {
 	return call0(a, func(ctx context.Context, api core.API) error { return api.SetClusterTags(ctx, id, tags) })

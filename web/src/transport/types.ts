@@ -305,6 +305,8 @@ export interface DebugInfo {
 export interface ApiMethods {
   ListClusters(): Promise<ClusterInfo[] | null>
   ConnectCluster(id: string): Promise<void>
+  /** Ends the connection; subscriptions end with unreachable "disconnected". Never dials. */
+  DisconnectCluster(id: string): Promise<void>
   SetClusterTags(id: string, tags: ClusterTags): Promise<void>
   GetHotbar(): Promise<string[] | null>
   SetHotbar(ids: string[]): Promise<void>
@@ -347,6 +349,7 @@ export type ApiMethodName = keyof ApiMethods
 export const API_METHODS = [
   'ListClusters',
   'ConnectCluster',
+  'DisconnectCluster',
   'SetClusterTags',
   'GetHotbar',
   'SetHotbar',

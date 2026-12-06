@@ -1,4 +1,4 @@
-import { ChevronRight, Cloud, Pin, PinOff, RefreshCw, Search } from 'lucide-react'
+import { ChevronRight, Cloud, Pin, PinOff, RefreshCw, Search, Unplug } from 'lucide-react'
 import { useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
@@ -198,6 +198,14 @@ export function ClusterTree({ store, renderNav, onRefreshNav, className }: Clust
           break
         }
         void (store.getState().hotbar.includes(item.id) ? unpin(item.id) : pin(item.id))
+        break
+      case 'd':
+      case 'D':
+        if (item.kind !== 'cluster' || e.metaKey || e.ctrlKey || e.altKey || !store.getState().liveClusters.includes(item.id)) {
+          handled = false
+          break
+        }
+        void store.getState().disconnect(item.id)
         break
       default:
         handled = false
@@ -488,6 +496,21 @@ function ClusterItem({
             className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent"
           >
             <RefreshCw aria-hidden className="size-3" />
+          </button>
+        )}
+        {live && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={`Disconnect ${name}`}
+            title="Disconnect (D)"
+            onClick={(e) => {
+              stop(e)
+              void store.getState().disconnect(id)
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent hover:text-status-error"
+          >
+            <Unplug aria-hidden className="size-3" />
           </button>
         )}
         <button

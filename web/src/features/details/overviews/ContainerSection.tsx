@@ -100,14 +100,25 @@ export function ContainerSection({
         />
         <span className="truncate">{name}</span>
         {cs.sidecar && <span className="font-normal text-muted-foreground">sidecar</span>}
-        <span className="ml-auto flex gap-1 font-normal">
-          <Button size="xs" variant="ghost" aria-label={`Logs ${name}`} onClick={() => onLogs(name)}>
+        <span className="ml-auto flex gap-0.5 font-normal">
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={`Logs ${name}`}
+            title={`Logs of ${name}`}
+            onClick={() => onLogs(name)}
+          >
             <FileText aria-hidden />
-            Logs
           </Button>
-          <GuardedButton size="xs" variant="ghost" readOnly={readOnly} aria-label={`Shell ${name}`} onClick={() => onShell(name)}>
+          <GuardedButton
+            size="icon-xs"
+            variant="ghost"
+            readOnly={readOnly}
+            aria-label={`Shell ${name}`}
+            title={readOnly ? undefined : `Shell in ${name}`}
+            onClick={() => onShell(name)}
+          >
             <SquareTerminal aria-hidden />
-            Shell
           </GuardedButton>
         </span>
       </h4>
