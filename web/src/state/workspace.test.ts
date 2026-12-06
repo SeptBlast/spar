@@ -95,12 +95,41 @@ describe('workspace', () => {
       withPane({ gvr: { resource: 7 } }),
       withPane({ selection: { name: 'x' } }),
       withPane({ namespaces: 'ml' }),
+      withPane({ view: 'nope' }),
+      withPane({ search: 5 }),
+      withPane({ hiddenColumns: 'x' }),
+      withPane({ sort: { column: 1 } }),
+      withPane({ locked: 'yes' }),
+      JSON.stringify({ ...good, panes: [good.panes[0], good.panes[0]] }),
+      JSON.stringify({ ...good, dock: { ...good.dock, tabs: [{ id: 't', kind: 'logs', ref: {} }] } }),
       JSON.stringify({ ...good, panes: Array.from({ length: 5 }, (_, i) => ({ ...good.panes[0], id: `p${i}` })) }),
     ]) {
       storage.setItem(WORKSPACE_KEY, bad)
       expect(() => loadWorkspace(storage)).not.toThrow()
       expect(loadWorkspace(storage)).toBeNull()
     }
+  })
+
+  it('drops bad sizes and widths instead of applying them', () => {
+    const storage = memoryStorage()
+    const dock = createDockStore(createMemoryTransport({}), createClusterStore(createMemoryTransport({})))
+    saveWorkspace(storage, snapshotWorkspace(dock))
+    const good = JSON.parse(storage.getItem(WORKSPACE_KEY) ?? 'null')
+    storage.setItem(
+      WORKSPACE_KEY,
+      JSON.stringify({
+        ...good,
+        columnWidths: { pods: { name: 'wide', age: 5, ns: 120 }, bad: 3 },
+        paneSizes: { 'pane-1': null, 'pane-2': 400 },
+        navExpanded: { c1: ['a'], c2: 'x' },
+        fontScale: 'big',
+      }),
+    )
+    const ws = loadWorkspace(storage)!
+    expect(ws.columnWidths).toEqual({ pods: { age: 40, ns: 120 } })
+    expect(ws.paneSizes).toEqual({ 'pane-2': 400 })
+    expect(ws.navExpanded).toEqual({ c1: ['a'] })
+    expect(ws.fontScale).toBe(1)
   })
 
   it('a missing storage entry loads nothing', () => {

@@ -40,19 +40,19 @@ Progress: all 33 plan tasks and 28b are done. PRs #1 (up to Task 21), #2 (Task 3
 | 18 | Desktop shell: Wails adapter, transport, scaffold, cluster rail | done | 4966052, 356bdec | 1 fix round (panic recovery at Wails boundary; removed contexts pruned; CSP; ObjectRef JSON tags) |
 | 19 | Resource sidebar, filters, virtualised live table, pane model | done | 84a5e0e, 80c84c2 | 1 fix round (syncing state; filters respect external pane writes; per-type table reset). Live: 5.7k pods on prod-01, ~32 DOM rows |
 | 20 | Detail panel, YAML editor with conflict handling, guarded delete | done | 2abb706 | clean (approved; minors carried to Task 31) |
-| 21 | Bottom dock: logs and terminal | done (review and live check pending) | e7bc50e | not yet reviewed |
-| 22 | Command palette, keyboard, persistence, theme, debug panel | done (review pending) | PR #3 (merged) | not yet reviewed |
-| 23 | kind e2e, Playwright smoke, CI, developer docs | done (review pending) | branch `feat/phase-1-e2e` | not yet reviewed |
+| 21 | Bottom dock: logs and terminal | done | e7bc50e | reviewed (post-merge, `fix/phase-1-reviews`): 2 Important fixed, minors deferred |
+| 22 | Command palette, keyboard, persistence, theme, debug panel | done | PR #3 (merged) | reviewed (post-merge): 3 Important fixed, minors deferred |
+| 23 | kind e2e, Playwright smoke, CI, developer docs | done | PR #6 (merged) | reviewed (post-merge): 2 Important fixed, 1 descoped by owner, minors deferred |
 | 24 | Accelerator model, GPU columns, resource summaries (backend) | done | daa1c69, b5a2621, 97e9524 | 2 fix rounds (MIG units; untrusted family labels; paged pod list; whole-token product matching; scheduler sidecar rule) |
 | 25 | GPU-first UI (icon, resources card, cluster overview) | done | 82a905f, 0fc5849 | 1 fix round (pod totals single-sourced in backend PodResources incl. sidecars, overhead and unbounded limits; MIG labelling; stale summary cache) |
-| 26 | Multiple live contexts (split panes, compare, cross-cluster diff) | done (review pending) | PR #5 (merged) | not yet reviewed |
+| 26 | Multiple live contexts (split panes, compare, cross-cluster diff) | done | PR #5 (merged) | reviewed (post-merge): 4 Important fixed, minors deferred |
 | 27 | Cold-sync performance on real clusters | done | a0efbdb | clean. Root cause: WatchList initial sync is uncompressed (48 MB vs 6 MB gzip LIST). prod-01 cold pods 24.6s → 4.3s |
 | 28 | Cluster catalog tree and hotbar | done | 2342fdf, 4b046e8 | 1 fix round (Critical: background retry re-ran SSO credential plugins; implicit connects removed; ⌥⌘1–9 hotbar; keyboard-accessible tree) |
 | 29 | Per-cluster navigation tree (incl. Applications, Device Resources) | done | 6ff8d0b, 825d04d | 1 fix round (panes follow explicit activations only; incremental Applications grouping; discovery retry) |
 | 30 | Pod table: container circles, QoS, links, metrics-server usage | done | f59f572, 4c0ee7b | 1 fix round (waiting state, live not-ready warning, evicted warning, guarded metrics polling) |
 | 31 | Rich Pod detail | done | 18d6700, fd77108 | 1 fix round (fixture coverage for sidecars and probes; safe clipboard and quoting; accelerator list sync test) |
-| 32 | Resizable columns, detail panel, dock | done (review pending) | PR #2 (merged) | not yet reviewed |
-| 33 | Settings and in-app kubeconfig editing | done (review pending) | PR #4 (merged) | not yet reviewed |
+| 32 | Resizable columns, detail panel, dock | done | PR #2 (merged) | reviewed (post-merge): 3 Important fixed, minors deferred |
+| 33 | Settings and in-app kubeconfig editing | done | PR #4 (merged) | reviewed (post-merge): 3 Important fixed, minors deferred |
 
 Notes:
 - Task 6 had no separate failing-test step (recorded as a process minor).
@@ -448,6 +448,34 @@ Grouped by task. **Fixed** means a later task's brief, findings or report resolv
 
 **Task 31**
 - Wails clipboard `ok === false` branch untested; events loaded twice (overview and tab); `MetricsSlot` polls the whole namespace for one Pod. **Open.**
+
+**Post-merge reviews (Tasks 21, 22, 23, 26, 32, 33; branch `fix/phase-1-reviews`)**
+
+One independent reviewer per task read the merged code on disk. Important findings fixed:
+- 21: Hiding the dock (⌘J) unmounted every pane, so terminals rebuilt from a trimmed backlog and log views lost search and follow state. The dock is now hidden, not unmounted. **Fixed.**
+- 21: Terminal keystrokes were wired before the backlog replay finished, so xterm's answers to query sequences in the replay reached the shell as input. Input is now wired in the replay's write callback. **Fixed.**
+- 22, 32: The saved workspace was checked only loosely. A wrong-typed `search`, `hiddenColumns`, `sort`, `locked` or `view`, duplicate pane ids, a malformed dock tab, or bad `columnWidths`, `paneSizes` or `navExpanded` values reached the stores and could break the first render. Every restored field is now validated; bad sizes are dropped and column widths clamped. **Fixed** (tests added).
+- 22: A dark theme flashed white before React applied it. `index.html` now sets the class before first paint. **Fixed.**
+- 32, 26: Separators had no `aria-valuenow` until first resized. The splitter measures on focus. **Fixed.**
+- 32: A stored dock height or detail width larger than the window squeezed the workspace to nothing. They are capped at 70% and 60% of the window. **Fixed.**
+- 26: Panes could shrink below 360 px, and a sized pane could push the others off-screen. Every pane keeps `MIN_PANE_SIZE`; stored sizes shrink to fit and the workspace scrolls. **Fixed.**
+- 26: ⌘-click to drop a cluster from the live set kept the backend connection and left its panes on an empty Connect placeholder. It now disconnects, like the Disconnect action. `dropLive` is removed. **Fixed.**
+- 26: Side-by-side compare with too few free panes showed a subset of the picked clusters and closed the dialog as if it worked. It now refuses with the pane limit, leaves panes unchanged, clears stale `compareClusters`, and link-group ids no longer repeat across launches. **Fixed** (test added).
+- 26: Back and forward (⌘[ / ⌘]) did not apply to linked panes, so they fell out of step. **Fixed.**
+- 33: Concurrent kubeconfig edits (rename, delete, namespace, file save) could drop each other's changes. Edits are serialised (`Manager.editMu`, taken before `mu`). The new test fails without the lock. **Fixed.**
+- 33: Concurrent `SaveSettings` calls could leave the live sources different from `config.yaml`. Serialised with `Core.saveMu`. **Fixed.**
+- 33: Unsaved edits in the kubeconfig editor were lost on file switch, tab switch, Cancel, Esc or close. The files tab stays mounted, and switching file or closing asks to keep editing or discard. **Fixed** (test added).
+- 33: A refresh error after a successful settings save read as a failed save. Refresh is now best effort. **Fixed.**
+- 23: golangci-lint ran `latest` in CI; pinned to v2.15.0. The README Playwright command did not run from the repo root, and the CI description was wrong. Playwright no longer reuses a running `make dev`, which has the developer's real clusters. **Fixed.**
+- 23: The build matrix covers macOS only, not ubuntu and windows as the plan says. Dropped at the owner's request. **Decision.**
+
+Deferred minors (open):
+- 21: Dock tablist roles and arrow keys; ⌘W closes a live shell without asking; log scroller and terminal lack accessible names; input and resize errors are swallowed; orphan session events are unbounded while an Open call is pending.
+- 22: ⌘⇧D and ⌘, do not work while focus is in an input, editor or terminal; the debug panel has no live region or Esc.
+- 23: Exec early-input backlog can lose a keystroke in the bash-to-sh switch, keeps appending after the cap, and ignores the replay enqueue error; `make build` has no flags hook; `dev-server.sh` leaks its temp dir when kind is missing; actions are pinned to majors, not SHAs; e2e pods use the default restart policy.
+- 26: The merged-compare probe streams a full snapshot; the cross-cluster diff has no test that Secrets stay masked (backend masks them); no UI sets `locked`.
+- 32: The collapsed detail splitter still resizes; every column-drag move updates the store.
+- 33: Empty or context-less kubeconfig content is accepted (a .bak is kept); audit entries do not say which context changed; reads are not audited; rename and namespace edits rewrite the file without comments; changing a connected context's namespace disconnects it.
 
 **Spec drift flagged by the HLD, deferred to the final review:** no on-disk discovery cache (spec section 4.6), `MarkDegraded` unused, exec shell order bash then sh versus the spec's `/bin/sh` then `/bin/bash`. All **open**.
 

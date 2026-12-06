@@ -42,15 +42,16 @@ export function Dock() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [dock])
 
-  if (!open) return null
-
+  // Hidden, not unmounted: terminals and log views keep their state across ⌘J.
   return (
     <section
       ref={root}
       aria-label="Dock"
       data-region="dock"
-      className="relative flex shrink-0 flex-col border-t bg-background"
-      style={{ height }}
+      hidden={!open}
+      className={cn('relative flex shrink-0 flex-col border-t bg-background', !open && 'hidden')}
+      // The stored height may outgrow a smaller window; the workspace keeps room.
+      style={{ height, maxHeight: '70%' }}
     >
       <Splitter
         label="Resize dock"

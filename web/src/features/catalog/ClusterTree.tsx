@@ -493,9 +493,10 @@ function ClusterItem({
       tabIndex={tabIndex}
       onFocus={(e) => e.target === e.currentTarget && onFocus()}
       onClick={(e) => {
-        // ⌘-click (Ctrl off macOS) toggles the live set without moving any pane.
+        // ⌘-click (Ctrl off macOS) toggles the live set without moving any pane;
+        // toggling off disconnects, so its panes and backend watches let go.
         if (isMac ? e.metaKey : e.ctrlKey) {
-          if (live) store.getState().dropLive(id)
+          if (live) void store.getState().disconnect(id)
           else void store.getState().connect(id, { focus: false })
           return
         }

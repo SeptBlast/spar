@@ -100,6 +100,8 @@ func (m *Manager) WriteKubeconfig(path, content string) error {
 	if _, err := clientcmd.Load([]byte(content)); err != nil {
 		return apierr.New(apierr.Invalid, "invalid kubeconfig: %v", err)
 	}
+	m.editMu.Lock()
+	defer m.editMu.Unlock()
 	return m.writeValidated(p, []byte(content))
 }
 
@@ -129,6 +131,8 @@ func (m *Manager) editKubeconfig(path string, edit func(*clientcmdapi.Config) er
 	if err != nil {
 		return err
 	}
+	m.editMu.Lock()
+	defer m.editMu.Unlock()
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return apierr.New(apierr.Internal, "read %s: %v", p, err)

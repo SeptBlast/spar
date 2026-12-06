@@ -118,6 +118,10 @@ type Manager struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	// editMu serialises kubeconfig read-modify-write edits so concurrent
+	// saves cannot drop each other's changes. Taken before mu.
+	editMu sync.Mutex
+
 	mu      sync.Mutex
 	entries map[string]*entry
 	order   []string

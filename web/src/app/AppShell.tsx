@@ -166,7 +166,8 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
                 aria-label="Details"
                 data-region="detail"
                 className="flex shrink-0 flex-col bg-background"
-                style={{ width: detailWidth }}
+                // The stored width may outgrow a smaller window; the workspace keeps room.
+                style={{ width: detailWidth, maxWidth: '60%' }}
               >
                 <DetailPanel paneId={focusedPane} />
               </aside>

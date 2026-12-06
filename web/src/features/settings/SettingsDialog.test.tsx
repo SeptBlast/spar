@@ -106,4 +106,32 @@ describe('KubeconfigEditor', () => {
     expect(writes.at(-1)).toEqual(['/home/u/.kube/config', 'apiVersion: v1\nkind: Config\ncurrent-context: a\n'])
     expect(await screen.findByRole('status')).toHaveTextContent('Saved. A backup was kept as config.bak')
   })
+
+  it('asks before discarding unsaved kubeconfig edits on file switch or close', async () => {
+    const onOpenChange = vi.fn()
+    await renderWithSpar(<SettingsDialog open initialFile="/a" onOpenChange={onOpenChange} />, {
+      GetSettings: async () => SETTINGS,
+      ListKubeconfigFiles: async () => ['/a', '/b'],
+      ReadKubeconfig: async (p) => `# ${p}\n`,
+    })
+    const editor = await screen.findByRole('textbox', { name: 'YAML editor' })
+    await userEvent.type(editor, 'x')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('unsaved changes')
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(editor).toHaveValue('# /a\nx')
+
+    // Another tab and back keeps the edit.
+    await userEvent.click(screen.getByRole('tab', { name: 'General' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Kubeconfig files' }))
+    expect(screen.getByRole('textbox', { name: 'YAML editor' })).toHaveValue('# /a\nx')
+
+    await userEvent.click(await screen.findByRole('button', { name: '/b' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'YAML editor' })).toHaveValue('# /b\n'))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
 })

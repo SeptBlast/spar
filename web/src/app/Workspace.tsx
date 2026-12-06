@@ -33,7 +33,7 @@ export function Workspace() {
   const els = useRef(new Map<string, HTMLElement>())
   const horizontal = dir === 'h'
   return (
-    <div className={cn('flex min-h-0 min-w-0 flex-1', !horizontal && 'flex-col')}>
+    <div className={cn('flex min-h-0 min-w-0 flex-1 overflow-auto', !horizontal && 'flex-col')}>
       {paneIds.map((id, i) => {
         const last = i === paneIds.length - 1
         const size = last ? undefined : sizes[id]
@@ -45,7 +45,11 @@ export function Workspace() {
                 else els.current.delete(id)
               }}
               className={cn('flex min-h-0 min-w-0', size === undefined && 'flex-1')}
-              style={size === undefined ? undefined : { [horizontal ? 'width' : 'height']: size, flexShrink: 0 }}
+              // Never below MIN_PANE_SIZE; a stored size shrinks to fit a smaller window.
+              style={{
+                [horizontal ? 'minWidth' : 'minHeight']: MIN_PANE_SIZE,
+                ...(size !== undefined && { flex: `0 1 ${size}px` }),
+              }}
             >
               <PaneView paneId={id} closable={paneIds.length > 1} />
             </div>

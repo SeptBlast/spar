@@ -81,6 +81,8 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 // watcher), the informer grace applies to informers released from now on,
 // and tag changes are pushed as cluster-state events. Nothing reconnects.
 func (c *Core) SaveSettings(_ context.Context, s Settings) error {
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
 	sources, err := validSources(s.KubeconfigSources)
 	if err != nil {
 		return err

@@ -45,15 +45,21 @@ export function TerminalPane({ tab }: { tab: DockTab }) {
       cleanups.push(() => t.dispose())
 
       const d = dock.getState()
-      t.write(d.execBacklog(tab.id))
+      // Keystrokes are wired only after the backlog is parsed: xterm answers
+      // query sequences in the replay through onData, and those answers must
+      // not reach the remote shell as input. Live chunks queue behind it.
+      let input: { dispose(): void } | undefined
+      t.write(d.execBacklog(tab.id), () => {
+        if (disposed) return
+        input = t.onData((data) => dock.getState().input(tab.id, data))
+      })
+      cleanups.push(() => input?.dispose())
       cleanups.push(
         d.subscribeData(tab.id, (chunk) => {
           if (chunk === null) t.reset()
           else if (chunk.data) t.write(chunk.data)
         }),
       )
-      const input = t.onData((data) => dock.getState().input(tab.id, data))
-      cleanups.push(() => input.dispose())
 
       const resize = () => {
         const el = host.current

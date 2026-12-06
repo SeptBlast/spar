@@ -147,7 +147,7 @@ Planned keys, not read yet: per-cluster `aiPolicy` (`off | local-only | any`) an
 | `make perf` | 10k-pod benchmark (envtest, tags `envtest perf`): cold and warm snapshot time and heap. |
 | `make test-e2e` | Go end-to-end tests against kind: log following, exec, bash to sh fallback. |
 | `npm --prefix web test` | Frontend unit tests (Vitest and Testing Library). |
-| `npx --prefix web playwright test` | UI smoke test of the real app through `wails dev` against kind. |
+| `(cd web && npx playwright test)` | UI smoke test of the real app through `wails dev` against kind. |
 | `make web` | Builds only the frontend into `web/dist`. |
 
 `SPAR_HOME=/some/dir` points Spar at a scratch config and audit log, which is handy for `make dev` against a test kubeconfig.
@@ -167,7 +167,7 @@ kind delete cluster --name spar-e2e
 
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
 
-- **go:** `make lint`, `make test`, `make test-envtest`.
+- **go:** golangci-lint (pinned v2.15.0, the same checks as `make lint`), `go test -race ./internal/...`, `make test-envtest`.
 - **web:** `npm ci`, `npm test`, `npm run build`.
 - **e2e:** a kind cluster, `make test-e2e`, then the Playwright smoke test under `xvfb` on Linux.
 - **build:** `wails build` on macOS, with the app uploaded as an artifact.

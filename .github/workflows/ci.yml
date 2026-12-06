@@ -27,7 +27,8 @@ jobs:
       - name: Lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
+          # Pinned: a new linter release must not break CI unannounced.
+          version: v2.15.0
       - name: Unit tests
         run: go test -race ./internal/...
       - name: envtest integration
