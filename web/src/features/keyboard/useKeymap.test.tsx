@@ -123,4 +123,19 @@ describe('useKeymap', () => {
     key('Digit0')
     expect(useTheme.getState().fontScale).toBe(1)
   })
+
+  it('⌘W and ⌘\\ leave panes alone while typing (no lost edits)', () => {
+    setup()
+    const mod = isMac ? { metaKey: true } : { ctrlKey: true }
+    act(() => usePanes.getState().split('pane-1', 'h'))
+    expect(usePanes.getState().panes).toHaveLength(2)
+    const search = screen.getByRole('textbox', { name: 'Search' })
+    fireEvent.keyDown(search, { code: 'KeyW', ...mod })
+    expect(usePanes.getState().panes).toHaveLength(2)
+    fireEvent.keyDown(search, { code: 'Backslash', ...mod })
+    expect(usePanes.getState().panes).toHaveLength(2)
+    // Outside an editable target they work.
+    fireEvent.keyDown(document.body, { code: 'KeyW', ...mod })
+    expect(usePanes.getState().panes).toHaveLength(1)
+  })
 })

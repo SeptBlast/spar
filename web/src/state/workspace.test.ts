@@ -83,7 +83,20 @@ describe('workspace', () => {
     expect(fresh.dock.getState().height).toBe(300)
     expect(fresh.t.calls.some((c) => c[0] === 'OpenLogs')).toBe(false)
 
-    for (const bad of ['{not json', '[]', '{"v":1}', JSON.stringify({ v: 1, panes: [{ nope: 1 }] }), '{"v":99}']) {
+    const good = JSON.parse(storage.getItem(WORKSPACE_KEY) ?? 'null')
+    const withPane = (p: Record<string, unknown>) => JSON.stringify({ ...good, panes: [{ ...good.panes[0], ...p }] })
+    for (const bad of [
+      '{not json',
+      '[]',
+      '{"v":1}',
+      JSON.stringify({ v: 1, panes: [{ nope: 1 }] }),
+      '{"v":99}',
+      withPane({ gvr: 'pods' }),
+      withPane({ gvr: { resource: 7 } }),
+      withPane({ selection: { name: 'x' } }),
+      withPane({ namespaces: 'ml' }),
+      JSON.stringify({ ...good, panes: Array.from({ length: 5 }, (_, i) => ({ ...good.panes[0], id: `p${i}` })) }),
+    ]) {
       storage.setItem(WORKSPACE_KEY, bad)
       expect(() => loadWorkspace(storage)).not.toThrow()
       expect(loadWorkspace(storage)).toBeNull()

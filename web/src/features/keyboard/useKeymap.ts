@@ -46,6 +46,9 @@ export function useKeymap(handlers: { onPalette(): void; onDebug(): void; onSett
         return
       }
       // Panes: ⌘\ split side by side (⌘⇧\ stacked), ⌘1–⌘4 focus, ⌘W close.
+      // Not while typing or in a dialog: closing a pane would drop unsaved
+      // YAML edits, and editors keep their own meaning for these keys.
+      if (chordBlocked(e)) return
       const panes = usePanes.getState()
       if (primaryChord(e, 'Backslash') || primaryChord(e, 'Backslash', true)) {
         e.preventDefault()
