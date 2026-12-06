@@ -5,6 +5,7 @@ import { formatAge, useNow } from '@/lib/age'
 import { cn } from '@/lib/utils'
 import type { ObjectRef, ResourceType } from '@/transport/types'
 import { record, str, stringMap, visibleAnnotations } from './fields'
+import { Tree } from './overviews/kit'
 import type { OverviewProps } from './overviews/registry'
 
 interface OwnerReference {
@@ -75,9 +76,19 @@ function useResourceTypes(cluster: string, enabled: boolean): ResourceType[] | n
  * Overview of one object (spec §6.4): metadata, labels and annotations as
  * chips, status.conditions as a table and owner references as links that
  * select the owner in the same pane. Everything renders as React text.
- * This is the fallback for kinds without a renderer in overviews/.
+ *
+ * Kind renderers (overviews/) wrap it: `summary` (status badges and stats)
+ * goes under the metadata and `children` (the kind's sections) before the
+ * labels. Without children (kinds with no renderer) spec and status are
+ * shown as a readable tree, so nothing needs the YAML tab to be read.
  */
-export function Overview({ objRef, object, onSelect }: OverviewProps) {
+export function Overview({
+  objRef,
+  object,
+  onSelect,
+  summary,
+  children,
+}: OverviewProps & { summary?: ReactNode; children?: ReactNode }) {
   const now = useNow()
   const meta = record(object?.metadata)
   const owners = ownersOf(meta)
@@ -111,6 +122,26 @@ export function Overview({ objRef, object, onSelect }: OverviewProps) {
         {str(meta.uid) && <Field label="UID">{str(meta.uid)}</Field>}
         {str(meta.resourceVersion) && <Field label="Resource version">{str(meta.resourceVersion)}</Field>}
       </dl>
+
+      {summary}
+
+      {children}
+
+      {!children && object.spec !== undefined && (
+        <Section title="Spec">
+          <Tree value={object.spec} />
+        </Section>
+      )}
+      {!children && record(object.status) && Object.keys(record(object.status)).some((k) => k !== 'conditions') && (
+        <Section title="Status">
+          <Tree value={Object.fromEntries(Object.entries(record(object.status)).filter(([k]) => k !== 'conditions'))} />
+        </Section>
+      )}
+      {!children && object.data !== undefined && str(object.kind) !== 'Secret' && (
+        <Section title="Data">
+          <Tree value={object.data} />
+        </Section>
+      )}
 
       <Section title="Labels">
         <Chips entries={labels} empty="No labels" />
