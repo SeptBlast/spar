@@ -20,6 +20,34 @@ export function middleTruncate(name: string, max = MAX_LABEL): string {
   return `${name.slice(0, head)}…${name.slice(name.length - (keep - head))}`
 }
 
+const EKS_PARTS = /^arn:[^:]+:eks:([^:]*):([^:]*):cluster\/(.+)$/
+const GKE_PARTS = /^gke_([^_]+)_([^_]+)_(.+)$/
+const AKS_REGION = /\.hcp\.([a-z0-9-]+)\.azmk8s\.io/
+
+/**
+ * friendlyName is how the catalog shows a context: the cluster's own name
+ * as the title and where it lives as the subtitle. EKS ARNs and GKE
+ * `gke_<project>_<location>_<name>` contexts are split into name, region or
+ * zone, and account or project; AKS takes its region from the API server
+ * host; other clusters show the server host. The full context name stays
+ * the hover text.
+ */
+export function friendlyName(info: { name: string; server: string; provider: ClusterProvider }): { title: string; subtitle: string } {
+  const eks = EKS_PARTS.exec(info.name)
+  if (eks) return { title: eks[3], subtitle: [eks[1], eks[2]].filter(Boolean).join(' · ') }
+  const gke = GKE_PARTS.exec(info.name)
+  if (gke) return { title: gke[3], subtitle: `${gke[2]} · ${gke[1]}` }
+  let host = ''
+  try {
+    host = info.server ? new URL(info.server).host : ''
+  } catch {
+    host = info.server
+  }
+  const aks = AKS_REGION.exec(host)
+  if (info.provider === 'aks' && aks) return { title: info.name, subtitle: aks[1] }
+  return { title: info.name, subtitle: host }
+}
+
 /** sourceLabel is the basename of a kubeconfig file or folder source. */
 export function sourceLabel(source: string): string {
   const parts = source.split(/[\\/]+/).filter(Boolean)

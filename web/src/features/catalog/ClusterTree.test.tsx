@@ -151,10 +151,10 @@ describe('ClusterTree', () => {
   it('ClusterTree groups by source and filters', async () => {
     const user = userEvent.setup()
     await setup([
-      info('arn:aws:eks:ap-south-1:1:cluster/uat', 'ready', {}, { provider: 'eks' }),
-      info('gke_p_z_main', 'ready', {}, { provider: 'gke' }),
-      info('rke2', 'ready', {}, { source: FOLDER, file: `${FOLDER}/rke2.yaml` }),
-      info('aks-1', 'ready', {}, { source: FOLDER, file: `${FOLDER}/aks.yaml`, provider: 'aks' }),
+      info('arn:aws:eks:ap-south-1:1:cluster/uat', 'disconnected', {}, { provider: 'eks' }),
+      info('gke_p_z_main', 'disconnected', {}, { provider: 'gke' }),
+      info('rke2', 'disconnected', {}, { source: FOLDER, file: `${FOLDER}/rke2.yaml` }),
+      info('aks-1', 'disconnected', {}, { source: FOLDER, file: `${FOLDER}/aks.yaml`, provider: 'aks' }),
     ])
     const local = screen.getByRole('tree', { name: 'Local kubeconfigs' })
     const kubeItem = within(local).getByRole('treeitem', { name: 'config' })
@@ -195,12 +195,61 @@ describe('ClusterTree', () => {
     expect(cloud.querySelector('[title="Cloud account discovery arrives in Phase 2"]')).not.toBeNull()
   })
 
-  it('long ARN is middle-truncated with full title', async () => {
+  it('an EKS ARN shows as its cluster name with region and account, full name on hover', async () => {
     const arn = 'arn:aws:eks:ap-south-1:123456789012:cluster/prod-uat'
-    await setup([info(arn, 'ready', {}, { provider: 'eks' })])
-    const label = screen.getByText('arn:aws:eks:ap-south-1:…/cluster/prod-uat')
+    await setup([info(arn, 'disconnected', {}, { provider: 'eks' })])
+    const label = screen.getByText('prod-uat')
     expect(label).toHaveAttribute('title', arn)
+    expect(screen.getByText('ap-south-1 · 123456789012')).toBeInTheDocument()
     expect(screen.queryByText(arn)).toBeNull()
+  })
+
+  it('live clusters move to a Connected group; failures say why on the row', async () => {
+    const { t, store } = await setup([info('alpha', 'disconnected'), info('beta', 'disconnected'), info('gamma', 'disconnected')])
+    expect(screen.queryByRole('treeitem', { name: /^Connected/ })).toBeNull()
+    await userEvent.click(screen.getByTestId('cluster-beta'))
+    const connected = screen.getByRole('treeitem', { name: /^Connected/ })
+    expect(within(connected).getByTestId('cluster-beta')).toBeInTheDocument()
+    // Each cluster appears once: no longer under its source.
+    expect(screen.getAllByTestId('cluster-beta')).toHaveLength(1)
+    act(() => t.emit({ type: 'cluster-state', cluster: info('beta', 'auth_expired', {}, { message: 'token expired' }) }))
+    expect(await within(connected).findByText('Auth expired')).toHaveAttribute('title', 'token expired')
+    // A failed cluster offers Reconnect on its row.
+    await userEvent.click(within(connected).getByRole('button', { name: 'Reconnect beta' }))
+    expect(t.calls.filter((c) => c[0] === 'ConnectCluster' && c[1] === 'beta')).toHaveLength(2)
+    expect(store.getState().liveClusters).toContain('beta')
+  })
+
+  it('sorts by name and hides unreachable clusters on request', async () => {
+    await setup([info('zeta', 'disconnected'), info('alpha', 'unreachable'), info('mid', 'disconnected')])
+    const order = () => screen.getAllByRole('treeitem', { name: /^(zeta|alpha|mid) / }).map((el) => el.dataset.testid)
+    expect(order()).toEqual(['cluster-zeta', 'cluster-alpha', 'cluster-mid'])
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort clusters' }), 'name')
+    expect(order()).toEqual(['cluster-alpha', 'cluster-mid', 'cluster-zeta'])
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Hide unreachable' }))
+    expect(order()).toEqual(['cluster-mid', 'cluster-zeta'])
+  })
+
+  it('right-click opens cluster actions: tags, pin, copy, disconnect', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const { t } = await setup([info('alpha', 'disconnected')], { SetClusterTags: async () => {}, DisconnectCluster: async () => {} })
+    fireEvent.contextMenu(screen.getByText('alpha'))
+    const menu = await screen.findByRole('menu')
+    await userEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Production' }))
+    expect(t.calls).toContainEqual(['SetClusterTags', 'alpha', { production: true, readOnly: false }])
+
+    fireEvent.contextMenu(screen.getByText('alpha'))
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Copy context name' }))
+    expect(writeText).toHaveBeenCalledWith('alpha')
+
+    fireEvent.contextMenu(screen.getByText('alpha'))
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Connect' }))
+    expect(t.calls).toContainEqual(['ConnectCluster', 'alpha'])
+    fireEvent.contextMenu(screen.getByText('alpha'))
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Disconnect' }))
+    expect(t.calls).toContainEqual(['DisconnectCluster', 'alpha'])
+    Reflect.deleteProperty(navigator, 'clipboard')
   })
 
   it('expanding a cluster makes it live and renders its navigation slot; collapsing keeps it live', async () => {
@@ -255,8 +304,10 @@ describe('ClusterTree', () => {
     expect(t.calls).toContainEqual(['ConnectCluster', 'a1'])
     fireEvent.keyDown(item(/^a1 /), { key: 'ArrowLeft' })
     expect(item(/^a1 /)).toHaveAttribute('aria-expanded', 'false')
+    // a1 is live now, so its parent is the Connected group.
     fireEvent.keyDown(item(/^a1 /), { key: 'ArrowLeft' })
-    expect(src).toHaveFocus()
+    expect(item('Connected')).toHaveFocus()
+    act(() => src.focus())
 
     // ← on an expanded source collapses it; its clusters leave the tab order.
     fireEvent.keyDown(src, { key: 'ArrowLeft' })
@@ -272,11 +323,11 @@ describe('ClusterTree', () => {
     fireEvent.keyDown(src, { key: 'End' })
     expect(item(/^b1 /)).toHaveFocus()
     fireEvent.keyDown(item(/^b1 /), { key: 'Home' })
-    expect(src).toHaveFocus()
+    // The Connected group (holding a1) comes first.
+    expect(item('Connected')).toHaveFocus()
 
     // Enter on a cluster activates it (connect + focus).
-    fireEvent.keyDown(src, { key: 'ArrowDown' })
-    fireEvent.keyDown(item(/^a1 /), { key: 'ArrowDown' })
+    act(() => item(/^a2 /).focus())
     await act(async () => {
       fireEvent.keyDown(item(/^a2 /), { key: 'Enter' })
     })

@@ -63,6 +63,8 @@ export interface ClusterStoreState {
   /** Replace the hotbar and persist it; rolls back if SetHotbar fails. */
   setHotbar(ids: string[]): Promise<void>
   pin(id: string): Promise<void>
+  /** Persist a cluster's guard tags (SetClusterTags). */
+  setTags(id: string, tags: ClusterInfo['tags']): Promise<void>
   unpin(id: string): Promise<void>
 }
 
@@ -281,6 +283,11 @@ export function createClusterStore(transport: Transport): ClusterStore {
       unpin(id) {
         const h = get().hotbar
         return h.includes(id) ? get().setHotbar(h.filter((x) => x !== id)) : Promise.resolve()
+      },
+
+      async setTags(id, tags) {
+        // The backend persists them and emits cluster-state, which updates the row.
+        await transport.call('SetClusterTags', id, tags)
       },
     }
   })

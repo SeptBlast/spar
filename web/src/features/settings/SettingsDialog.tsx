@@ -3,7 +3,14 @@ import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useClusterStore, useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FONT_SCALE_MAX, FONT_SCALE_MIN, THEMES, useTheme } from '@/features/theme/theme'
 import { toSparError } from '@/transport/transport'
@@ -13,7 +20,17 @@ import { KubeconfigEditor } from './KubeconfigEditor'
 
 const NO_TAGS: ClusterTags = { production: false, readOnly: false }
 
-function NumberField({ label, value, onChange, hint }: { label: string; value: number; onChange(v: number): void; hint: string }) {
+function NumberField({
+  label,
+  value,
+  onChange,
+  hint,
+}: {
+  label: string
+  value: number
+  onChange(v: number): void
+  hint: string
+}) {
   const hintId = useId()
   return (
     <div className="grid gap-1">
@@ -45,7 +62,16 @@ function Section({ children }: { children: ReactNode }) {
  * kept with the workspace; everything else is saved with SaveSettings,
  * which validates and applies it live.
  */
-export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
+export function SettingsDialog({
+  open,
+  onOpenChange,
+  initialFile,
+}: {
+  open: boolean
+  onOpenChange(open: boolean): void
+  /** Open on the Kubeconfig files tab with this file in the editor. */
+  initialFile?: string
+}) {
   const t = useTransport()
   const clusters = useClusterStore()
   const infos = useStore(clusters, (s) => s.clusters)
@@ -54,7 +80,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   const [settings, setSettings] = useState<Settings | null>(null)
   const [sourcesText, setSourcesText] = useState('')
   const [files, setFiles] = useState<string[]>([])
-  const [file, setFile] = useState<string | null>(null)
+  const [file, setFile] = useState<string | null>(initialFile ?? null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -128,7 +154,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         {!settings ? (
           <p className="text-xs text-muted-foreground">{error ?? 'Loading settings…'}</p>
         ) : (
-          <Tabs defaultValue="general" className="min-h-0 flex-1">
+          <Tabs defaultValue={initialFile ? 'files' : 'general'} className="min-h-0 flex-1">
             <TabsList>
               <TabsTrigger value="general">General</TabsTrigger>
               <TabsTrigger value="sources">Kubeconfig sources</TabsTrigger>
@@ -144,7 +170,12 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   <div className="flex gap-3">
                     {THEMES.map((x) => (
                       <label key={x} className="inline-flex items-center gap-1">
-                        <input type="radio" name="theme" checked={theme === x} onChange={() => useTheme.getState().setTheme(x)} />
+                        <input
+                          type="radio"
+                          name="theme"
+                          checked={theme === x}
+                          onChange={() => useTheme.getState().setTheme(x)}
+                        />
                         {x[0].toUpperCase() + x.slice(1)}
                       </label>
                     ))}
@@ -174,7 +205,12 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     >
                       A+
                     </Button>
-                    <Button variant="ghost" size="sm" disabled={fontScale === 1} onClick={() => useTheme.getState().zoom(0)}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={fontScale === 1}
+                      onClick={() => useTheme.getState().zoom(0)}
+                    >
                       Reset
                     </Button>
                   </div>
@@ -266,13 +302,21 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
             <TabsContent value="hotbar">
               <Section>
-                {settings.hotbar.length === 0 && <p className="text-muted-foreground">Nothing pinned. Pin clusters from the catalog.</p>}
+                {settings.hotbar.length === 0 && (
+                  <p className="text-muted-foreground">Nothing pinned. Pin clusters from the catalog.</p>
+                )}
                 <ol className="grid gap-1">
                   {settings.hotbar.map((id, i) => (
                     <li key={id} className="flex items-center gap-1">
                       <span className="w-5 text-muted-foreground">{i + 1}</span>
                       <span className="min-w-0 flex-1 truncate">{nameOf(id)}</span>
-                      <Button size="icon-xs" variant="ghost" aria-label={`Move ${nameOf(id)} up`} disabled={i === 0} onClick={() => moveHotbar(i, -1)}>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={`Move ${nameOf(id)} up`}
+                        disabled={i === 0}
+                        onClick={() => moveHotbar(i, -1)}
+                      >
                         <ArrowUp />
                       </Button>
                       <Button
@@ -299,7 +343,10 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             </TabsContent>
 
             <TabsContent value="files" className="flex min-h-0 gap-3">
-              <ul aria-label="Kubeconfig files" className="grid w-56 shrink-0 content-start gap-0.5 overflow-auto text-xs">
+              <ul
+                aria-label="Kubeconfig files"
+                className="grid w-56 shrink-0 content-start gap-0.5 overflow-auto text-xs"
+              >
                 {files.length === 0 && <li className="text-muted-foreground">No kubeconfig files found.</li>}
                 {files.map((f) => (
                   <li key={f}>
@@ -318,7 +365,9 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               {file ? (
                 <KubeconfigEditor key={file} path={file} />
               ) : (
-                <p className="text-xs text-muted-foreground">Pick a file to edit. Saves are validated and keep a .bak copy.</p>
+                <p className="text-xs text-muted-foreground">
+                  Pick a file to edit. Saves are validated and keep a .bak copy.
+                </p>
               )}
             </TabsContent>
           </Tabs>
