@@ -4,7 +4,7 @@
 
 **A modern Kubernetes IDE.** Everything you use Lens for, built from scratch: a fast Go backend, a keyboard-first React UI, built-in AI diagnosis with no paywall, and one codebase that runs as a desktop app or as a shared team server.
 
-> **Status:** Phase 1 (core desktop) is in progress on `feat/phase-1-core` at `e7bc50e`: 28 of 33 plan tasks done (1-21, 24, 25, 27-31 and 28b); Task 21 (logs and terminal dock) awaits its review and live check. Working today: the Go backend, the Wails desktop shell, the catalog tree and hotbar, per-cluster navigation, live tables for any resource, the Pod table with container status and metrics-server usage, rich Pod detail, GPU-first node display and cluster GPU inventory, detail panel YAML editing with conflict handling, and the bottom dock with log viewer and shells. Still to build: resizable panes (32), command palette and persistence (22), settings (33), split panes and compare (26), e2e and CI (23). See the [build log](docs/progress/phase-1.md), the [HLD](docs/architecture/HLD.md) and the [design spec](docs/superpowers/specs/2026-10-19-spar-design.md).
+> **Status:** Phase 1 (core desktop) is code-complete on `main`: all 33 plan tasks are done. Working today: the Go backend, the Wails desktop shell, the catalog tree and hotbar, per-cluster navigation, live tables for any resource, the Pod table with container status and metrics-server usage, rich Pod detail, GPU-first node display and cluster GPU inventory, YAML editing with conflict handling, the logs and shell dock, resizable panels, the ⌘K palette and keyboard map, saved layout, themes and text size, in-app settings and safe kubeconfig editing, split panes with cross-cluster compare and diff, and kind e2e tests with CI. Remaining: the final whole-branch review and the acceptance walkthrough against real clusters. See the [build log](docs/progress/phase-1.md), the [HLD](docs/architecture/HLD.md) and the [design spec](docs/superpowers/specs/2026-10-19-spar-design.md).
 
 ---
 
@@ -42,9 +42,9 @@ Phases follow spec §11. ✅ = working on the branch, 🚧 = in progress, the re
    - ✅ Production and read-only cluster tags enforced in the backend; audit log of every mutation and shell.
    - **GPU-first:** ✅ accelerator family and product on Node rows, GPU columns, GPU inventory API, accelerator icon and family filter chips, Resources cards, cluster GPU overview.
    - ✅ Logs and shell dock (log viewer with search and download, xterm.js shells).
-   - 🚧 ⌘K palette, keyboard map, persistence, Light/Dark/System themes, debug panel.
-   - Resizable columns, detail panel and dock; in-app settings and safe kubeconfig editing (validated, `.bak` kept).
-   - **Multiple live contexts:** ✅ several clusters live at once; planned: up to 4 split panes, compare merged or side by side, cross-cluster YAML diff.
+   - ✅ ⌘K palette, keyboard map, saved layout, Light/Dark/System themes, text size, debug panel.
+   - ✅ Resizable columns, detail panel and dock; in-app settings and safe kubeconfig editing (validated, `.bak` kept).
+   - **Multiple live contexts:** ✅ several clusters live at once, up to 4 split panes, compare merged or side by side, cross-cluster YAML diff.
 2. **Ops:** multi-pod logs, port-forward with auto-reconnect, scale/rollout/CronJob actions, cordon/drain with an eviction preview, node shell, debug containers, Helm releases (values diff, rollback, install), **cloud account discovery** (AKS/EKS/GKE with your own credentials), **GitOps** (Argo CD and Flux views with guarded actions), **Security Center** (built-in posture checks, Trivy Operator reports).
 3. **Metrics:** Prometheus / Mimir (with tenant header), NVIDIA DCGM GPU metrics, pod/container/node charts, Cost view. Basic metrics-server usage already ships in Phase 1.
 4. **AI:** Diagnose, Explain, Ask (read-only agent over your clusters), suggested fixes as reviewable diffs. Supports Claude, any OpenAI-compatible endpoint and Ollama. Secrets are redacted, with an AI policy per cluster.
@@ -124,14 +124,16 @@ Planned keys, not read yet: per-cluster `aiPolicy` (`off | local-only | any`) an
 ### Prerequisites
 
 - **Go 1.27** (see `go.mod`).
-- **Node 26** with npm (the web app uses `npm ci`).
+- **Node 26** and npm (the web app uses `npm ci`).
 - **Wails CLI v2.17.0:**
   ```sh
   go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.0
   ```
   The Makefile finds `wails` on `PATH`, else in `$(go env GOPATH)/bin`.
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
-- For `make lint`: `golangci-lint`.
+- **Linux:** `sudo apt-get install libgtk-3-dev libwebkit2gtk-4.1-dev`, and build with `-tags webkit2_41`.
+- `golangci-lint` for `make lint`.
+- For end-to-end tests: Docker (or Colima), [kind](https://kind.sigs.k8s.io/), `kubectl`, and Playwright's Chromium (`npx --prefix web playwright install chromium`).
 
 ### Commands
 
@@ -142,11 +144,33 @@ Planned keys, not read yet: per-cluster `aiPolicy` (`off | local-only | any`) an
 | `make test` | Go unit tests: `go test ./internal/...`. |
 | `make lint` | `golangci-lint run ./...`. |
 | `make test-envtest` | Integration tests against a real kube-apiserver and etcd (envtest, Kubernetes 1.37; assets fetched by a pinned `setup-envtest`). |
-| `make perf` | The 10k-pod benchmark (envtest, tags `envtest perf`): cold and warm snapshot time and heap. |
-| `npm --prefix web test` | Frontend unit tests (Vitest + Testing Library). |
+| `make perf` | 10k-pod benchmark (envtest, tags `envtest perf`): cold and warm snapshot time and heap. |
+| `make test-e2e` | Go end-to-end tests against kind: log following, exec, bash to sh fallback. |
+| `npm --prefix web test` | Frontend unit tests (Vitest and Testing Library). |
+| `npx --prefix web playwright test` | UI smoke test of the real app through `wails dev` against kind. |
 | `make web` | Builds only the frontend into `web/dist`. |
 
-`SPAR_HOME=/some/dir` points Spar at a scratch config and audit log, which is handy for `make dev` against a test kubeconfig (`KUBECONFIG=...`).
+`SPAR_HOME=/some/dir` points Spar at a scratch config and audit log, which is handy for `make dev` against a test kubeconfig.
+
+### End-to-end tests
+
+```sh
+kind create cluster --config test/e2e/kind.yaml   # cluster "spar-e2e", context kind-spar-e2e
+make test-e2e
+(cd web && npx playwright test)                    # starts wails dev with only the kind cluster
+kind delete cluster --name spar-e2e
+```
+
+`kind create cluster` switches your kubectl current-context to `kind-spar-e2e`; switch back with `kubectl config use-context <yours>`. The Playwright run uses a temporary `SPAR_HOME` whose only kubeconfig source is the kind cluster, so it never sees your other clusters or `~/.spar`.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+
+- **go:** `make lint`, `make test`, `make test-envtest`.
+- **web:** `npm ci`, `npm test`, `npm run build`.
+- **e2e:** a kind cluster, `make test-e2e`, then the Playwright smoke test under `xvfb` on Linux.
+- **build:** `wails build` on macOS, with the app uploaded as an artifact.
 
 ### Live measurements (read-only)
 
@@ -160,7 +184,7 @@ It only issues GET, LIST and WATCH requests, plus the SelfSubjectAccessReviews t
 
 ### Preview app (local only)
 
-`.superpowers/refresh-preview.sh` rebuilds a "Spar Preview" app from the latest pushed `feat/phase-1-core` in a separate worktree (`../spar-preview`), copies it to `~/Applications/Spar Preview.app` and opens it. It is a local maintainer script: `.superpowers/` is gitignored, so the script is not in the repository.
+`.superpowers/refresh-preview.sh` rebuilds a separate "Spar Preview" app from a pushed branch in a separate worktree (`../spar-preview`), copies it to `~/Applications/Spar Preview.app` and opens it. It is a local maintainer script: `.superpowers/` is gitignored, so the script is not in the repository.
 
 ## License
 

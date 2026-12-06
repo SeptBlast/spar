@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	utilexec "k8s.io/client-go/util/exec"
 
 	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/event"
 )
 
 type fakeExec struct {
@@ -308,5 +310,67 @@ func TestExecNotFoundNotRetried(t *testing.T) {
 	}
 	if ae := apierr.As(err); ae.Code != apierr.NotFound {
 		t.Fatalf("code=%v", ae.Code)
+	}
+}
+
+// Input sent before the exec stream starts (the UI types right after
+// OpenExec returns) is kept in order, and input given to a bash attempt
+// that turns out missing is replayed into the /bin/sh fallback.
+func TestExecEarlyInputSurvivesStartAndFallback(t *testing.T) {
+	r := NewRegistry(func(event.Event) {})
+	t.Cleanup(func() { r.CloseAll() })
+	release := make(chan struct{})
+	got := make(chan string, 1)
+	var attempts atomic.Int32
+	opts := fakeFactory(func(ctx context.Context, u *url.URL, o remotecommand.StreamOptions) error {
+		if attempts.Add(1) == 1 {
+			<-release // input arrives while bash is "starting"
+			return errors.New(`exec: "/bin/bash": no such file or directory`)
+		}
+		buf := make([]byte, len("ab\ncd\n"))
+		if _, err := io.ReadFull(o.Stdin, buf); err != nil {
+			return err
+		}
+		got <- u.Query().Get("command") + ":" + string(buf)
+		return nil
+	})
+	gate := make(chan struct{})
+	var gateOnce, releaseOnce sync.Once
+	openGate := func() { gateOnce.Do(func() { close(gate) }) }
+	openRelease := func() { releaseOnce.Do(func() { close(release) }) }
+	// Runs before CloseAll (LIFO), so a failed assertion cannot hang it.
+	t.Cleanup(func() { openGate(); openRelease() })
+	id := r.Start(context.Background(), "exec", func(ctx context.Context, s *Session) error {
+		<-gate // the handler is not installed yet
+		return ExecWith(ctx, &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, s, func([]byte) {}, opts)
+	})
+	if err := r.Input(id, []byte("ab\n")); err != nil {
+		t.Fatalf("early input refused: %v", err)
+	}
+	openGate()
+	waitFor(t, func() bool { return attempts.Load() == 1 })
+	if err := r.Input(id, []byte("cd\n")); err != nil {
+		t.Fatal(err)
+	}
+	openRelease()
+	select {
+	case s := <-got:
+		if s != "/bin/sh:ab\ncd\n" {
+			t.Fatalf("fallback got %q", s)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("fallback never received the input")
+	}
+}
+
+func TestLogsSessionsRefuseInput(t *testing.T) {
+	r := NewRegistry(func(event.Event) {})
+	t.Cleanup(func() { r.CloseAll() })
+	id := r.Start(context.Background(), "logs", func(ctx context.Context, _ *Session) error {
+		<-ctx.Done()
+		return nil
+	})
+	if ae := apierr.As(r.Input(id, []byte("x"))); ae == nil || ae.Code != apierr.Invalid {
+		t.Fatalf("logs input: %v", ae)
 	}
 }

@@ -2,17 +2,17 @@
 
 - Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-12-06 (Task 26 done; PRs #1-#4 merged)
+- Last updated: 2026-12-06 (Task 23 done; PRs #1-#5 merged)
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: Tasks 1-22, 24-33 and 28b are done (32 of 33 plan tasks). PRs #1 (up to Task 21), #2 (Task 32), #3 (Task 22) and #4 (Task 33, logo) are merged into `main`; Task 26 is on `feat/phase-1-panes`. Task 21 still needs its independent review and live check. Draft PR: https://github.com/SeptBlast/spar/pull/1
+Progress: all 33 plan tasks and 28b are done. PRs #1 (up to Task 21), #2 (Task 32), #3 (Task 22), #4 (Task 33, logo) and #5 (Task 26) are merged into `main`; Task 23 is on `feat/phase-1-e2e`. Remaining: the final whole-branch review and the Phase 1 acceptance walkthrough. Task 21 still needs its independent review and live check. Draft PR: https://github.com/SeptBlast/spar/pull/1
 
 > **RESUMED 2026-12-05.** Development was paused on 2026-10-21 at 11:23 IST and resumed on 2026-12-05 in a new session.
 >
 > - The original Task 21 implementer agent could not be resumed, so the main agent finished Task 21 from `task-21-report.md` and committed `e7bc50e` (`feat(ui): dock with log viewer and terminal`). 273 web tests pass, the web build succeeds, `make lint` reports 0 issues and `go test ./internal/...` passes.
 > - **Task 21 still needs:** the independent review (no reviewer agent was available in that session), the live check (follow a busy pod's logs; open a shell, run `top`, resize the window), and a manual check that the Blob download works in the Wails WKWebView.
-> - **What remains of Phase 1:** Task 32 (resizable columns, detail panel, dock), Task 22 (command palette, keyboard, persistence, theme, debug panel), Task 33 (settings and in-app kubeconfig editing), Task 26 (multiple live contexts), Task 23 (kind e2e, Playwright smoke, CI, developer docs), then the final whole-branch review. Planned order: 23.
+> - **What remains of Phase 1:** Task 32 (resizable columns, detail panel, dock), Task 22 (command palette, keyboard, persistence, theme, debug panel), Task 33 (settings and in-app kubeconfig editing), Task 26 (multiple live contexts), Task 23 (kind e2e, Playwright smoke, CI, developer docs), then the final whole-branch review. Remaining: the final review and the acceptance walkthrough.
 > - **Draft PR:** https://github.com/SeptBlast/spar/pull/1 (`feat/phase-1-core` into `main`). Merge only after the final review and the owner's approval.
 > - **Preview app:** `~/Applications/Spar Preview.app`, built from the detached worktree `~/open-source-project/spar-preview` at origin `feat/phase-1-core`. Refresh with `.superpowers/refresh-preview.sh`.
 
@@ -42,10 +42,10 @@ Progress: Tasks 1-22, 24-33 and 28b are done (32 of 33 plan tasks). PRs #1 (up t
 | 20 | Detail panel, YAML editor with conflict handling, guarded delete | done | 2abb706 | clean (approved; minors carried to Task 31) |
 | 21 | Bottom dock: logs and terminal | done (review and live check pending) | e7bc50e | not yet reviewed |
 | 22 | Command palette, keyboard, persistence, theme, debug panel | done (review pending) | PR #3 (merged) | not yet reviewed |
-| 23 | kind e2e, Playwright smoke, CI, developer docs | not started | - | - |
+| 23 | kind e2e, Playwright smoke, CI, developer docs | done (review pending) | branch `feat/phase-1-e2e` | not yet reviewed |
 | 24 | Accelerator model, GPU columns, resource summaries (backend) | done | daa1c69, b5a2621, 97e9524 | 2 fix rounds (MIG units; untrusted family labels; paged pod list; whole-token product matching; scheduler sidecar rule) |
 | 25 | GPU-first UI (icon, resources card, cluster overview) | done | 82a905f, 0fc5849 | 1 fix round (pod totals single-sourced in backend PodResources incl. sidecars, overhead and unbounded limits; MIG labelling; stale summary cache) |
-| 26 | Multiple live contexts (split panes, compare, cross-cluster diff) | done (review pending) | branch `feat/phase-1-panes` | not yet reviewed |
+| 26 | Multiple live contexts (split panes, compare, cross-cluster diff) | done (review pending) | PR #5 (merged) | not yet reviewed |
 | 27 | Cold-sync performance on real clusters | done | a0efbdb | clean. Root cause: WatchList initial sync is uncompressed (48 MB vs 6 MB gzip LIST). prod-01 cold pods 24.6s → 4.3s |
 | 28 | Cluster catalog tree and hotbar | done | 2342fdf, 4b046e8 | 1 fix round (Critical: background retry re-ran SSO credential plugins; implicit connects removed; ⌥⌘1–9 hotbar; keyboard-accessible tree) |
 | 29 | Per-cluster navigation tree (incl. Applications, Device Resources) | done | 6ff8d0b, 825d04d | 1 fix round (panes follow explicit activations only; incremental Applications grouping; discovery retry) |
@@ -422,6 +422,13 @@ Grouped by task. **Fixed** means a later task's brief, findings or report resolv
 - Task 25 carry-overs (`usePodResources` flash, `syncSummaryCache` scope, `cache.Peek` conn check) are still open. **Open.**
 - No independent review; no keyboard-only walkthrough or informer-drop check in the desktop app (acceptance criterion 7). **Open.**
 
+**Task 23**
+- Bug found by the kind e2e and fixed: shell input sent right after `OpenExec` returned (before the exec stream had started) was refused with "session does not accept input", so a first keystroke typed quickly was lost. Exec sessions now buffer early input (up to 64 KiB) and replay input sent before any output into the `/bin/sh` fallback when bash is missing. Input goes through a per-attempt queue so `SessionInput` never blocks on the pipe. Regression test in `internal/ops`. **Fixed.**
+- Go e2e on kind (`test/e2e`, tag `e2e`): logs follow in order, exec echo and clean close, bash to sh fallback. All pass locally (kind, Colima). **Done.**
+- Playwright smoke (`web/e2e`) drives the real app through `wails dev` with an isolated `SPAR_HOME` whose only source is the kind cluster: connect, Pods via ⌘K, details tabs, YAML, Logs streaming, Nodes and back. Passes locally. **Done.**
+- CI (`.github/workflows/ci.yml`): go (lint, race tests, envtest), web, e2e (kind, Go e2e, Playwright under xvfb), build on macOS only (Ubuntu and Windows builds dropped at the owner's request). First GitHub run after a stuck-Actions fix (toggling the repo's Actions setting). **Done.**
+- The Phase 1 acceptance walkthrough (spec §11.1) against real clusters is not done. **Open.**
+
 **Task 26**
 - Splits live in the existing `Workspace` (no separate `SplitWorkspace`/`PaneHeader` files): up to 4 panes in one direction (side by side or stacked, the last split's direction), resizable to at least 360 px; each pane header keeps its own cluster, health, production accent and read-only tag, plus a close button. **Decision.**
 - Merged compare: `startCompare` probes one multi-cluster `Subscribe`; on success the pane gets `compareClusters` (with a Cluster column and a "Comparing N clusters" bar); on `invalid` it opens linked panes side by side (max 4). Linked panes share type, namespaces and search. **Decision.**
@@ -468,7 +475,7 @@ make test            # go test ./internal/...
 make lint            # golangci-lint run ./...
 make test-envtest    # integration suite against a real kube-apiserver
 make perf            # 10k-pod snapshot benchmark
-npm --prefix web ci && npm --prefix web test      # UI tests (305 at Task 26)
+npm --prefix web ci && npm --prefix web test      # UI tests (305 at Task 23)
 make dev             # Wails dev app with hot reload (use a scratch kubeconfig; it shows every context it finds)
 make build           # cmd/spar/build/bin/Spar.app
 ```
@@ -481,4 +488,4 @@ make build           # cmd/spar/build/bin/Spar.app
 2. Read the ledger `.superpowers/sdd/2026-10-20-phase-1-core-desktop/progress.md` (the last entry is the Task 21 DONE line).
 3. Review Task 21 (`ecc529d..e7bc50e`) and do its live check before starting Task 32. Carry the Task 25 deferred items (see section 7) into Task 22.
 4. The loop for each task: implementer writes tests first, then code; an independent reviewer checks the commit range; Critical and Important findings go to a fix round with a re-review; minors go into the ledger. Then update the build log, HLD and README, push, and refresh the preview.
-5. Continue in order: 23, then the final whole-branch review. Merge draft PR #1 only after that review and the owner's approval.
+5. Remaining: then the final whole-branch review. Merge draft PR #1 only after that review and the owner's approval.

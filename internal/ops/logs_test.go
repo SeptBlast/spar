@@ -71,19 +71,25 @@ func TestLogsFlushOnInterval(t *testing.T) {
 	if _, err := pw.Write([]byte("a\nb\nc\n")); err != nil {
 		t.Fatal(err)
 	}
+	// Far below MaxBatch: only the interval can flush these lines. The reader
+	// may not have queued all three when the clock first steps, so the lines
+	// can arrive over several interval flushes; they must arrive in order.
+	joined := func() string {
+		var all []string
+		for _, batch := range sink.snapshot() {
+			all = append(all, batch...)
+		}
+		return strings.Join(all, ",")
+	}
 	deadline := time.Now().Add(5 * time.Second)
-	for len(sink.snapshot()) == 0 {
+	for joined() != "a,b,c" {
 		if time.Now().After(deadline) {
-			t.Fatal("no batch flushed on interval")
+			t.Fatalf("lines not flushed on interval: got %v", sink.snapshot())
 		}
 		if fc.HasWaiters() {
 			fc.Step(50 * time.Millisecond)
 		}
 		time.Sleep(time.Millisecond)
-	}
-	b := sink.snapshot()
-	if len(b) != 1 || strings.Join(b[0], ",") != "a,b,c" {
-		t.Fatalf("got %v", b)
 	}
 	_ = pw.Close()
 	if err := <-done; err != nil {
