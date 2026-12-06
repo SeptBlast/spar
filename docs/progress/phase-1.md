@@ -426,7 +426,7 @@ Grouped by task. **Fixed** means a later task's brief, findings or report resolv
 - Bug found by the kind e2e and fixed: shell input sent right after `OpenExec` returned (before the exec stream had started) was refused with "session does not accept input", so a first keystroke typed quickly was lost. Exec sessions now buffer early input (up to 64 KiB) and replay input sent before any output into the `/bin/sh` fallback when bash is missing. Input goes through a per-attempt queue so `SessionInput` never blocks on the pipe. Regression test in `internal/ops`. **Fixed.**
 - Go e2e on kind (`test/e2e`, tag `e2e`): logs follow in order, exec echo and clean close, bash to sh fallback. All pass locally (kind, Colima). **Done.**
 - Playwright smoke (`web/e2e`) drives the real app through `wails dev` with an isolated `SPAR_HOME` whose only source is the kind cluster: connect, Pods via ⌘K, details tabs, YAML, Logs streaming, Nodes and back. Passes locally. **Done.**
-- CI (`.github/workflows/ci.yml`): go (lint, race tests, envtest), web, e2e (kind, Go e2e, Playwright under xvfb), build matrix (macOS, Ubuntu with `webkit2_41`; Windows dropped at the owner's request). First GitHub run after a stuck-Actions fix (toggling the repo's Actions setting). **Done.**
+- CI (`.github/workflows/ci.yml`): go (lint, race tests, envtest), web, e2e (kind, Go e2e, Playwright under xvfb), build on macOS only (Ubuntu and Windows builds dropped at the owner's request). First GitHub run after a stuck-Actions fix (toggling the repo's Actions setting). **Done.**
 - The Phase 1 acceptance walkthrough (spec §11.1) against real clusters is not done. **Open.**
 
 **Task 26**

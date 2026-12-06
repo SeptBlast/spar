@@ -170,7 +170,7 @@ kind delete cluster --name spar-e2e
 - **go:** `make lint`, `make test`, `make test-envtest`.
 - **web:** `npm ci`, `npm test`, `npm run build`.
 - **e2e:** a kind cluster, `make test-e2e`, then the Playwright smoke test under `xvfb` on Linux.
-- **build:** `wails build` on macOS and Ubuntu (`-tags webkit2_41`), with the app uploaded as an artifact.
+- **build:** `wails build` on macOS, with the app uploaded as an artifact.
 
 ### Live measurements (read-only)
 
