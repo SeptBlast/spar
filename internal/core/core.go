@@ -77,6 +77,10 @@ type Core struct {
 	typesMu sync.Mutex
 	types   map[string]*clusterTypes
 
+	// saveMu serialises SaveSettings so its read of the previous config,
+	// the persisted write and SetSources apply as one step.
+	saveMu sync.Mutex
+
 	// metricsMu (a leaf) guards metricsAPI, the per-connection
 	// metrics.k8s.io discovery result.
 	metricsMu  sync.Mutex

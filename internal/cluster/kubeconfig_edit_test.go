@@ -1,8 +1,10 @@
 package cluster
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,4 +152,33 @@ func TestSetSourcesReloadsAndRewatches(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	appendContext(t, b, "c")
 	require.Eventually(t, func() bool { return len(m.List()) == 2 }, 2*time.Second, 25*time.Millisecond)
+}
+
+// Concurrent edits to one file must not drop each other's changes.
+func TestConcurrentKubeconfigEditsKeepEveryChange(t *testing.T) {
+	p := writeKubeconfig(t, "c0", "https://127.0.0.1:1", tokenUser)
+	const n = 8
+	for i := 1; i < n; i++ {
+		appendContext(t, p, fmt.Sprintf("c%d", i))
+	}
+	m := NewManager(&config.Config{}, []string{p}, nil, ManagerOptions{})
+	t.Cleanup(m.Close)
+
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			assert.NoError(t, m.SetContextNamespace(p, fmt.Sprintf("c%d", i), fmt.Sprintf("ns%d", i)))
+		}(i)
+	}
+	wg.Wait()
+
+	b, err := os.ReadFile(p)
+	require.NoError(t, err)
+	c, err := clientcmd.Load(b)
+	require.NoError(t, err)
+	for i := 0; i < n; i++ {
+		assert.Equal(t, fmt.Sprintf("ns%d", i), c.Contexts[fmt.Sprintf("c%d", i)].Namespace)
+	}
 }

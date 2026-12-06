@@ -51,12 +51,10 @@ export interface ClusterStoreState {
    * Task 26 binds ⌘-click to it.
    */
   connect(id: string, opts?: { focus?: boolean }): Promise<void>
-  /** Remove from the live set (Task 26 ⌘-click toggle off). */
-  dropLive(id: string): void
   /**
    * End the cluster's connection (DisconnectCluster): it leaves the live
    * set and collapses, its tables and informers stop, nothing reconnects
-   * until the user connects again. Panes keep showing it, disconnected.
+   * until the user connects again. Panes showing it let it go (disconnection).
    */
   disconnect(id: string): Promise<void>
   focus(id: string | null): void
@@ -226,13 +224,6 @@ export function createClusterStore(transport: Transport): ClusterStore {
         } catch (e) {
           set((s) => ({ connectErrors: { ...s.connectErrors, [id]: toSparError(e) } }))
         }
-      },
-
-      dropLive(id) {
-        set((s) => ({
-          liveClusters: s.liveClusters.filter((x) => x !== id),
-          focusedCluster: s.focusedCluster === id ? null : s.focusedCluster,
-        }))
       },
 
       async disconnect(id) {

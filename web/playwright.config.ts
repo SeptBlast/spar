@@ -15,7 +15,8 @@ export default defineConfig({
     command: './e2e/dev-server.sh',
     url: 'http://localhost:34115',
     timeout: 300_000,
-    reuseExistingServer: !process.env.CI,
+    // Never attach to a running `make dev`: it has the developer's real clusters.
+    reuseExistingServer: false,
     stdout: 'pipe',
     // dev-server.sh stops wails dev and its children on SIGTERM.
     gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },

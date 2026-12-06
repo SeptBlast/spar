@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react'
+import { useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import { cn } from '@/lib/utils'
 
 /** Pixels one arrow key press moves a splitter. */
@@ -50,6 +50,9 @@ export function Splitter({
   const sign = reverse ? -1 : 1
   const vertical = orientation === 'vertical'
   const current = () => value ?? measure?.() ?? min
+  // A region at its natural size has no `value`; measure it on focus so
+  // assistive tech still gets aria-valuenow.
+  const [measured, setMeasured] = useState<number>()
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
@@ -95,8 +98,9 @@ export function Splitter({
       aria-orientation={orientation}
       aria-valuemin={min}
       aria-valuemax={max}
-      aria-valuenow={value}
+      aria-valuenow={value ?? measured}
       tabIndex={0}
+      onFocus={() => value === undefined && measure && setMeasured(Math.round(measure()))}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       onDoubleClick={onDoubleClick}

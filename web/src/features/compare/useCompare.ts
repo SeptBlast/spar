@@ -32,17 +32,24 @@ export async function startCompare(
     if (toSparError(e).code !== 'invalid') throw e
   }
 
-  const s = usePanes.getState()
-  s.update(paneId, { cluster: clusters[0], gvr })
+  // Side by side needs a pane per cluster; refuse rather than show a subset.
+  const free = MAX_PANES - usePanes.getState().panes.length + 1
+  if (clusters.length > free) {
+    throw new Error(
+      `These clusters' columns differ, so each needs its own pane. Close other panes or pick at most ${free} (limit ${MAX_PANES} panes).`,
+    )
+  }
+  usePanes.getState().update(paneId, { cluster: clusters[0], gvr, compareClusters: undefined })
   const ids = [paneId]
   for (const cluster of clusters.slice(1)) {
     if (!usePanes.getState().split(ids[ids.length - 1], 'h')) break
     const id = usePanes.getState().focused
-    usePanes.getState().update(id, { cluster, gvr, namespaces })
+    usePanes.getState().update(id, { cluster, gvr, namespaces, compareClusters: undefined })
     ids.push(id)
-    if (ids.length === MAX_PANES) break
   }
-  usePanes.getState().linkFilters(`compare-${++groupSeq}`, ids)
+  // Link groups are persisted with the panes: ids must not repeat across launches.
+  usePanes.getState().linkFilters(`compare-${Date.now().toString(36)}-${++groupSeq}`, ids)
   usePanes.getState().focus(paneId)
   return { mode: 'side-by-side', paneIds: ids }
 }
+

@@ -47,8 +47,17 @@ describe('startCompare', () => {
 
   it('side-by-side never exceeds four panes', async () => {
     usePanes.getState().update('pane-1', { gvr: CRS })
-    const r = await startCompare(transport(), { paneId: 'pane-1', gvr: CRS, clusters: ['a', 'b', 'c', 'd', 'e'] })
+    const r = await startCompare(transport(), { paneId: 'pane-1', gvr: CRS, clusters: ['a', 'b', 'c', 'd'] })
     expect(usePanes.getState().panes).toHaveLength(4)
     expect(r.paneIds).toHaveLength(4)
+  })
+
+  it('side-by-side refuses more clusters than free panes instead of showing a subset', async () => {
+    usePanes.getState().update('pane-1', { gvr: CRS })
+    usePanes.getState().split('pane-1', 'h')
+    await expect(
+      startCompare(transport(), { paneId: 'pane-1', gvr: CRS, clusters: ['a', 'b', 'c', 'd'] }),
+    ).rejects.toThrow(/at most 3/)
+    expect(usePanes.getState().panes).toHaveLength(2)
   })
 })

@@ -425,7 +425,7 @@ describe('ClusterTree', () => {
         useSummaryCache.getState().set('alpha', sum)
         useSummaryCache.getState().set('beta', sum)
       })
-      act(() => store.getState().dropLive('alpha'))
+      act(() => store.setState({ liveClusters: ['beta'] }))
       expect(useSummaryCache.getState().byCluster.alpha).toBeUndefined()
       expect(useSummaryCache.getState().byCluster.beta).toBeDefined()
       act(() => t.emit({ type: 'cluster-state', cluster: info('beta', 'auth_expired') }))

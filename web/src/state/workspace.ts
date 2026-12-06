@@ -1,7 +1,7 @@
 import { useClusterListPrefs, type ClusterSort } from '@/features/catalog/listPrefs'
 import type { DockSnapshot, DockStore } from '@/features/dock/dockStore'
 import { THEMES, useTheme, type Theme } from '@/features/theme/theme'
-import { MAX_PANES, newPane, usePanes, type Pane, type PanesState } from './panes'
+import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, MAX_PANES, newPane, usePanes, type Pane, type PanesState } from './panes'
 
 export const WORKSPACE_KEY = 'spar.workspace.v1'
 const SAVE_DEBOUNCE_MS = 500
@@ -58,16 +58,22 @@ const isGVR = (v: unknown) =>
   isObj(v) && typeof v.group === 'string' && typeof v.version === 'string' && typeof v.resource === 'string'
 const isStrings = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string')
 
+const isRef = (v: unknown) =>
+  isObj(v) && typeof v.cluster === 'string' && typeof v.name === 'string' && typeof v.namespace === 'string' && isGVR(v.gvr)
+const optStr = (v: unknown) => v === undefined || typeof v === 'string'
+const optStrings = (v: unknown) => v === undefined || isStrings(v)
+
+// Every field restoreWorkspace spreads over newPane is checked: a wrong type
+// from an edited or corrupt save would otherwise crash the first render.
 function validPane(v: unknown): v is Pane {
-  if (!isObj(v) || typeof v.id !== 'string' || typeof v.cluster !== 'string' || typeof v.view !== 'string') return false
+  if (!isObj(v) || typeof v.id !== 'string' || typeof v.cluster !== 'string') return false
+  if (v.view !== 'resources' && v.view !== 'overview' && v.view !== 'applications') return false
   if (v.gvr != null && !isGVR(v.gvr)) return false
-  if (v.namespaces !== undefined && !isStrings(v.namespaces)) return false
-  if (v.compareClusters !== undefined && !isStrings(v.compareClusters)) return false
-  if (v.selection != null) {
-    const s = v.selection
-    if (!isObj(s) || typeof s.cluster !== 'string' || typeof s.name !== 'string' || typeof s.namespace !== 'string' || !isGVR(s.gvr)) return false
-  }
-  return true
+  if (v.selection != null && !isRef(v.selection)) return false
+  if (v.sort != null && !(isObj(v.sort) && typeof v.sort.column === 'string' && typeof v.sort.desc === 'boolean')) return false
+  if (![v.namespaces, v.hiddenColumns, v.shownColumns, v.compareClusters].every(optStrings)) return false
+  if (![v.labelSelector, v.search, v.gpuFilter, v.linkGroup].every(optStr)) return false
+  return v.locked === undefined || typeof v.locked === 'boolean'
 }
 
 function validDock(v: unknown): v is DockSnapshot {
@@ -75,8 +81,37 @@ function validDock(v: unknown): v is DockSnapshot {
     isObj(v) &&
     typeof v.height === 'number' &&
     Array.isArray(v.tabs) &&
-    v.tabs.every((t) => isObj(t) && typeof t.id === 'string' && (t.kind === 'logs' || t.kind === 'exec') && isObj(t.ref))
+    v.tabs.every(
+      (t) =>
+        isObj(t) &&
+        typeof t.id === 'string' &&
+        (t.kind === 'logs' || t.kind === 'exec') &&
+        typeof t.title === 'string' &&
+        typeof t.cluster === 'string' &&
+        typeof t.container === 'string' &&
+        Array.isArray(t.containers) &&
+        t.containers.every((c) => isObj(c) && typeof c.name === 'string') &&
+        isRef(t.ref),
+    )
   )
+}
+
+/** Keep only entries whose values pass `ok`. */
+function record<T>(v: unknown, ok: (x: unknown) => x is T): Record<string, T> {
+  if (!isObj(v)) return {}
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => ok(x))) as Record<string, T>
+}
+const isFiniteNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+const isStringList = (x: unknown): x is string[] => isStrings(x)
+
+function columnWidths(v: unknown): Workspace['columnWidths'] {
+  const out: Workspace['columnWidths'] = {}
+  for (const [k, cols] of Object.entries(record(v, isObj))) {
+    out[k] = Object.fromEntries(
+      Object.entries(record(cols, isFiniteNum)).map(([c, px]) => [c, Math.min(COLUMN_MAX_WIDTH, Math.max(COLUMN_MIN_WIDTH, px))]),
+    )
+  }
+  return out
 }
 
 /**
@@ -94,20 +129,21 @@ export function loadWorkspace(storage: Storage): Workspace | null {
   }
   if (!isObj(raw) || raw.v !== 1) return null
   if (!Array.isArray(raw.panes) || raw.panes.length === 0 || raw.panes.length > MAX_PANES || !raw.panes.every(validPane)) return null
+  if (new Set(raw.panes.map((p) => p.id)).size !== raw.panes.length) return null
   if (!validDock(raw.dock)) return null
   return {
     v: 1,
     panes: raw.panes,
     focused: typeof raw.focused === 'string' ? raw.focused : raw.panes[0].id,
-    navExpanded: isObj(raw.navExpanded) ? (raw.navExpanded as Workspace['navExpanded']) : {},
-    columnWidths: isObj(raw.columnWidths) ? (raw.columnWidths as Workspace['columnWidths']) : {},
+    navExpanded: record(raw.navExpanded, isStringList),
+    columnWidths: columnWidths(raw.columnWidths),
     detailWidth: typeof raw.detailWidth === 'number' ? raw.detailWidth : NaN,
     detailOpen: raw.detailOpen !== false,
     splitDir: raw.splitDir === 'v' ? 'v' : 'h',
-    paneSizes: isObj(raw.paneSizes) ? (raw.paneSizes as Workspace['paneSizes']) : {},
+    paneSizes: record(raw.paneSizes, isFiniteNum) as Workspace['paneSizes'],
     dock: raw.dock,
     theme: THEMES.includes(raw.theme as Theme) ? (raw.theme as Theme) : 'system',
-    fontScale: typeof raw.fontScale === 'number' ? raw.fontScale : 1,
+    fontScale: isFiniteNum(raw.fontScale) ? raw.fontScale : 1,
     clusterSort: raw.clusterSort === 'name' ? 'name' : 'source',
     hideUnreachable: raw.hideUnreachable === true,
   }

@@ -84,6 +84,11 @@ export function SettingsDialog({
   const [sourcesText, setSourcesText] = useState('')
   const [files, setFiles] = useState<string[]>([])
   const [file, setFile] = useState<string | null>(initialFile ?? null)
+  // Unsaved kubeconfig edits: switching file or closing asks first.
+  const [fileDirty, setFileDirty] = useState(false)
+  const [pending, setPending] = useState<(() => void) | null>(null)
+  const guard = (action: () => void) => (fileDirty ? setPending(() => action) : action())
+  const close = (o: boolean) => (o ? onOpenChange(true) : guard(() => onOpenChange(false)))
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -132,23 +137,25 @@ export function SettingsDialog({
     setSaving(true)
     try {
       await t.call('SaveSettings', next)
-      setError(null)
-      useAppSettings.getState().apply(next)
-      clusters.setState({ hotbar: next.hotbar })
-      await clusters.getState().refresh()
-      setFiles((await t.call('ListKubeconfigFiles').catch(() => [] as string[])) ?? [])
-      onOpenChange(false)
     } catch (e) {
       setError(toSparError(e).message)
-    } finally {
       setSaving(false)
+      return
     }
+    // Saved: refreshing the views is best effort and must not read as a failed save.
+    setError(null)
+    useAppSettings.getState().apply(next)
+    clusters.setState({ hotbar: next.hotbar })
+    await clusters.getState().refresh().catch(() => {})
+    setFiles((await t.call('ListKubeconfigFiles').catch(() => [] as string[])) ?? [])
+    setSaving(false)
+    close(false)
   }
 
   const nameOf = (id: string) => infos.find((c) => c.id === id)?.name ?? id
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
@@ -369,7 +376,8 @@ export function SettingsDialog({
               </Section>
             </TabsContent>
 
-            <TabsContent value="files" className="flex min-h-0 gap-3">
+            {/* Kept mounted while another tab shows, so unsaved edits survive. */}
+            <TabsContent value="files" forceMount className="flex min-h-0 gap-3 data-[state=inactive]:hidden">
               <ul
                 aria-label="Kubeconfig files"
                 className="grid w-56 shrink-0 content-start gap-0.5 overflow-auto text-xs"
@@ -382,7 +390,7 @@ export function SettingsDialog({
                       className="w-full truncate rounded px-1 py-0.5 text-left font-mono hover:bg-accent aria-[current=true]:bg-accent"
                       aria-current={f === file}
                       title={f}
-                      onClick={() => setFile(f)}
+                      onClick={() => f !== file && guard(() => setFile(f))}
                     >
                       {f}
                     </button>
@@ -390,7 +398,7 @@ export function SettingsDialog({
                 ))}
               </ul>
               {file ? (
-                <KubeconfigEditor key={file} path={file} />
+                <KubeconfigEditor key={file} path={file} onDirtyChange={setFileDirty} />
               ) : (
                 <p className="text-xs text-muted-foreground">
                   Pick a file to edit. Saves are validated and keep a .bak copy.
@@ -404,8 +412,28 @@ export function SettingsDialog({
             {error}
           </p>
         )}
+        {pending && (
+          <div role="alert" className="flex items-center gap-2 rounded border border-status-warn/50 p-2 text-xs">
+            <span>The kubeconfig file has unsaved changes.</span>
+            <Button size="xs" variant="outline" className="ml-auto" onClick={() => setPending(null)}>
+              Keep editing
+            </Button>
+            <Button
+              size="xs"
+              variant="destructive"
+              onClick={() => {
+                const action = pending
+                setPending(null)
+                setFileDirty(false)
+                action()
+              }}
+            >
+              Discard changes
+            </Button>
+          </div>
+        )}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => close(false)}>
             Cancel
           </Button>
           <Button disabled={!settings || saving} onClick={() => void save()}>

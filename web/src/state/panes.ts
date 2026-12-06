@@ -305,7 +305,7 @@ export const usePanes = create<PanesState>()((set, get) => ({
       if (!cur || !h || h.back.length === 0) return {}
       const to = h.back[h.back.length - 1]
       return {
-        panes: s.panes.map((p) => (p.id === id ? { ...p, ...to } : p)),
+        panes: withLinked(s.panes.map((p) => (p.id === id ? { ...p, ...to } : p)), id, to),
         history: { ...s.history, [id]: { back: h.back.slice(0, -1), forward: push(h.forward, location(cur)) } },
       }
     })
@@ -317,7 +317,7 @@ export const usePanes = create<PanesState>()((set, get) => ({
       if (!cur || !h || h.forward.length === 0) return {}
       const to = h.forward[h.forward.length - 1]
       return {
-        panes: s.panes.map((p) => (p.id === id ? { ...p, ...to } : p)),
+        panes: withLinked(s.panes.map((p) => (p.id === id ? { ...p, ...to } : p)), id, to),
         history: { ...s.history, [id]: { back: push(h.back, location(cur)), forward: h.forward.slice(0, -1) } },
       }
     })
@@ -329,7 +329,7 @@ export const usePanes = create<PanesState>()((set, get) => ({
     const i = s.panes.findIndex((p) => p.id === id)
     if (i < 0 || s.panes.length >= MAX_PANES) return false
     const src = s.panes[i]
-    const pane: Pane = { ...src, id: newPaneId(s.panes), selection: null, linkGroup: undefined, locked: undefined }
+    const pane: Pane = { ...src, id: newPaneId(s.panes), selection: null, linkGroup: undefined, locked: undefined, compareClusters: undefined }
     const panes = [...s.panes.slice(0, i + 1), pane, ...s.panes.slice(i + 1)]
     // Sizes are per direction: a new direction starts evenly.
     set({ panes, focused: pane.id, splitDir: dir, paneSizes: dir === s.splitDir ? s.paneSizes : {} })

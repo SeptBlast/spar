@@ -13,7 +13,7 @@ const basename = (p: string) => p.split(/[\\/]/).pop() ?? p
  * parse error shown inline, and the text stays as typed. A valid save keeps
  * the previous file as <name>.bak and reloads the cluster list.
  */
-export function KubeconfigEditor({ path }: { path: string }) {
+export function KubeconfigEditor({ path, onDirtyChange }: { path: string; onDirtyChange?(dirty: boolean): void }) {
   const t = useTransport()
   const theme = useEditorTheme()
   const [base, setBase] = useState<string | null>(null)
@@ -38,6 +38,9 @@ export function KubeconfigEditor({ path }: { path: string }) {
       cancelled = true
     }
   }, [t, path])
+
+  const dirty = base !== null && text !== base
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
 
   const save = async () => {
     setBusy(true)

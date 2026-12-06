@@ -15,8 +15,9 @@ vi.mock('@xterm/xterm', () => ({
     options: Record<string, unknown> = {}
     loadAddon() {}
     open() {}
-    write(s: string) {
+    write(s: string, cb?: () => void) {
       term.written.push(s)
+      cb?.()
     }
     reset() {}
     onData(cb: (d: string) => void) {
