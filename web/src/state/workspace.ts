@@ -48,8 +48,20 @@ export function snapshotWorkspace(dock: DockStore): Workspace {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
+const isGVR = (v: unknown) =>
+  isObj(v) && typeof v.group === 'string' && typeof v.version === 'string' && typeof v.resource === 'string'
+const isStrings = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string')
+
 function validPane(v: unknown): v is Pane {
-  return isObj(v) && typeof v.id === 'string' && typeof v.cluster === 'string' && typeof v.view === 'string'
+  if (!isObj(v) || typeof v.id !== 'string' || typeof v.cluster !== 'string' || typeof v.view !== 'string') return false
+  if (v.gvr != null && !isGVR(v.gvr)) return false
+  if (v.namespaces !== undefined && !isStrings(v.namespaces)) return false
+  if (v.compareClusters !== undefined && !isStrings(v.compareClusters)) return false
+  if (v.selection != null) {
+    const s = v.selection
+    if (!isObj(s) || typeof s.cluster !== 'string' || typeof s.name !== 'string' || typeof s.namespace !== 'string' || !isGVR(s.gvr)) return false
+  }
+  return true
 }
 
 function validDock(v: unknown): v is DockSnapshot {
