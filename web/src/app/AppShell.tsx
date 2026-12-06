@@ -15,7 +15,7 @@ import { useKeymap } from '@/features/keyboard/useKeymap'
 import { Splitter } from '@/features/layout/Splitter'
 import { useRefreshNav } from '@/features/nav/discovery'
 import { NavTree } from '@/features/nav/NavTree'
-import { usePanesFollowCatalog, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
+import { usePanesFollowCatalog, usePanesReleaseDisconnected, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
 import { CommandPalette } from '@/features/palette/CommandPalette'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
 import { CompareDialog } from '@/features/compare/CompareDialog'
@@ -88,6 +88,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   const focusedPane = usePanes((s) => s.focused)
   const { production } = useClusterGuards(usePaneCluster(focusedPane))
   usePanesFollowCatalog(clusters)
+  usePanesReleaseDisconnected(clusters)
   usePaneTypeGuard(focusedPane)
   usePaneHistoryKeys()
   const refreshNav = useRefreshNav()

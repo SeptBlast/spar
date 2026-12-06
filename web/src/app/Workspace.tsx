@@ -95,7 +95,8 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
   useEffect(() => {
     if (prevCluster.current !== cluster) {
       prevCluster.current = cluster
-      if (followsFocus) update(paneId, { namespaces: [], selection: null, sort: null, hiddenColumns: [], gpuFilter: undefined })
+      if (followsFocus)
+        update(paneId, { namespaces: [], selection: null, sort: null, hiddenColumns: [], gpuFilter: undefined })
     }
   }, [cluster, paneId, update, followsFocus])
 
@@ -114,6 +115,7 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
   else if (!usable)
     body = (
       <ConnectPlaceholder
+        id={info.id}
         name={info.name}
         connecting={info.state === 'connecting'}
         error={connectError?.message ?? info.message}
@@ -259,7 +261,15 @@ function HistoryButtons({ paneId }: { paneId: string }) {
   if (!canBack && !canForward) return null
   return (
     <span className="-ml-1 flex">
-      <Button variant="ghost" size="icon" className="size-6" aria-label="Back" title="Back (⌘[)" disabled={!canBack} onClick={() => back(paneId)}>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-6"
+        aria-label="Back"
+        title="Back (⌘[)"
+        disabled={!canBack}
+        onClick={() => back(paneId)}
+      >
         <ChevronLeft />
       </Button>
       <Button
@@ -282,30 +292,41 @@ function HistoryButtons({ paneId }: { paneId: string }) {
  * ready. Connecting is always an explicit user action.
  */
 function ConnectPlaceholder({
+  id,
   name,
   connecting,
   error,
   onConnect,
 }: {
+  id: string
   name: string
   connecting: boolean
   error?: string
   onConnect: () => void
 }) {
+  // The remembered cluster first, then every other cluster to pick from.
+  const clusters = useClusterStore()
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
-      {error && (
-        <p role="alert" className="max-w-md break-words text-status-error">
-          Could not connect: {error}
-        </p>
-      )}
-      {connecting ? (
-        <p>Connecting…</p>
-      ) : (
-        <Button size="sm" aria-label={`Connect ${name}`} onClick={onConnect}>
-          Connect {shortName(name)}
+    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <div className="mx-6 mt-6 flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="truncate font-medium" title={name}>
+            {shortName(name)}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {connecting ? 'Connecting…' : 'Not connected. Nothing is contacted until you connect.'}
+          </span>
+          {error && (
+            <span role="alert" className="text-xs break-words text-status-error">
+              Could not connect: {error}
+            </span>
+          )}
+        </span>
+        <Button size="sm" aria-label={`Connect ${name}`} disabled={connecting} onClick={onConnect}>
+          {connecting ? 'Connecting…' : 'Connect'}
         </Button>
-      )}
+      </div>
+      <ClusterPicker store={clusters} exclude={id} />
     </div>
   )
 }

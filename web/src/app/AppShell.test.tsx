@@ -41,6 +41,7 @@ async function shell(production: boolean, opts: ShellOpts = {}) {
     ListResourceTypes: async (id) => opts.types?.[id] ?? [NODE_TYPE],
     Unsubscribe: async () => {},
     Debug: async () => ({ activeInformers: 3, subscriptions: 2, sessions: 0 }),
+    DisconnectCluster: async () => {},
     Subscribe: async (q) => {
       const id = `sub-${q.gvr.resource}`
       setTimeout(() =>
@@ -83,6 +84,20 @@ describe('AppShell', () => {
     const { root } = await shell(true)
     expect(root).toHaveAttribute('data-production', 'true')
     expect(root.className).toContain('border-production')
+  })
+
+  it('disconnecting the last cluster returns the pane to the cluster picker and drops the production border', async () => {
+    const { root, clusters } = await shell(true)
+    act(() => usePanes.getState().update('pane-1', { cluster: 'c1', gvr: NODE_TYPE.gvr }))
+    expect(root).toHaveAttribute('data-production', 'true')
+    await act(async () => {
+      await clusters.getState().disconnect('c1')
+    })
+    expect(usePanes.getState().panes[0].cluster).toBe('')
+    expect(clusters.getState().focusedCluster).toBeNull()
+    expect(root).not.toHaveAttribute('data-production')
+    // The workspace lists clusters to pick from, not an empty Connect pane.
+    expect(await screen.findByRole('list', { name: 'Clusters' })).toBeInTheDocument()
   })
 
   it('shows the navigation tree under an expanded cluster instead of a resource sidebar', async () => {

@@ -26,6 +26,26 @@ export function usePanesFollowCatalog(store: ClusterStore) {
 }
 
 /**
+ * usePanesReleaseDisconnected: after the user disconnects a cluster, every
+ * pane showing it lets it go (its cluster, selection and compare set clear),
+ * so the workspace offers the cluster picker instead of an empty pane.
+ */
+export function usePanesReleaseDisconnected(store: ClusterStore) {
+  const disconnection = useStore(store, (s) => s.disconnection)
+  useEffect(() => {
+    if (!disconnection) return
+    const { panes, update } = usePanes.getState()
+    for (const p of panes) {
+      if (p.cluster === disconnection.id) update(p.id, { cluster: '', selection: null, compareClusters: undefined })
+      else if (p.compareClusters?.includes(disconnection.id)) {
+        const rest = p.compareClusters.filter((c) => c !== disconnection.id)
+        update(p.id, { compareClusters: rest.length > 1 ? rest : undefined })
+      }
+    }
+  }, [disconnection])
+}
+
+/**
  * usePaneTypeGuard keeps a pane's resource type valid for its cluster: once
  * the cluster's discovery is known, a type it serves at another version
  * switches to that version, and a type it does not serve is cleared (the

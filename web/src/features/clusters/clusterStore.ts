@@ -33,6 +33,8 @@ export interface ClusterStoreState {
    * these, never plain focus changes (background connects, sync).
    */
   activation: { id: string; seq: number } | null
+  /** The last explicit disconnect; panes showing that cluster let it go. */
+  disconnection: { id: string; seq: number } | null
 
   /**
    * Subscribe to cluster-state events, then load. Returns an unsubscribe.
@@ -142,6 +144,7 @@ export function createClusterStore(transport: Transport): ClusterStore {
       hotbarError: null,
       expanded: [],
       activation: null,
+      disconnection: null,
 
       async start() {
         const off = transport.onEvent((ev) => {
@@ -238,6 +241,8 @@ export function createClusterStore(transport: Transport): ClusterStore {
           liveClusters: s.liveClusters.filter((x) => x !== id),
           expanded: s.expanded.filter((x) => x !== id),
           connectErrors: { ...s.connectErrors, [id]: undefined },
+          focusedCluster: s.focusedCluster === id ? null : s.focusedCluster,
+          disconnection: { id, seq: (s.disconnection?.seq ?? 0) + 1 },
         }))
         try {
           await transport.call('DisconnectCluster', id)

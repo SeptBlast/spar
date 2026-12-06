@@ -15,8 +15,15 @@ import { ProviderGlyph } from './providerGlyphs'
  * and state, searchable and following the list preferences (sort, hide
  * unreachable). Clicking a card connects to it, like a catalog click.
  */
-export function ClusterPicker({ store }: { store: ClusterStore }) {
-  const clusters = useStore(store, (s) => s.clusters)
+export function ClusterPicker({
+  store,
+  exclude,
+}: {
+  store: ClusterStore
+  /** Leave this cluster out (shown elsewhere). */ exclude?: string
+}) {
+  const all = useStore(store, (s) => s.clusters)
+  const clusters = exclude ? all.filter((c) => c.id !== exclude) : all
   const live = useStore(store, (s) => s.liveClusters)
   const sort = useClusterListPrefs((s) => s.sort)
   const hideUnreachable = useClusterListPrefs((s) => s.hideUnreachable)
@@ -24,15 +31,24 @@ export function ClusterPicker({ store }: { store: ClusterStore }) {
   const shown = visibleClusters(clusters, { query, sort, hideUnreachable, live: new Set(live) })
 
   if (clusters.length === 0) {
-    return <p className="m-auto p-6 text-sm text-muted-foreground">No kubeconfig contexts found. Add a source in Settings (⌘,).</p>
+    return (
+      <p className="m-auto p-6 text-sm text-muted-foreground">
+        No kubeconfig contexts found. Add a source in Settings (⌘,).
+      </p>
+    )
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-6">
       <div className="flex items-center gap-3">
         <h2 className="text-sm font-semibold">Clusters</h2>
-        <span className="text-xs text-muted-foreground">{clusters.length} contexts · click one to connect</span>
+        <span className="text-xs text-muted-foreground">
+          {exclude ? 'Or pick another' : `${clusters.length} contexts · click one to connect`}
+        </span>
         <div className="relative ml-auto w-64">
-          <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
+          />
           <input
             type="search"
             aria-label="Search clusters"
@@ -64,7 +80,9 @@ export function ClusterPicker({ store }: { store: ClusterStore }) {
                   <ClusterAvatar info={c} />
                   <span className="grid min-w-0 flex-1 leading-tight">
                     <span className="truncate font-medium">{f.title}</span>
-                    <span className="truncate text-[10px] text-muted-foreground">{f.subtitle || STATE_LABEL[c.state]}</span>
+                    <span className="truncate text-[10px] text-muted-foreground">
+                      {f.subtitle || STATE_LABEL[c.state]}
+                    </span>
                   </span>
                   <ProviderGlyph provider={c.provider} className="text-muted-foreground" />
                   <HealthDot info={c} />
