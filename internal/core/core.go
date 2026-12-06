@@ -166,6 +166,25 @@ func (c *Core) ConnectCluster(ctx context.Context, id string) error {
 	return wrap(err)
 }
 
+// DisconnectCluster ends a cluster's connection at the user's request: its
+// table and object subscriptions end with an unreachable "disconnected"
+// error, its informers and CRD watches stop at once (no grace period) and
+// its metrics probe is forgotten. Open log and shell sessions are left to
+// end on their own. It never dials; reconnecting is ConnectCluster.
+func (c *Core) DisconnectCluster(_ context.Context, id string) error {
+	conn, found := c.clusters.Disconnect(id)
+	if !found {
+		return apierr.New(apierr.NotFound, "cluster %q not found", id)
+	}
+	if conn != nil {
+		c.hub.DropCluster(id, conn, apierr.New(apierr.Unreachable, "cluster %q was disconnected; connect to continue", id))
+		c.cache.StopCluster(id, conn)
+		c.releaseCRDWatchesFor(id, conn)
+		c.forgetMetrics(id)
+	}
+	return nil
+}
+
 // SetClusterTags records and persists the guard tags of a cluster, then
 // emits its updated cluster-state. The cluster manager owns the tags and
 // serialises every read and write under its own lock.

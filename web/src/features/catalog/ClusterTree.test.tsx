@@ -101,6 +101,30 @@ describe('ClusterTree', () => {
     expect(screen.getByTestId('cluster-alpha')).toHaveAttribute('aria-current', 'true')
   })
 
+  it('disconnects a live cluster from its row button or the D key, without reconnecting', async () => {
+    const { t, store } = await setup([info('alpha', 'disconnected'), info('beta', 'disconnected')], {
+      DisconnectCluster: async () => {},
+    })
+    await userEvent.click(screen.getByTestId('cluster-alpha'))
+    act(() => store.getState().setExpanded('alpha', true))
+    // Only live clusters offer Disconnect.
+    expect(screen.queryByRole('button', { name: 'Disconnect beta' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Disconnect alpha' }))
+    expect(t.calls).toContainEqual(['DisconnectCluster', 'alpha'])
+    const s = store.getState()
+    expect(s.liveClusters).not.toContain('alpha')
+    expect(s.expanded).not.toContain('alpha')
+    expect(t.calls.filter((c) => c[0] === 'ConnectCluster')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Disconnect alpha' })).toBeNull()
+
+    // The D key on a focused live row.
+    await userEvent.click(screen.getByTestId('cluster-beta'))
+    screen.getByTestId('cluster-beta').focus()
+    await userEvent.keyboard('d')
+    expect(t.calls).toContainEqual(['DisconnectCluster', 'beta'])
+  })
+
   it('records a connect error on the cluster', async () => {
     const { SparError } = await import('@/transport/transport')
     const { store } = await setup([info('alpha', 'disconnected')], {

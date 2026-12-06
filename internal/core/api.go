@@ -20,6 +20,7 @@ import (
 type API interface {
 	ListClusters(ctx context.Context) ([]cluster.Info, error)
 	ConnectCluster(ctx context.Context, id string) error
+	DisconnectCluster(ctx context.Context, id string) error
 	SetClusterTags(ctx context.Context, id string, tags config.ClusterTags) error
 	GetHotbar(ctx context.Context) ([]string, error)
 	SetHotbar(ctx context.Context, ids []string) error

@@ -93,35 +93,43 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
       data-production={production || undefined}
       className={cn('flex h-full flex-col', production && 'border-2 border-production')}
     >
+      {/* Matches the native 28px title band in px (cmd/spar: TitleBarHidden), so
+          the text-size setting (rem) never pulls it out of line with the traffic
+          lights. The title is centred like a native macOS window title. */}
       <header
-        style={dragRegion}
-        className="flex h-9 shrink-0 items-center border-b bg-rail pr-2 pl-20 text-xs text-muted-foreground"
+        style={{ ...dragRegion, height: 28, fontSize: 12 }}
+        className="relative flex shrink-0 items-center border-b bg-rail pr-1.5 pl-[78px] text-muted-foreground"
       >
-        <img src="./favicon.svg" alt="" aria-hidden className="mr-1.5 size-4" />
-        <span className="font-semibold text-foreground">Spar</span>
-        {!desktop && <span className="ml-3">browser preview — no backend</span>}
-        <div className="ml-auto flex gap-1" style={noDrag}>
+        <span className="pointer-events-none absolute inset-x-0 flex items-center justify-center gap-1.5">
+          <img src="./favicon.svg" alt="" aria-hidden style={{ width: 14, height: 14 }} />
+          <span className="font-semibold text-foreground" style={{ fontSize: 13 }}>
+            Spar
+          </span>
+          {!desktop && <span>— browser preview, no backend</span>}
+        </span>
+        <div className="relative ml-auto flex gap-0.5" style={noDrag}>
           <Button
             variant="ghost"
             size="icon"
-            className="size-7"
+            style={{ width: 22, height: 22 }}
             aria-label="Toggle bottom dock"
+            title="Dock (⌘J)"
             aria-pressed={dockOpen}
             onClick={() => dock.getState().toggle()}
           >
-            <PanelBottom />
+            <PanelBottom style={{ width: 14, height: 14 }} />
           </Button>
           <Button
             variant="ghost"
             size="icon"
-            className="size-7"
+            style={{ width: 22, height: 22 }}
             aria-label="Toggle detail panel"
             aria-pressed={showDetail}
             disabled={!hasSelection}
-            title={hasSelection ? undefined : 'Select an object to see its details'}
+            title={hasSelection ? 'Details' : 'Select an object to see its details'}
             onClick={() => setDetailOpen(!detailOpen)}
           >
-            <PanelRight />
+            <PanelRight style={{ width: 14, height: 14 }} />
           </Button>
         </div>
       </header>
