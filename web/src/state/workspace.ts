@@ -1,3 +1,4 @@
+import { useClusterListPrefs, type ClusterSort } from '@/features/catalog/listPrefs'
 import type { DockSnapshot, DockStore } from '@/features/dock/dockStore'
 import { THEMES, useTheme, type Theme } from '@/features/theme/theme'
 import { MAX_PANES, newPane, usePanes, type Pane, type PanesState } from './panes'
@@ -26,6 +27,9 @@ export interface Workspace {
   theme: Theme
   /** Text size multiplier; absent in older saves (1). */
   fontScale?: number
+  /** Cluster list preferences (absent in older saves). */
+  clusterSort?: ClusterSort
+  hideUnreachable?: boolean
 }
 
 export function snapshotWorkspace(dock: DockStore): Workspace {
@@ -43,6 +47,8 @@ export function snapshotWorkspace(dock: DockStore): Workspace {
     dock: dock.getState().serialize(),
     theme: useTheme.getState().theme,
     fontScale: useTheme.getState().fontScale,
+    clusterSort: useClusterListPrefs.getState().sort,
+    hideUnreachable: useClusterListPrefs.getState().hideUnreachable,
   }
 }
 
@@ -102,6 +108,8 @@ export function loadWorkspace(storage: Storage): Workspace | null {
     dock: raw.dock,
     theme: THEMES.includes(raw.theme as Theme) ? (raw.theme as Theme) : 'system',
     fontScale: typeof raw.fontScale === 'number' ? raw.fontScale : 1,
+    clusterSort: raw.clusterSort === 'name' ? 'name' : 'source',
+    hideUnreachable: raw.hideUnreachable === true,
   }
 }
 
@@ -132,6 +140,8 @@ export function restoreWorkspace(ws: Workspace, dock: DockStore) {
   dock.getState().hydrate(ws.dock)
   useTheme.getState().setTheme(ws.theme)
   useTheme.getState().setFontScale(ws.fontScale ?? 1)
+  useClusterListPrefs.getState().setSort(ws.clusterSort ?? 'source')
+  useClusterListPrefs.getState().setHideUnreachable(ws.hideUnreachable ?? false)
 }
 
 /**
@@ -152,7 +162,12 @@ export function startWorkspacePersistence(dock: DockStore, storage: Storage = lo
     clearTimeout(timer)
     timer = setTimeout(save, SAVE_DEBOUNCE_MS)
   }
-  const unsubs = [usePanes.subscribe(schedule), dock.subscribe(schedule), useTheme.subscribe(schedule)]
+  const unsubs = [
+    usePanes.subscribe(schedule),
+    dock.subscribe(schedule),
+    useTheme.subscribe(schedule),
+    useClusterListPrefs.subscribe(schedule),
+  ]
   const flush = () => {
     if (timer !== undefined) save()
   }

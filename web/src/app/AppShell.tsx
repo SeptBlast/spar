@@ -15,7 +15,7 @@ import { useKeymap } from '@/features/keyboard/useKeymap'
 import { Splitter } from '@/features/layout/Splitter'
 import { useRefreshNav } from '@/features/nav/discovery'
 import { NavTree } from '@/features/nav/NavTree'
-import { usePanesFollowCatalog, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
+import { usePanesFollowCatalog, usePanesReleaseDisconnected, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
 import { CommandPalette } from '@/features/palette/CommandPalette'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
 import { CompareDialog } from '@/features/compare/CompareDialog'
@@ -52,6 +52,11 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [debugOpen, setDebugOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsFile, setSettingsFile] = useState<string | undefined>(undefined)
+  const openSettings = (file?: string) => {
+    setSettingsFile(file)
+    setSettingsOpen(true)
+  }
   // Compare dialogs (Task 26) act on the focused pane as it was when opened.
   const [comparing, setComparing] = useState<{ paneId: string; gvr: GVR; cluster: string } | null>(null)
   const [diffing, setDiffing] = useState<ObjectRef | null>(null)
@@ -70,7 +75,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   useKeymap({
     onPalette: () => setPaletteOpen((v) => !v),
     onDebug: toggleDebug,
-    onSettings: () => setSettingsOpen(true),
+    onSettings: () => openSettings(),
   })
   const detailOpen = usePanes((s) => s.detailOpen)
   const detailWidth = usePanes((s) => s.detailWidth)
@@ -83,6 +88,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   const focusedPane = usePanes((s) => s.focused)
   const { production } = useClusterGuards(usePaneCluster(focusedPane))
   usePanesFollowCatalog(clusters)
+  usePanesReleaseDisconnected(clusters)
   usePaneTypeGuard(focusedPane)
   usePaneHistoryKeys()
   const refreshNav = useRefreshNav()
@@ -135,7 +141,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <ClusterTree store={clusters} renderNav={renderNav} onRefreshNav={refreshNav} />
+        <ClusterTree store={clusters} renderNav={renderNav} onRefreshNav={refreshNav} onOpenSettings={openSettings} />
 
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1">
@@ -173,11 +179,11 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         onToggleDebug={toggleDebug}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => openSettings()}
         onCompare={openCompare}
         onCompareWith={openCompareWith}
       />
-      {settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} />}
+      {settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} initialFile={settingsFile} />}
       {comparing && (
         <CompareDialog
           paneId={comparing.paneId}

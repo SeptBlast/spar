@@ -4,6 +4,7 @@ import { useStore } from 'zustand'
 import { useClusterStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
+import { ClusterPicker } from '@/features/catalog/ClusterPicker'
 import { HEALTH_DOT_CLASS, shortName, STATE_LABEL } from '@/features/clusters/health'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { useDiscovery } from '@/features/nav/discovery'
@@ -79,7 +80,6 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
   const clusters = useClusterStore()
   const cluster = usePaneCluster(paneId)
   const info = useStore(clusters, (s) => s.clusters.find((c) => c.id === cluster))
-  const count = useStore(clusters, (s) => s.clusters.length)
   const loaded = useStore(clusters, (s) => s.loaded)
   const connectError = useStore(clusters, (s) => (cluster ? s.connectErrors[cluster] : undefined))
   const pane = usePane(paneId)
@@ -95,7 +95,8 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
   useEffect(() => {
     if (prevCluster.current !== cluster) {
       prevCluster.current = cluster
-      if (followsFocus) update(paneId, { namespaces: [], selection: null, sort: null, hiddenColumns: [], gpuFilter: undefined })
+      if (followsFocus)
+        update(paneId, { namespaces: [], selection: null, sort: null, hiddenColumns: [], gpuFilter: undefined })
     }
   }, [cluster, paneId, update, followsFocus])
 
@@ -109,15 +110,12 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
 
   let body
   if (!loaded) body = <Centered>Loading kubeconfig contexts…</Centered>
-  else if (!info)
-    body = (
-      <Centered>
-        {count > 0 ? `${count} contexts found. Pick a cluster in the catalog to connect.` : 'No kubeconfig contexts found.'}
-      </Centered>
-    )
+  // No cluster chosen yet: list them all here, not only in the catalog.
+  else if (!info) body = <ClusterPicker store={clusters} />
   else if (!usable)
     body = (
       <ConnectPlaceholder
+        id={info.id}
         name={info.name}
         connecting={info.state === 'connecting'}
         error={connectError?.message ?? info.message}
@@ -263,7 +261,15 @@ function HistoryButtons({ paneId }: { paneId: string }) {
   if (!canBack && !canForward) return null
   return (
     <span className="-ml-1 flex">
-      <Button variant="ghost" size="icon" className="size-6" aria-label="Back" title="Back (⌘[)" disabled={!canBack} onClick={() => back(paneId)}>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-6"
+        aria-label="Back"
+        title="Back (⌘[)"
+        disabled={!canBack}
+        onClick={() => back(paneId)}
+      >
         <ChevronLeft />
       </Button>
       <Button
@@ -286,30 +292,41 @@ function HistoryButtons({ paneId }: { paneId: string }) {
  * ready. Connecting is always an explicit user action.
  */
 function ConnectPlaceholder({
+  id,
   name,
   connecting,
   error,
   onConnect,
 }: {
+  id: string
   name: string
   connecting: boolean
   error?: string
   onConnect: () => void
 }) {
+  // The remembered cluster first, then every other cluster to pick from.
+  const clusters = useClusterStore()
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
-      {error && (
-        <p role="alert" className="max-w-md break-words text-status-error">
-          Could not connect: {error}
-        </p>
-      )}
-      {connecting ? (
-        <p>Connecting…</p>
-      ) : (
-        <Button size="sm" aria-label={`Connect ${name}`} onClick={onConnect}>
-          Connect {shortName(name)}
+    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <div className="mx-6 mt-6 flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="truncate font-medium" title={name}>
+            {shortName(name)}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {connecting ? 'Connecting…' : 'Not connected. Nothing is contacted until you connect.'}
+          </span>
+          {error && (
+            <span role="alert" className="text-xs break-words text-status-error">
+              Could not connect: {error}
+            </span>
+          )}
+        </span>
+        <Button size="sm" aria-label={`Connect ${name}`} disabled={connecting} onClick={onConnect}>
+          {connecting ? 'Connecting…' : 'Connect'}
         </Button>
-      )}
+      </div>
+      <ClusterPicker store={clusters} exclude={id} />
     </div>
   )
 }

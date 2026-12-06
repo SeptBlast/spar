@@ -120,7 +120,8 @@ describe('ClusterOverview', () => {
     }
     expect(within(screen.getByRole('group', { name: 'GPUs' })).getByTestId('tile-value')).toHaveTextContent('26')
     expect(summaryCalls(t.calls)).toEqual([['ClusterSummary', 'c1']])
-    expect(useSummaryCache.getState().byCluster.c1?.summary).toEqual(SUMMARY)
+    // The cache is written apart from the render; under load it can trail the table.
+    await waitFor(() => expect(useSummaryCache.getState().byCluster.c1?.summary).toEqual(SUMMARY))
   })
 
   it('refreshes every 30s while visible, pauses while hidden, and on demand without overlapping', async () => {

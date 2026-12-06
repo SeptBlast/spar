@@ -1,4 +1,4 @@
-import { ChevronRight, Cloud, Pin, PinOff, RefreshCw, Search, Unplug } from 'lucide-react'
+import { ChevronRight, Cloud, LoaderCircle, Pin, PinOff, RefreshCw, RotateCw, Search, Unplug } from 'lucide-react'
 import { useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
@@ -8,8 +8,10 @@ import { cn } from '@/lib/utils'
 import { isMac } from './keyboard'
 import type { ClusterInfo } from '@/transport/types'
 import { ClusterAvatar, HealthDot } from './ClusterAvatar'
+import { ClusterMenu } from './ClusterMenu'
+import { useClusterListPrefs, visibleClusters } from './listPrefs'
 import { Hotbar } from './Hotbar'
-import { middleTruncate, PROVIDER_LABEL, sourceLabel } from './names'
+import { friendlyName, middleTruncate, sourceLabel } from './names'
 import { ProviderGlyph } from './providerGlyphs'
 import { firstChildTreeItem, TreeFocusContext, type TreeFocus } from './treeContext'
 
@@ -27,6 +29,8 @@ interface ClusterTreeProps {
    * same from the keyboard.
    */
   onRefreshNav?: (clusterId: string) => void
+  /** Opens Settings on the Kubeconfig files tab (row menu "Edit kubeconfig…"). */
+  onOpenSettings?: (file?: string) => void
   className?: string
 }
 
@@ -35,10 +39,20 @@ interface SourceGroup {
   clusters: ClusterInfo[]
 }
 
-/** groupBySource keeps source order (the order ListClusters reports). */
-function groupBySource(clusters: ClusterInfo[]): SourceGroup[] {
+/** The pseudo source holding live clusters, listed first. */
+const CONNECTED = '\u0000connected'
+
+/**
+ * groupBySource keeps source order (the order ListClusters reports). Live
+ * clusters go to a "Connected" group first instead of their source, so
+ * each cluster appears once.
+ */
+function groupBySource(clusters: ClusterInfo[], live: ReadonlySet<string>): SourceGroup[] {
   const groups = new Map<string, SourceGroup>()
+  const connected = clusters.filter((c) => live.has(c.id))
+  if (connected.length) groups.set(CONNECTED, { source: CONNECTED, clusters: connected })
   for (const c of clusters) {
+    if (live.has(c.id)) continue
     const source = c.source || c.file
     let g = groups.get(source)
     if (!g) {
@@ -50,17 +64,9 @@ function groupBySource(clusters: ClusterInfo[]): SourceGroup[] {
   return [...groups.values()]
 }
 
-function matches(c: ClusterInfo, q: string): boolean {
-  if (!q) return true
-  return (
-    c.name.toLowerCase().includes(q) ||
-    c.provider.includes(q) ||
-    PROVIDER_LABEL[c.provider].toLowerCase().includes(q)
-  )
-}
-
 /** One visible treeitem, in display order. */
-type Item = { key: string; kind: 'source'; source: string } | { key: string; kind: 'cluster'; id: string; parent: string }
+type Item =
+  { key: string; kind: 'source'; source: string } | { key: string; kind: 'cluster'; id: string; parent: string }
 
 const srcKey = (source: string) => `s:${source}`
 const clusterKey = (id: string) => `c:${id}`
@@ -82,27 +88,34 @@ const isNestedKey = (key: string) => !key.startsWith('s:') && !key.startsWith('c
  * treeitem in document order, so the nested navigation tree is seamless;
  * its own →/←/Enter are handled by its items.
  */
-export function ClusterTree({ store, renderNav, onRefreshNav, className }: ClusterTreeProps) {
+export function ClusterTree({ store, renderNav, onRefreshNav, onOpenSettings, className }: ClusterTreeProps) {
   const clusters = useStore(store, (s) => s.clusters)
   const loadError = useStore(store, (s) => s.loadError)
   const expanded = useStore(store, (s) => s.expanded)
   const focusedCluster = useStore(store, (s) => s.focusedCluster)
   // Cached GPU summaries for tooltips never outlive a cluster's session.
   useEffect(() => syncSummaryCache(store), [store])
+  const liveIds = useStore(store, (s) => s.liveClusters)
   const [query, setQuery] = useState('')
+  const sort = useClusterListPrefs((s) => s.sort)
+  const hideUnreachable = useClusterListPrefs((s) => s.hideUnreachable)
   const [collapsedSources, setCollapsedSources] = useState<ReadonlySet<string>>(new Set())
   const [active, setActive] = useState<string | null>(null)
   // Mutable registry of mounted treeitems, read only in handlers.
   const [itemEls] = useState(() => new Map<string, HTMLLIElement>())
   const q = query.trim().toLowerCase()
-  const groups = useMemo(() => groupBySource(clusters.filter((c) => matches(c, q))), [clusters, q])
+  const groups = useMemo(() => {
+    const live = new Set(liveIds)
+    return groupBySource(visibleClusters(clusters, { query: q, sort, hideUnreachable, live }), live)
+  }, [clusters, q, liveIds, sort, hideUnreachable])
 
   const items = useMemo(() => {
     const out: Item[] = []
     for (const g of groups) {
       out.push({ key: srcKey(g.source), kind: 'source', source: g.source })
       if (collapsedSources.has(g.source)) continue
-      for (const c of g.clusters) out.push({ key: clusterKey(c.id), kind: 'cluster', id: c.id, parent: srcKey(g.source) })
+      for (const c of g.clusters)
+        out.push({ key: clusterKey(c.id), kind: 'cluster', id: c.id, parent: srcKey(g.source) })
     }
     return out
   }, [groups, collapsedSources])
@@ -201,7 +214,13 @@ export function ClusterTree({ store, renderNav, onRefreshNav, className }: Clust
         break
       case 'd':
       case 'D':
-        if (item.kind !== 'cluster' || e.metaKey || e.ctrlKey || e.altKey || !store.getState().liveClusters.includes(item.id)) {
+        if (
+          item.kind !== 'cluster' ||
+          e.metaKey ||
+          e.ctrlKey ||
+          e.altKey ||
+          !store.getState().liveClusters.includes(item.id)
+        ) {
           handled = false
           break
         }
@@ -239,11 +258,14 @@ export function ClusterTree({ store, renderNav, onRefreshNav, className }: Clust
     <nav aria-label="Clusters" className={cn('flex h-full w-64 shrink-0 flex-col border-r bg-rail', className)}>
       <Hotbar store={store} />
       <div className="relative px-2 py-1.5">
-        <Search aria-hidden className="pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-muted-foreground" />
+        <Search
+          aria-hidden
+          className="pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-muted-foreground"
+        />
         <input
           type="search"
           aria-label="Filter clusters"
-          placeholder="Filter by name or provider"
+          title="Search clusters by name or provider"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           className={cn(
@@ -278,6 +300,7 @@ export function ClusterTree({ store, renderNav, onRefreshNav, className }: Clust
                         return (
                           <ClusterItem
                             key={c.id}
+                            onOpenSettings={onOpenSettings}
                             info={c}
                             store={store}
                             renderNav={renderNav}
@@ -352,7 +375,9 @@ function SourceItem({
   onToggle: () => void
   children: ReactNode
 }) {
-  const label = sourceLabel(group.source)
+  const connected = group.source === CONNECTED
+  const label = connected ? 'Connected' : sourceLabel(group.source)
+  const ready = group.clusters.filter((c) => c.state === 'ready' || c.state === 'degraded').length
   return (
     <li
       ref={itemRef}
@@ -371,11 +396,18 @@ function SourceItem({
         className="flex cursor-default items-center gap-1 px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
       >
         <ChevronRight aria-hidden className={cn('size-3 transition-transform', open && 'rotate-90')} />
-        <span title={group.source} className="truncate font-medium">
+        <span
+          title={connected ? 'Clusters connected now' : group.source}
+          className={cn('truncate font-medium', connected && 'text-foreground')}
+        >
           {label}
         </span>
-        <span aria-hidden className="ml-auto tabular-nums">
-          {group.clusters.length}
+        <span
+          aria-hidden
+          className="ml-auto tabular-nums"
+          title={connected ? `${ready} ready of ${group.clusters.length}` : `${group.clusters.length} contexts`}
+        >
+          {connected ? `${ready}/${group.clusters.length}` : group.clusters.length}
         </span>
       </div>
       {open && (
@@ -394,12 +426,14 @@ function ClusterItem({
   store,
   renderNav,
   onRefreshNav,
+  onOpenSettings,
   tabIndex,
   itemRef,
   onFocus,
 }: {
   info: ClusterInfo
   store: ClusterStore
+  onOpenSettings?: (file?: string) => void
   renderNav?: (id: string) => ReactNode
   onRefreshNav?: (id: string) => void
   tabIndex: number
@@ -416,6 +450,21 @@ function ClusterItem({
   const gpus = useSummaryCache((s) => gpuTooltip(s.byCluster[id]))
   const { activate, setExpanded, pin, unpin } = store.getState()
 
+  const friendly = friendlyName(info)
+  const failed = live && (state === 'auth_expired' || state === 'unreachable')
+  // Live states other than Ready get words under the name, not only a dot.
+  const stateNote =
+    state === 'connecting'
+      ? { text: 'Connecting…', className: 'text-muted-foreground', spin: true }
+      : state === 'auth_expired' || state === 'unreachable' || state === 'degraded'
+        ? {
+            text: STATE_LABEL[state],
+            className: state === 'degraded' ? 'text-status-warn' : 'text-status-error',
+            spin: false,
+          }
+        : error && !live
+          ? { text: 'Connect failed', className: 'text-status-error', spin: false }
+          : null
   const status = [STATE_LABEL[state], tags.production && 'production', tags.readOnly && 'read-only', pinned && 'pinned']
     .filter(Boolean)
     .join(', ')
@@ -454,84 +503,118 @@ function ClusterItem({
       }}
       className={ITEM_FOCUS}
     >
-      <div
-        className={cn(
-          'group flex cursor-default items-center gap-0.5 pr-2 pl-3 text-xs',
-          focused ? 'bg-sidebar-accent font-medium text-foreground' : 'text-sidebar-foreground',
-          !focused && live && 'bg-sidebar-accent/50',
-        )}
-      >
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${name}`}
-          aria-expanded={expanded}
-          onClick={(e) => {
-            stop(e)
-            setExpanded(id, !expanded)
-          }}
-          className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent"
-        >
-          <ChevronRight aria-hidden className={cn('size-3.5 transition-transform', expanded && 'rotate-90')} />
-        </button>
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pr-1">
-          <span title={details} className="shrink-0">
-            <ClusterAvatar info={info} withTestIds />
-          </span>
-          <span title={name} className="min-w-0 flex-1 truncate">
-            {middleTruncate(name)}
-          </span>
-          <ProviderGlyph provider={info.provider} data-testid={`provider-${id}`} className="text-muted-foreground" />
-        </span>
-        {onRefreshNav && expanded && live && (
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={`Refresh ${name} resource types`}
-            title="Refresh resource types (R)"
-            onClick={(e) => {
-              stop(e)
-              onRefreshNav(id)
-            }}
-            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent"
-          >
-            <RefreshCw aria-hidden className="size-3" />
-          </button>
-        )}
-        {live && (
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={`Disconnect ${name}`}
-            title="Disconnect (D)"
-            onClick={(e) => {
-              stop(e)
-              void store.getState().disconnect(id)
-            }}
-            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent hover:text-status-error"
-          >
-            <Unplug aria-hidden className="size-3" />
-          </button>
-        )}
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={pinned ? `Unpin ${name} from hotbar` : `Pin ${name} to hotbar`}
-          aria-pressed={pinned}
-          title={pinned ? 'Unpin from hotbar (P)' : 'Pin to hotbar (P)'}
-          onClick={(e) => {
-            stop(e)
-            void (pinned ? unpin(id) : pin(id))
-          }}
+      <ClusterMenu info={info} store={store} onOpenSettings={onOpenSettings}>
+        <div
           className={cn(
-            'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent',
-            !pinned && 'opacity-0 group-hover:opacity-100',
+            'group flex cursor-default items-center gap-0.5 pr-2 pl-3 text-xs',
+            focused ? 'bg-sidebar-accent font-medium text-foreground' : 'text-sidebar-foreground',
+            !focused && live && 'bg-sidebar-accent/50',
           )}
         >
-          {pinned ? <PinOff aria-hidden className="size-3" /> : <Pin aria-hidden className="size-3" />}
-        </button>
-        <HealthDot info={info} testId={`health-dot-${id}`} className="ml-0.5" />
-      </div>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${name}`}
+            aria-expanded={expanded}
+            onClick={(e) => {
+              stop(e)
+              setExpanded(id, !expanded)
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent"
+          >
+            <ChevronRight aria-hidden className={cn('size-3.5 transition-transform', expanded && 'rotate-90')} />
+          </button>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pr-1">
+            <span title={details} className="shrink-0">
+              <ClusterAvatar info={info} withTestIds />
+            </span>
+            <span className="grid min-w-0 flex-1 leading-tight">
+              <span title={name} className="truncate">
+                {friendly.title === name ? middleTruncate(name) : friendly.title}
+              </span>
+              {stateNote ? (
+                <span
+                  title={info.message || error || STATE_LABEL[state]}
+                  className={cn('flex items-center gap-1 truncate text-[10px]', stateNote.className)}
+                >
+                  {stateNote.spin && <LoaderCircle aria-hidden className="size-2.5 shrink-0 animate-spin" />}
+                  {stateNote.text}
+                </span>
+              ) : (
+                friendly.subtitle && (
+                  <span title={info.server} className="truncate text-[10px] text-muted-foreground">
+                    {friendly.subtitle}
+                  </span>
+                )
+              )}
+            </span>
+            <ProviderGlyph provider={info.provider} data-testid={`provider-${id}`} className="text-muted-foreground" />
+          </span>
+          {failed && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`Reconnect ${name}`}
+              title="Reconnect"
+              onClick={(e) => {
+                stop(e)
+                void store.getState().connect(id, { focus: false })
+              }}
+              className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <RotateCw aria-hidden className="size-3" />
+            </button>
+          )}
+          {onRefreshNav && expanded && live && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`Refresh ${name} resource types`}
+              title="Refresh resource types (R)"
+              onClick={(e) => {
+                stop(e)
+                onRefreshNav(id)
+              }}
+              className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent"
+            >
+              <RefreshCw aria-hidden className="size-3" />
+            </button>
+          )}
+          {live && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`Disconnect ${name}`}
+              title="Disconnect (D)"
+              onClick={(e) => {
+                stop(e)
+                void store.getState().disconnect(id)
+              }}
+              className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent hover:text-status-error"
+            >
+              <Unplug aria-hidden className="size-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={pinned ? `Unpin ${name} from hotbar` : `Pin ${name} to hotbar`}
+            aria-pressed={pinned}
+            title={pinned ? 'Unpin from hotbar (P)' : 'Pin to hotbar (P)'}
+            onClick={(e) => {
+              stop(e)
+              void (pinned ? unpin(id) : pin(id))
+            }}
+            className={cn(
+              'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent',
+              !pinned && 'opacity-0 group-hover:opacity-100',
+            )}
+          >
+            {pinned ? <PinOff aria-hidden className="size-3" /> : <Pin aria-hidden className="size-3" />}
+          </button>
+          <HealthDot info={info} testId={`health-dot-${id}`} className="ml-0.5" />
+        </div>
+      </ClusterMenu>
       {expanded && (
         <ul
           role="group"

@@ -33,6 +33,8 @@ export interface ClusterStoreState {
    * these, never plain focus changes (background connects, sync).
    */
   activation: { id: string; seq: number } | null
+  /** The last explicit disconnect; panes showing that cluster let it go. */
+  disconnection: { id: string; seq: number } | null
 
   /**
    * Subscribe to cluster-state events, then load. Returns an unsubscribe.
@@ -63,6 +65,8 @@ export interface ClusterStoreState {
   /** Replace the hotbar and persist it; rolls back if SetHotbar fails. */
   setHotbar(ids: string[]): Promise<void>
   pin(id: string): Promise<void>
+  /** Persist a cluster's guard tags (SetClusterTags). */
+  setTags(id: string, tags: ClusterInfo['tags']): Promise<void>
   unpin(id: string): Promise<void>
 }
 
@@ -140,6 +144,7 @@ export function createClusterStore(transport: Transport): ClusterStore {
       hotbarError: null,
       expanded: [],
       activation: null,
+      disconnection: null,
 
       async start() {
         const off = transport.onEvent((ev) => {
@@ -236,6 +241,8 @@ export function createClusterStore(transport: Transport): ClusterStore {
           liveClusters: s.liveClusters.filter((x) => x !== id),
           expanded: s.expanded.filter((x) => x !== id),
           connectErrors: { ...s.connectErrors, [id]: undefined },
+          focusedCluster: s.focusedCluster === id ? null : s.focusedCluster,
+          disconnection: { id, seq: (s.disconnection?.seq ?? 0) + 1 },
         }))
         try {
           await transport.call('DisconnectCluster', id)
@@ -281,6 +288,11 @@ export function createClusterStore(transport: Transport): ClusterStore {
       unpin(id) {
         const h = get().hotbar
         return h.includes(id) ? get().setHotbar(h.filter((x) => x !== id)) : Promise.resolve()
+      },
+
+      async setTags(id, tags) {
+        // The backend persists them and emits cluster-state, which updates the row.
+        await transport.call('SetClusterTags', id, tags)
       },
     }
   })
