@@ -17,5 +17,7 @@ export default defineConfig({
     timeout: 300_000,
     reuseExistingServer: !process.env.CI,
     stdout: 'pipe',
+    // dev-server.sh stops wails dev and its children on SIGTERM.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
   },
 })
