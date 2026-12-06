@@ -6,6 +6,7 @@ import { createMemoryTransport, type MemoryHandlers } from '@/transport/memory'
 import type { ClusterInfo } from '@/transport/types'
 import { useSummaryCache } from '@/features/overview/summaryCache'
 import { ClusterTree } from './ClusterTree'
+import { useClusterListPrefs } from './listPrefs'
 
 const KUBE = '/home/u/.kube/config'
 const FOLDER = '/home/u/.kube/clusters.d'
@@ -220,14 +221,20 @@ describe('ClusterTree', () => {
     expect(store.getState().liveClusters).toContain('beta')
   })
 
-  it('sorts by name and hides unreachable clusters on request', async () => {
+  it('follows the list preferences (sort, hide unreachable) from Settings; the search box is icon-only', async () => {
+    useClusterListPrefs.setState({ sort: 'source', hideUnreachable: false })
     await setup([info('zeta', 'disconnected'), info('alpha', 'unreachable'), info('mid', 'disconnected')])
     const order = () => screen.getAllByRole('treeitem', { name: /^(zeta|alpha|mid) / }).map((el) => el.dataset.testid)
     expect(order()).toEqual(['cluster-zeta', 'cluster-alpha', 'cluster-mid'])
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort clusters' }), 'name')
+    // The controls live in Settings, not the sidebar.
+    expect(screen.queryByRole('combobox', { name: 'Sort clusters' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /Hide unreachable/ })).toBeNull()
+    expect(screen.getByRole('searchbox', { name: 'Filter clusters' })).not.toHaveAttribute('placeholder')
+    act(() => useClusterListPrefs.getState().setSort('name'))
     expect(order()).toEqual(['cluster-alpha', 'cluster-mid', 'cluster-zeta'])
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Hide unreachable' }))
+    act(() => useClusterListPrefs.getState().setHideUnreachable(true))
     expect(order()).toEqual(['cluster-mid', 'cluster-zeta'])
+    act(() => useClusterListPrefs.setState({ sort: 'source', hideUnreachable: false }))
   })
 
   it('right-click opens cluster actions: tags, pin, copy, disconnect', async () => {

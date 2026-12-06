@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FONT_SCALE_MAX, FONT_SCALE_MIN, THEMES, useTheme } from '@/features/theme/theme'
+import { useClusterListPrefs, type ClusterSort } from '@/features/catalog/listPrefs'
 import { toSparError } from '@/transport/transport'
 import type { ClusterTags, Settings } from '@/transport/types'
 import { useAppSettings } from './appSettings'
@@ -77,6 +78,8 @@ export function SettingsDialog({
   const infos = useStore(clusters, (s) => s.clusters)
   const theme = useTheme((s) => s.theme)
   const fontScale = useTheme((s) => s.fontScale)
+  const listSort = useClusterListPrefs((s) => s.sort)
+  const hideUnreachable = useClusterListPrefs((s) => s.hideUnreachable)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [sourcesText, setSourcesText] = useState('')
   const [files, setFiles] = useState<string[]>([])
@@ -216,6 +219,30 @@ export function SettingsDialog({
                   </div>
                   <span className="text-muted-foreground">Also ⌘= / ⌘- / ⌘0. Applies at once.</span>
                 </div>
+                <fieldset className="grid gap-1">
+                  <legend className="mb-1 font-medium">Cluster list</legend>
+                  <label className="flex items-center gap-2">
+                    Sort by
+                    <select
+                      aria-label="Sort clusters"
+                      value={listSort}
+                      onChange={(e) => useClusterListPrefs.getState().setSort(e.target.value as ClusterSort)}
+                      className="rounded border bg-background px-1 py-0.5"
+                    >
+                      <option value="source">Kubeconfig order</option>
+                      <option value="name">Name</option>
+                    </select>
+                  </label>
+                  <label className="inline-flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={hideUnreachable}
+                      onChange={(e) => useClusterListPrefs.getState().setHideUnreachable(e.target.checked)}
+                    />
+                    Hide unreachable clusters
+                  </label>
+                  <span className="text-muted-foreground">Applies at once to the catalog and the cluster picker.</span>
+                </fieldset>
                 <NumberField
                   label="Informer grace (seconds)"
                   hint="How long an unused informer keeps running (10–3600)."

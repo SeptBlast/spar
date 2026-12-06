@@ -4,6 +4,7 @@ import { useStore } from 'zustand'
 import { useClusterStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
+import { ClusterPicker } from '@/features/catalog/ClusterPicker'
 import { HEALTH_DOT_CLASS, shortName, STATE_LABEL } from '@/features/clusters/health'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { useDiscovery } from '@/features/nav/discovery'
@@ -79,7 +80,6 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
   const clusters = useClusterStore()
   const cluster = usePaneCluster(paneId)
   const info = useStore(clusters, (s) => s.clusters.find((c) => c.id === cluster))
-  const count = useStore(clusters, (s) => s.clusters.length)
   const loaded = useStore(clusters, (s) => s.loaded)
   const connectError = useStore(clusters, (s) => (cluster ? s.connectErrors[cluster] : undefined))
   const pane = usePane(paneId)
@@ -109,12 +109,8 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
 
   let body
   if (!loaded) body = <Centered>Loading kubeconfig contexts…</Centered>
-  else if (!info)
-    body = (
-      <Centered>
-        {count > 0 ? `${count} contexts found. Pick a cluster in the catalog to connect.` : 'No kubeconfig contexts found.'}
-      </Centered>
-    )
+  // No cluster chosen yet: list them all here, not only in the catalog.
+  else if (!info) body = <ClusterPicker store={clusters} />
   else if (!usable)
     body = (
       <ConnectPlaceholder

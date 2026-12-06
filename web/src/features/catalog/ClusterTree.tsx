@@ -9,8 +9,9 @@ import { isMac } from './keyboard'
 import type { ClusterInfo } from '@/transport/types'
 import { ClusterAvatar, HealthDot } from './ClusterAvatar'
 import { ClusterMenu } from './ClusterMenu'
+import { useClusterListPrefs, visibleClusters } from './listPrefs'
 import { Hotbar } from './Hotbar'
-import { friendlyName, middleTruncate, PROVIDER_LABEL, sourceLabel } from './names'
+import { friendlyName, middleTruncate, sourceLabel } from './names'
 import { ProviderGlyph } from './providerGlyphs'
 import { firstChildTreeItem, TreeFocusContext, type TreeFocus } from './treeContext'
 
@@ -63,13 +64,6 @@ function groupBySource(clusters: ClusterInfo[], live: ReadonlySet<string>): Sour
   return [...groups.values()]
 }
 
-function matches(c: ClusterInfo, q: string): boolean {
-  if (!q) return true
-  return (
-    c.name.toLowerCase().includes(q) || c.provider.includes(q) || PROVIDER_LABEL[c.provider].toLowerCase().includes(q)
-  )
-}
-
 /** One visible treeitem, in display order. */
 type Item =
   { key: string; kind: 'source'; source: string } | { key: string; kind: 'cluster'; id: string; parent: string }
@@ -103,8 +97,8 @@ export function ClusterTree({ store, renderNav, onRefreshNav, onOpenSettings, cl
   useEffect(() => syncSummaryCache(store), [store])
   const liveIds = useStore(store, (s) => s.liveClusters)
   const [query, setQuery] = useState('')
-  const [sort, setSort] = useState<'source' | 'name'>('source')
-  const [hideUnreachable, setHideUnreachable] = useState(false)
+  const sort = useClusterListPrefs((s) => s.sort)
+  const hideUnreachable = useClusterListPrefs((s) => s.hideUnreachable)
   const [collapsedSources, setCollapsedSources] = useState<ReadonlySet<string>>(new Set())
   const [active, setActive] = useState<string | null>(null)
   // Mutable registry of mounted treeitems, read only in handlers.
@@ -112,11 +106,7 @@ export function ClusterTree({ store, renderNav, onRefreshNav, onOpenSettings, cl
   const q = query.trim().toLowerCase()
   const groups = useMemo(() => {
     const live = new Set(liveIds)
-    let shown = clusters.filter(
-      (c) => matches(c, q) && !(hideUnreachable && c.state === 'unreachable' && !live.has(c.id)),
-    )
-    if (sort === 'name') shown = [...shown].sort((a, b) => friendlyName(a).title.localeCompare(friendlyName(b).title))
-    return groupBySource(shown, live)
+    return groupBySource(visibleClusters(clusters, { query: q, sort, hideUnreachable, live }), live)
   }, [clusters, q, liveIds, sort, hideUnreachable])
 
   const items = useMemo(() => {
@@ -275,7 +265,7 @@ export function ClusterTree({ store, renderNav, onRefreshNav, onOpenSettings, cl
         <input
           type="search"
           aria-label="Filter clusters"
-          placeholder="Filter by name or provider"
+          title="Search clusters by name or provider"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           className={cn(
@@ -283,22 +273,6 @@ export function ClusterTree({ store, renderNav, onRefreshNav, onOpenSettings, cl
             'placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50',
           )}
         />
-        <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-          <select
-            aria-label="Sort clusters"
-            title="Sort clusters"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as 'source' | 'name')}
-            className="rounded border border-input bg-transparent px-1 py-0.5"
-          >
-            <option value="source">Kubeconfig order</option>
-            <option value="name">Name</option>
-          </select>
-          <label className="ml-auto inline-flex items-center gap-1" title="Hide clusters that could not be reached">
-            <input type="checkbox" checked={hideUnreachable} onChange={(e) => setHideUnreachable(e.target.checked)} />
-            Hide unreachable
-          </label>
-        </div>
       </div>
       {/* Plain overflow: Radix ScrollArea lays its content out as a table,
           which defeats truncation of long names. */}
