@@ -4,7 +4,7 @@
 
 **A modern Kubernetes IDE.** Everything you use Lens for, built from scratch: a fast Go backend, a keyboard-first React UI, built-in AI diagnosis with no paywall, and one codebase that runs as a desktop app or as a shared team server.
 
-> **Status:** Phase 1 (core desktop) is in progress on `feat/phase-1-core` at `e7bc50e`: 28 of 33 plan tasks done (1-21, 24, 25, 27-31 and 28b); Task 21 (logs and terminal dock) awaits its review and live check. Working today: the Go backend, the Wails desktop shell, the catalog tree and hotbar, per-cluster navigation, live tables for any resource, the Pod table with container status and metrics-server usage, rich Pod detail, GPU-first node display and cluster GPU inventory, detail panel YAML editing with conflict handling, and the bottom dock with log viewer and shells. Still to build: resizable panes (32), command palette and persistence (22), settings (33), split panes and compare (26), e2e and CI (23). See the [build log](docs/progress/phase-1.md), the [HLD](docs/architecture/HLD.md) and the [design spec](docs/superpowers/specs/2026-10-19-spar-design.md).
+> **Status:** Phase 1 (core desktop) is code-complete on `main`: all 33 plan tasks are done. Working today: the Go backend, the Wails desktop shell, the catalog tree and hotbar, per-cluster navigation, live tables for any resource, the Pod table with container status and metrics-server usage, rich Pod detail, GPU-first node display and cluster GPU inventory, YAML editing with conflict handling, the logs and shell dock, resizable panels, the ⌘K palette and keyboard map, saved layout, themes and text size, in-app settings and safe kubeconfig editing, split panes with cross-cluster compare and diff, and kind e2e tests with CI. Remaining: the final whole-branch review and the acceptance walkthrough against real clusters. See the [build log](docs/progress/phase-1.md), the [HLD](docs/architecture/HLD.md) and the [design spec](docs/superpowers/specs/2026-10-19-spar-design.md).
 
 ---
 
@@ -42,9 +42,9 @@ Phases follow spec §11. ✅ = working on the branch, 🚧 = in progress, the re
    - ✅ Production and read-only cluster tags enforced in the backend; audit log of every mutation and shell.
    - **GPU-first:** ✅ accelerator family and product on Node rows, GPU columns, GPU inventory API, accelerator icon and family filter chips, Resources cards, cluster GPU overview.
    - ✅ Logs and shell dock (log viewer with search and download, xterm.js shells).
-   - 🚧 ⌘K palette, keyboard map, persistence, Light/Dark/System themes, debug panel.
-   - Resizable columns, detail panel and dock; in-app settings and safe kubeconfig editing (validated, `.bak` kept).
-   - **Multiple live contexts:** ✅ several clusters live at once; planned: up to 4 split panes, compare merged or side by side, cross-cluster YAML diff.
+   - ✅ ⌘K palette, keyboard map, saved layout, Light/Dark/System themes, text size, debug panel.
+   - ✅ Resizable columns, detail panel and dock; in-app settings and safe kubeconfig editing (validated, `.bak` kept).
+   - **Multiple live contexts:** ✅ several clusters live at once, up to 4 split panes, compare merged or side by side, cross-cluster YAML diff.
 2. **Ops:** multi-pod logs, port-forward with auto-reconnect, scale/rollout/CronJob actions, cordon/drain with an eviction preview, node shell, debug containers, Helm releases (values diff, rollback, install), **cloud account discovery** (AKS/EKS/GKE with your own credentials), **GitOps** (Argo CD and Flux views with guarded actions), **Security Center** (built-in posture checks, Trivy Operator reports).
 3. **Metrics:** Prometheus / Mimir (with tenant header), NVIDIA DCGM GPU metrics, pod/container/node charts, Cost view. Basic metrics-server usage already ships in Phase 1.
 4. **AI:** Diagnose, Explain, Ask (read-only agent over your clusters), suggested fixes as reviewable diffs. Supports Claude, any OpenAI-compatible endpoint and Ollama. Secrets are redacted, with an AI policy per cluster.
