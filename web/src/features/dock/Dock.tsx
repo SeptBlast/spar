@@ -33,6 +33,9 @@ export function Dock() {
       if (primaryChord(e, 'KeyW') && e.target instanceof Node && root.current?.contains(e.target) && !chordBlocked(e)) {
         const s = dock.getState()
         if (!s.active) return
+        // A live shell closes only from its close button: a stray ⌘W must not end a prod session.
+        const cur = s.tabs.find((x) => x.id === s.active)
+        if (cur?.kind === 'exec' && cur.status === 'live') return
         e.preventDefault()
         s.close(s.active)
       }

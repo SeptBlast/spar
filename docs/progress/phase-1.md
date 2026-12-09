@@ -477,7 +477,22 @@ Deferred minors (open):
 - 32: The collapsed detail splitter still resizes; every column-drag move updates the store.
 - 33: Empty or context-less kubeconfig content is accepted (a .bak is kept); audit entries do not say which context changed; reads are not audited; rename and namespace edits rewrite the file without comments; changing a connected context's namespace disconnects it.
 
-**Spec drift flagged by the HLD, deferred to the final review:** no on-disk discovery cache (spec section 4.6), `MarkDegraded` unused, exec shell order bash then sh versus the spec's `/bin/sh` then `/bin/bash`. All **open**.
+**Spec drift flagged by the HLD (closed on `fix/phase-1-complete`)**
+- On-disk discovery cache (spec §4.6): preferred resources are cached in `~/.spar/cache/discovery/<cluster>/<crd-set>.json` (0600, atomic). The file name is keyed by every CRD's uid and resourceVersion, so CRD changes made while Spar was closed are seen; aggregated APIs are re-read after 6 h. Used only while the CRD informer runs. Standard library only (client-go's disk client would add three modules). **Fixed** (test added).
+- `MarkDegraded` now has a caller: an informer refused with 403 (RBAC) marks its cluster degraded with "access denied to <resource> (RBAC)", only while that connection is current (`cache.Options.OnForbidden`). **Fixed** (test added).
+- Shell order: kept bash then sh (bash is the better shell when present); the spec now says so. The spec's "custom command" is added: Run command on each container opens the dock with that command (for images with neither shell), kept for Reconnect and the saved layout. **Decision + Fixed.**
+
+**Phase 1 completion minors (closed on `fix/phase-1-complete`)**
+- ⌘W no longer closes a live shell tab (its close button still does). **Fixed.**
+- ⌘, and ⌘⇧D work while focus is in an input, editor or terminal. **Fixed.**
+- Cross-cluster diff: test that neither side asks to reveal a Secret. **Fixed.**
+- A kubeconfig save with no contexts is refused (remove the source instead). **Fixed.**
+- Kubeconfig audit entries name the change (`path#rename:a->b`, `#delete:x`, `#namespace:x=ns`). **Fixed.**
+- Exec early-input backlog stops at the cap instead of keeping later chunks after a gap. **Fixed.**
+- `dev-server.sh` removes its temp dir and explains when the kind cluster is missing; e2e pods use `RestartPolicy: Never`. **Fixed.**
+- Double-clicking the title bar zooms the window (the webview covers the hidden native title bar, so macOS never saw the double-click). **Fixed** (owner report).
+- `TestUnauthorizedWatchErrorMarksAuthExpiredAndStopsInformers` failed once in a full run and passed 3/3 alone with and without these changes. **Open (flaky).**
+
 
 ## 8. Incidents and process notes
 

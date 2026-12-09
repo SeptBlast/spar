@@ -66,6 +66,12 @@ describe('dockStore', () => {
     const ex = await dock.getState().openExec(TARGET)
     expect(calls('OpenExec')[0][1]).toEqual({ cluster: 'c1', namespace: 'ml', pod: 'web-0', container: 'app', command: [] })
     expect(dock.getState().tabs.find((x) => x.id === ex)?.kind).toBe('exec')
+
+    // A custom command is sent, named in the tab, and kept for Reconnect and the saved layout.
+    const cx = await dock.getState().openExec({ ...TARGET, command: ['/busybox/sh'] })
+    expect(calls('OpenExec')[1][1]).toMatchObject({ command: ['/busybox/sh'] })
+    expect(dock.getState().tabs.find((x) => x.id === cx)?.title).toBe('web-0/app $ /busybox/sh')
+    expect(dock.getState().serialize().tabs.find((x) => x.id === cx)?.command).toEqual(['/busybox/sh'])
   })
 
   it('never opens a session on a cluster that is not usable', async () => {

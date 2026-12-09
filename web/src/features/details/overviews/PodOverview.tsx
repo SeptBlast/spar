@@ -81,7 +81,7 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
   const dockProps = {
     readOnly,
     onLogs: (c: string) => void dock.getState().openLogs(podTarget(objRef, object, c)),
-    onShell: (c: string) => void dock.getState().openExec(podTarget(objRef, object, c)),
+    onShell: (c: string, command?: string[]) => void dock.getState().openExec({ ...podTarget(objRef, object, c), command }),
   }
 
   const now = new Date(nowMs)

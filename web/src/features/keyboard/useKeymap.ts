@@ -45,6 +45,17 @@ export function useKeymap(handlers: { onPalette(): void; onDebug(): void; onSett
         useTheme.getState().zoom(zoom)
         return
       }
+      // Settings and the debug panel open from anywhere, even while typing.
+      if (primaryChord(e, 'Comma') && h.current.onSettings) {
+        e.preventDefault()
+        h.current.onSettings()
+        return
+      }
+      if (primaryChord(e, 'KeyD', true)) {
+        e.preventDefault()
+        h.current.onDebug()
+        return
+      }
       // Panes: ⌘\ split side by side (⌘⇧\ stacked), ⌘1–⌘4 focus, ⌘W close.
       // Not while typing or in a dialog: closing a pane would drop unsaved
       // YAML edits, and editors keep their own meaning for these keys.
@@ -70,15 +81,6 @@ export function useKeymap(handlers: { onPalette(): void; onDebug(): void; onSett
         e.preventDefault()
         panes.closePane(panes.focused)
         return
-      }
-      if (primaryChord(e, 'Comma') && h.current.onSettings) {
-        e.preventDefault()
-        h.current.onSettings()
-        return
-      }
-      if (primaryChord(e, 'KeyD', true)) {
-        e.preventDefault()
-        h.current.onDebug()
       }
     }
     // Plain keys run after the focused component's own handlers (bubble

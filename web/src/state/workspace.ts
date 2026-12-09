@@ -91,6 +91,7 @@ function validDock(v: unknown): v is DockSnapshot {
         typeof t.container === 'string' &&
         Array.isArray(t.containers) &&
         t.containers.every((c) => isObj(c) && typeof c.name === 'string') &&
+        optStrings(t.command) &&
         isRef(t.ref),
     )
   )

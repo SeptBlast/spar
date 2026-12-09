@@ -29,6 +29,8 @@ export interface OpenTarget {
   pod: string
   container: string
   containers: ContainerOption[]
+  /** Shell only: run this instead of the default shell (/bin/bash, then /bin/sh). */
+  command?: string[]
 }
 
 /**
@@ -52,6 +54,8 @@ export interface DockTab {
   previous: boolean
   /** Logs only: ask the API server for timestamps. */
   timestamps: boolean
+  /** Shell only: a custom command; absent runs the default shell. */
+  command?: string[]
   status: TabStatus
   error: ApiError | null
   /** Bumped on every (re)open; panes reset their view when it changes. */
@@ -63,7 +67,7 @@ export interface DockSnapshot {
   open: boolean
   height: number
   active: string | null
-  tabs: Pick<DockTab, 'id' | 'kind' | 'title' | 'cluster' | 'ref' | 'container' | 'containers' | 'previous' | 'timestamps'>[]
+  tabs: Pick<DockTab, 'id' | 'kind' | 'title' | 'cluster' | 'ref' | 'container' | 'containers' | 'previous' | 'timestamps' | 'command'>[]
 }
 
 /** A chunk delivered to a pane: new log lines or shell output; null = reset. */
@@ -195,7 +199,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
                 previous: x.previous,
                 timestamps: x.timestamps,
               })
-            : await t.call('OpenExec', { cluster: x.cluster, namespace: ref.namespace, pod: ref.name, container, command: [] })
+            : await t.call('OpenExec', { cluster: x.cluster, namespace: ref.namespace, pod: ref.name, container, command: x.command ?? [] })
       } catch (e) {
         const err = toSparError(e)
         if (tab(id)?.epoch === epoch) patch(id, { status: 'ended', error: { code: err.code, message: err.message } })
@@ -218,12 +222,13 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       const x: DockTab = {
         id,
         kind,
-        title: `${target.pod}/${target.container}`,
+        title: target.command?.length ? `${target.pod}/${target.container} $ ${target.command.join(' ')}` : `${target.pod}/${target.container}`,
         cluster: target.cluster,
         sessionId: null,
         ref: { cluster: target.cluster, gvr: PODS, namespace: target.namespace, name: target.pod },
         container: target.container,
         containers: target.containers,
+        ...(target.command?.length && { command: target.command }),
         previous: false,
         timestamps: false,
         status: 'opening',
@@ -311,7 +316,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
           open: s.open,
           height: s.height,
           active: s.active,
-          tabs: s.tabs.map(({ id, kind, title, cluster, ref, container, containers, previous, timestamps }) => ({
+          tabs: s.tabs.map(({ id, kind, title, cluster, ref, container, containers, previous, timestamps, command }) => ({
             id,
             kind,
             title,
@@ -321,6 +326,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
             containers,
             previous,
             timestamps,
+            ...(command && { command }),
           })),
         }
       },

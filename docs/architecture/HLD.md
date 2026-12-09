@@ -391,7 +391,7 @@ stateDiagram-v2
     connecting --> ready: probe ok
     connecting --> unreachable: timeout or dial error
     connecting --> auth_expired: 401, exec plugin error, exec timeout
-    ready --> degraded: MarkDegraded, no caller yet
+    ready --> degraded: MarkDegraded on an informer 403 (RBAC)
     ready --> auth_expired: 401 mid-session, MarkAuthExpired
     degraded --> auth_expired: 401 mid-session
     unreachable --> connecting: user Retry
@@ -401,7 +401,7 @@ stateDiagram-v2
 ```
 
 - Backoff for the gated auto retry: 1 s, 2 s, 4 s … up to 60 s. Retries are only scheduled for token or client-cert contexts that were `ready` earlier in this process.
-- **Note (code):** `cluster.Manager.MarkDegraded` exists but no code path calls it yet. RBAC denials surface per view as `forbidden`.
+- **Note (code):** an informer refused with 403 marks the cluster degraded (`cache.Options.OnForbidden` calls `MarkDegraded` while that connection is current); the view also shows `forbidden`.
 - Kubeconfig changes (fsnotify, 300 ms debounce) trigger `Reload`. Unchanged contexts keep their connections, removed ones go to `disconnected`, and a source that fails to parse is flagged `invalid` without affecting the others.
 
 ### 5.3 The one-plugin-run residual
@@ -906,10 +906,10 @@ Open "minor (deferred)" items from the controller ledger that are still relevant
 
 | Item | Detail |
 |---|---|
-| Discovery disk cache | Spec §4.6 describes `~/.spar/cache/discovery`. The code caches in memory only (CRD-informer invalidated; 30 s TTL when CRDs cannot be watched). |
-| `MarkDegraded` unused | Exists in `cluster.Manager`; no caller. RBAC denials surface per view as `forbidden`. |
-| Exec shell order | Spec says `/bin/sh → /bin/bash`; code tries bash, then sh. |
-| Pane persistence | Spec §6.3 says restored panes show Connect. Panes are not persisted yet (Task 22); the placeholder already covers dropped and never-connected clusters. |
+| Discovery disk cache | Closed: preferred resources cached in `~/.spar/cache/discovery/<cluster>/<crd-set>.json`, keyed by the CRD set, 6 h TTL. |
+| `MarkDegraded` unused | Closed: an informer 403 marks the cluster degraded. |
+| Exec shell order | Closed: bash then sh kept; spec updated; Run command adds the custom command. |
+| Pane persistence | Closed: panes persist (Task 22) and restored panes show Connect. |
 
 ### 12.2 Backend
 

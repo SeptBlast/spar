@@ -16,6 +16,7 @@ import (
 	"github.com/SeptBlast/spar/internal/config"
 	"github.com/SeptBlast/spar/internal/event"
 	"github.com/SeptBlast/spar/internal/ops"
+	"github.com/SeptBlast/spar/internal/resources"
 )
 
 const (
@@ -60,6 +61,13 @@ func Bootstrap(ctx context.Context, emit event.Emitter) (*Core, func(), error) {
 		// and Core's disconnect hook stops its informers. Never retried
 		// unattended: the user reconnects explicitly.
 		OnAuthError: func(id string, conn *cluster.Conn, err error) { clusters.MarkAuthExpired(id, conn, err.Error()) },
+		// RBAC denies one resource: the cluster stays connected but is
+		// degraded (spec §4.7), only while that connection is current.
+		OnForbidden: func(id string, conn *cluster.Conn, gvr resources.GVR, _ error) {
+			if cur, ok := clusters.Get(id); ok && cur == conn {
+				clusters.MarkDegraded(id, "access denied to "+gvr.Resource+" (RBAC)")
+			}
+		},
 	})
 	c := New(Deps{
 		Config:    cfg,

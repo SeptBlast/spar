@@ -1,4 +1,5 @@
-import { ArrowRightLeft, FileText, SquareTerminal } from 'lucide-react'
+import { ArrowRightLeft, FileText, SquareChevronRight, SquareTerminal } from 'lucide-react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { GuardedButton } from '@/features/actions/GuardedButton'
 import { containerColor, containerTitle } from '@/features/resources/cells/ContainerDots'
@@ -75,7 +76,8 @@ export function ContainerSection({
   /** Absent (with onLogs/onShell) for a pod template: there is no pod to open. */
   readOnly?: boolean
   onLogs?(container: string): void
-  onShell?(container: string): void
+  /** Opens a shell; `command` runs instead of the default shell. */
+  onShell?(container: string, command?: string[]): void
 }) {
   const name = str(spec.name)
   const cs = containerState(spec, status, init)
@@ -94,6 +96,7 @@ export function ContainerSection({
     ? describeState(record(status.state), now, cs.state === 'running' ? cs.ready : undefined)
     : ''
   const template = !onLogs
+  const [runOpen, setRunOpen] = useState(false)
 
   return (
     <section aria-label={`Container ${name}`} className="grid gap-2 rounded border p-2">
@@ -129,9 +132,44 @@ export function ContainerSection({
             >
               <SquareTerminal aria-hidden />
             </GuardedButton>
+            <GuardedButton
+              size="icon-xs"
+              variant="ghost"
+              readOnly={!!readOnly}
+              aria-label={`Run command in ${name}`}
+              aria-expanded={runOpen}
+              title={readOnly ? undefined : `Run a command in ${name} (for images without bash or sh)`}
+              onClick={() => setRunOpen((o) => !o)}
+            >
+              <SquareChevronRight aria-hidden />
+            </GuardedButton>
           </span>
         )}
       </h4>
+      {runOpen && onShell && (
+        <form
+          className="flex gap-1"
+          onSubmit={(e) => {
+            e.preventDefault()
+            // shortcut: split on whitespace, no shell quoting; enough for `/busybox/sh` or `python3`.
+            const cmd = String(new FormData(e.currentTarget).get('command') ?? '').trim().split(/\s+/).filter(Boolean)
+            if (cmd.length === 0) return
+            setRunOpen(false)
+            onShell(name, cmd)
+          }}
+        >
+          <input
+            name="command"
+            aria-label={`Command for ${name}`}
+            autoFocus
+            placeholder="/busybox/sh"
+            className="h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1.5 font-mono text-xs outline-none focus-visible:border-ring"
+          />
+          <Button type="submit" size="xs" variant="outline">
+            Run
+          </Button>
+        </form>
+      )}
       <PropertiesTable>
         {!template && <Prop label="Status">{statusText || 'Waiting (not reported yet)'}</Prop>}
         <Prop label="Last Status">{status ? describeState(record(status.lastState), now) : ''}</Prop>

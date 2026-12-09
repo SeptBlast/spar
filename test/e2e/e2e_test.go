@@ -130,7 +130,9 @@ func (e *env) runPod(t *testing.T, name, script string) {
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: corev1.PodSpec{
 			TerminationGracePeriodSeconds: new(int64),
-			Containers:                    []corev1.Container{{Name: "c", Image: busybox, Command: []string{"sh", "-c", script}}},
+			// A restart would reset the scripts' counters the tests assert on.
+			RestartPolicy: corev1.RestartPolicyNever,
+			Containers:    []corev1.Container{{Name: "c", Image: busybox, Command: []string{"sh", "-c", script}}},
 		},
 	}
 	_, err := e.kube.CoreV1().Pods(e.ns).Create(context.Background(), pod, metav1.CreateOptions{})

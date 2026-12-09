@@ -104,6 +104,12 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
           lights. The title is centred like a native macOS window title. */}
       <header
         style={{ ...dragRegion, height: 28, fontSize: 12 }}
+        // The webview covers the hidden native title bar, so macOS never sees
+        // this double-click: zoom like a native title bar (not on buttons).
+        onDoubleClick={(e) => {
+          if ((e.target as Element).closest('button, a, input')) return
+          ;(window as { runtime?: { WindowToggleMaximise?(): void } }).runtime?.WindowToggleMaximise?.()
+        }}
         className="relative flex shrink-0 items-center border-b bg-rail pr-1.5 pl-[78px] text-muted-foreground"
       >
         <span className="pointer-events-none absolute inset-x-0 flex items-center justify-center gap-1.5">

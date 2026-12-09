@@ -134,7 +134,7 @@ func (c *Core) typesFor(ctx context.Context, id string) (*typeSet, error) {
 			}
 		}
 	}
-	types, err := resources.Discover(conn.Kube.Discovery(), crds)
+	types, err := resources.Discover(c.discoveryFor(id, conn, crds, h != nil), crds)
 	if err != nil {
 		return nil, apierr.As(err)
 	}

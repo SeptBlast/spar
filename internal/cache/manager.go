@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -55,6 +56,11 @@ type Options struct {
 	// fails that Acquire) and the cluster and its other informers keep
 	// running.
 	OnAuthError func(cluster string, conn *cluster.Conn, err error)
+	// OnForbidden is called when an informer's LIST or WATCH is refused
+	// with 403 (RBAC denies the resource). The cluster stays connected; the
+	// callback marks it degraded (spec §4.7). Same calling rules as
+	// OnAuthError; it may run once per retry.
+	OnForbidden func(cluster string, conn *cluster.Conn, gvr resources.GVR, err error)
 }
 
 // Manager owns the shared informers.
@@ -64,6 +70,7 @@ type Manager struct {
 	clock     clock.WithTicker
 	watchList bool
 	onAuth    func(cluster string, conn *cluster.Conn, err error)
+	onDenied  func(cluster string, conn *cluster.Conn, gvr resources.GVR, err error)
 
 	mu      sync.Mutex
 	entries map[Key]*entry
@@ -116,6 +123,7 @@ func NewManager(conns func(id string) (*cluster.Conn, bool), opts Options) *Mana
 		clock:     opts.Clock,
 		watchList: opts.WatchList,
 		onAuth:    opts.OnAuthError,
+		onDenied:  opts.OnForbidden,
 		entries:   map[Key]*entry{},
 	}
 }
@@ -135,7 +143,11 @@ func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 			m.mu.Unlock()
 			return nil, apierr.New(apierr.Unreachable, "cluster %q is not connected", k.Cluster)
 		}
-		e = newEntry(conn, k, ssarFrom(ctx), m.watchList, func(err error) { m.authFailed(k.Cluster, conn, err) })
+		e = newEntry(conn, k, ssarFrom(ctx), m.watchList, func(err error) { m.authFailed(k.Cluster, conn, err) }, func(err error) {
+			if m.onDenied != nil {
+				m.onDenied(k.Cluster, conn, k.GVR, err)
+			}
+		})
 		m.entries[k] = e
 		e.run(k, &m.timings)
 	}
@@ -216,7 +228,7 @@ func waitSynced(ctx context.Context, e *entry) bool {
 	return toolscache.WaitForCacheSync(done, e.inf.HasSynced)
 }
 
-func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onAuth func(error)) *entry {
+func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onAuth, onDenied func(error)) *entry {
 	gvr := k.GVR.ToSchema()
 	indexers := toolscache.Indexers{toolscache.NamespaceIndex: toolscache.MetaNamespaceIndexFunc}
 	probe := newSyncProbe(ssar)
@@ -258,6 +270,9 @@ func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onA
 			// refreshed once for this 401; that single run is unavoidable.)
 			onAuth(err)
 			return
+		}
+		if k8serrors.IsForbidden(err) {
+			onDenied(err)
 		}
 		toolscache.DefaultWatchErrorHandler(ctx, r, err)
 	})

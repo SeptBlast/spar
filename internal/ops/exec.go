@@ -87,6 +87,7 @@ func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, 
 	// turns out missing, it is replayed into the /bin/sh fallback.
 	var earlyMu sync.Mutex
 	var early []byte
+	var earlyFull bool
 	stdout := &chunkWriter{out: out}
 	command := req.Command
 	canFallback := len(command) == 0
@@ -126,8 +127,12 @@ func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, 
 		}()
 		keep := func(b []byte) {
 			earlyMu.Lock()
-			if stdout.n.Load() == 0 && len(early)+len(b) <= maxPendingInput {
-				early = append(early, b...)
+			if stdout.n.Load() == 0 && !earlyFull {
+				if len(early)+len(b) <= maxPendingInput {
+					early = append(early, b...)
+				} else {
+					earlyFull = true // stop: a later, smaller chunk would leave a gap in the replay
+				}
 			}
 			earlyMu.Unlock()
 		}
