@@ -278,6 +278,42 @@ export interface ClusterSummary {
   gpus: GPUInventoryRow[] | null
 }
 
+/** core.VolumeUsage: one mounted PVC's filesystem usage (bytes, inodes). */
+export interface VolumeUsage {
+  usedBytes: number
+  capacityBytes: number
+  availableBytes: number
+  inodesUsed?: number
+  inodes?: number
+}
+
+/** core.StorageClassUsage */
+export interface StorageClassUsage {
+  name: string
+  provisioner: string
+  default?: boolean
+  reclaimPolicy?: string
+  allowExpansion?: boolean
+  claims: number
+  bound: number
+  pending: number
+  lost: number
+  requestedBytes: number
+  capacityBytes: number
+  usedBytes: number
+  usedClaims: number
+  poolBytes?: number
+  poolReported?: boolean
+  maxVolumeBytes?: number
+}
+
+/** core.StorageSummary: volumes keyed "namespace/name". */
+export interface StorageSummary {
+  classes: StorageClassUsage[] | null
+  volumes: Record<string, VolumeUsage> | null
+  usageError?: string
+}
+
 /** core.Settings */
 export interface Settings {
   /** Files or folders; empty means defaultSources. */
@@ -327,6 +363,7 @@ export interface ApiMethods {
   /** Effective pod requests and limits (scheduler rule + overhead). */
   PodResources(ref: ObjectRef): Promise<ResourceSummary>
   ClusterSummary(clusterID: string): Promise<ClusterSummary>
+  StorageSummary(clusterID: string): Promise<StorageSummary>
   /** Keyed "namespace/name"; not_found when metrics-server is not installed. */
   PodMetrics(clusterID: string, namespaces: string[]): Promise<Record<string, Usage> | null>
   Debug(): Promise<DebugInfo>
@@ -369,6 +406,7 @@ export const API_METHODS = [
   'NodeResources',
   'PodResources',
   'ClusterSummary',
+  'StorageSummary',
   'PodMetrics',
   'Debug',
   'GetSettings',

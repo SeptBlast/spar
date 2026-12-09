@@ -293,6 +293,13 @@ func (a *App) ClusterSummary(clusterID string) (core.ClusterSummary, error) {
 	})
 }
 
+// StorageSummary binds core.API.StorageSummary.
+func (a *App) StorageSummary(clusterID string) (core.StorageSummary, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.StorageSummary, error) {
+		return api.StorageSummary(ctx, clusterID)
+	})
+}
+
 // PodMetrics binds core.API.PodMetrics.
 func (a *App) PodMetrics(clusterID string, namespaces []string) (map[string]core.Usage, error) {
 	return call1(a, func(ctx context.Context, api core.API) (map[string]core.Usage, error) {

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePanes } from '@/state/panes'
 import { clusterInfo, renderWithSpar } from '@/test/spar'
-import type { ClusterSummary, GPUInventoryRow, ResourceLine } from '@/transport/types'
+import type { ClusterSummary, GPUInventoryRow, ResourceLine, StorageSummary } from '@/transport/types'
 import { ClusterOverview, OVERVIEW_POLL_MS } from './ClusterOverview'
 import { useSummaryCache } from './summaryCache'
 
@@ -58,9 +58,21 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function renderOverview(summary: () => Promise<ClusterSummary>) {
+const STORAGE: StorageSummary = {
+  classes: [
+    { name: 'gp3', provisioner: 'ebs.csi.aws.com', default: true, reclaimPolicy: 'Delete', claims: 3, bound: 2, pending: 1, lost: 0,
+      requestedBytes: 30 * 2 ** 30, capacityBytes: 20 * 2 ** 30, usedBytes: 5 * 2 ** 30, usedClaims: 1 },
+    { name: 'lvm', provisioner: 'topolvm.io', claims: 0, bound: 0, pending: 0, lost: 0,
+      requestedBytes: 0, capacityBytes: 0, usedBytes: 0, usedClaims: 0, poolBytes: 100 * 2 ** 30, poolReported: true },
+  ],
+  volumes: {},
+  usageError: 'Volume usage needs permission to get nodes/proxy',
+}
+
+async function renderOverview(summary: () => Promise<ClusterSummary>, storage: () => Promise<StorageSummary> = async () => STORAGE) {
   const r = await renderWithSpar(<ClusterOverview paneId="pane-1" />, {
     ClusterSummary: summary,
+    StorageSummary: storage,
     Subscribe: async () => 'sub-1',
   })
   act(() => usePanes.getState().update('pane-1', { cluster: 'c1', view: 'overview' }))
@@ -70,6 +82,23 @@ async function renderOverview(summary: () => Promise<ClusterSummary>) {
 const summaryCalls = (calls: unknown[][]) => calls.filter((c) => c[0] === 'ClusterSummary')
 
 describe('ClusterOverview', () => {
+  it('shows storage per provider and class, and sections collapse', async () => {
+    await renderOverview(async () => SUMMARY)
+    const ebs = await screen.findByRole('region', { name: 'Provider ebs.csi.aws.com' })
+    expect(within(ebs).getByText('gp3')).toBeInTheDocument()
+    expect(within(ebs).getByText('(1 pending)')).toBeInTheDocument()
+    expect(within(ebs).getByRole('progressbar', { name: 'gp3 used' })).toHaveAttribute('aria-valuenow', '25')
+    expect(within(screen.getByRole('region', { name: 'Provider topolvm.io' })).getByText('Pool free: 100Gi')).toBeInTheDocument()
+    expect(screen.getByTestId('storage-usage-notice')).toHaveTextContent('nodes/proxy')
+
+    const toggle = screen.getByRole('button', { name: 'Storage' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(toggle)
+    expect(screen.queryByRole('region', { name: 'Provider ebs.csi.aws.com' })).toBeNull()
+    await userEvent.click(toggle)
+    expect(await screen.findByRole('region', { name: 'Provider ebs.csi.aws.com' })).toBeInTheDocument()
+  })
+
   it('ClusterOverview shows GPU inventory with cordoned and NotReady counts', async () => {
     const { t } = await renderOverview(async () => SUMMARY)
     const table = await screen.findByRole('table', { name: 'GPU inventory' })

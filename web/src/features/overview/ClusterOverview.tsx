@@ -1,5 +1,6 @@
-import { RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useMemo, type ReactNode } from 'react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, type ReactNode } from 'react'
+import { create } from 'zustand'
 import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
@@ -8,6 +9,8 @@ import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
 import { shortProduct } from '@/features/gpu/familyTokens'
 import { usePolledCall } from '@/features/resources/usePolledCall'
 import { usePaneCluster, useSubscription } from '@/features/resources/useSubscription'
+import { StorageSection } from '@/features/storage/StorageSection'
+import { useStorageSummary } from '@/features/storage/useStorageSummary'
 import { formatQuantity } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
 import { cellValue, type RowState } from '@/state/rows'
@@ -144,6 +147,41 @@ function Inventory({ rows, mig }: { rows: GPUInventoryRow[]; mig: boolean }) {
   )
 }
 
+/** Collapsed Overview sections, by title; shared by every cluster and kept for the session. */
+const useCollapsed = create<{ closed: Record<string, boolean>; toggle(title: string): void }>()((set) => ({
+  closed: {},
+  toggle: (title) => set((s) => ({ closed: { ...s.closed, [title]: !s.closed[title] } })),
+}))
+
+/** OverviewSection is a titled section whose heading expands or collapses it. */
+function OverviewSection({ title, extra, children }: { title: string; extra?: ReactNode; children: ReactNode }) {
+  const open = useCollapsed((s) => !s.closed[title])
+  const toggle = useCollapsed((s) => s.toggle)
+  const id = useId()
+  return (
+    <section aria-label={title} className="grid gap-2">
+      <h3 className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          onClick={() => toggle(title)}
+          className="flex items-center gap-1 rounded text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground"
+        >
+          <ChevronRight aria-hidden className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+          {title}
+        </button>
+        {extra}
+      </h3>
+      {open && (
+        <div id={id} className="grid gap-2">
+          {children}
+        </div>
+      )}
+    </section>
+  )
+}
+
 /**
  * ClusterOverview is the cluster's Overview entry (spec §6.1, §6.4): node
  * count with NotReady and cordoned pills, totals tiles for CPU, Memory,
@@ -165,6 +203,8 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
   const { state, error: nodesError, loading } = useSubscription(q)
   const fetchSummary = useCallback((id: string) => transport.call('ClusterSummary', id), [transport])
   const summary = usePolledCall<ClusterSummary>(usable && cluster ? cluster : null, fetchSummary, OVERVIEW_POLL_MS)
+  const storageOpen = useCollapsed((s) => !s.closed.Storage)
+  const storage = useStorageSummary(cluster, storageOpen)
   const cache = useSummaryCache((s) => s.set)
   useEffect(() => {
     if (cluster && summary.data) cache(cluster, summary.data)
@@ -236,8 +276,7 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
             <GpuTile rows={gpuRows} />
           </div>
 
-          <section aria-label="GPU inventory" className="grid gap-2">
-            <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">GPU inventory</h3>
+          <OverviewSection title="GPU inventory">
             {gpuRows.length === 0 ? (
               <p className="text-xs text-muted-foreground">No accelerator nodes in this cluster.</p>
             ) : (
@@ -246,12 +285,29 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
                 {migRows.length > 0 && <Inventory rows={migRows} mig />}
               </>
             )}
-          </section>
+          </OverviewSection>
 
-          <section aria-label="Totals" className="grid gap-2">
-            <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Totals</h3>
+          <OverviewSection
+            title="Storage"
+            extra={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Refresh storage"
+                title="Refresh storage"
+                disabled={!usable || storage.busy}
+                onClick={storage.refresh}
+              >
+                <RefreshCw aria-hidden className={cn(storage.busy && 'animate-spin')} />
+              </Button>
+            }
+          >
+            <StorageSection summary={storage} />
+          </OverviewSection>
+
+          <OverviewSection title="Totals">
             <ResourcesCard summary={{ lines: totals }} />
-          </section>
+          </OverviewSection>
         </>
       )}
     </div>

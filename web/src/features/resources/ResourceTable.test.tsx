@@ -44,6 +44,27 @@ beforeEach(() => {
 })
 
 describe('ResourceTable', () => {
+  it('PVC table shows Used per mounted claim and sorts by fullness', async () => {
+    usePanes.getState().update('pane-1', { gvr: { group: '', version: 'v1', resource: 'persistentvolumeclaims' } })
+    const G = 2 ** 30
+    render(
+      <ResourceTable
+        paneId="pane-1"
+        state={stateOf([row(1, '0'), row(2, '0'), row(3, '0')])}
+        onSelect={() => {}}
+        volumes={{
+          'default/pod-00001': { usedBytes: 2 * G, capacityBytes: 10 * G, availableBytes: 8 * G },
+          'default/pod-00002': { usedBytes: 19 * G, capacityBytes: 20 * G, availableBytes: G },
+        }}
+      />,
+    )
+    expect(screen.getByText('2Gi (20%)')).toBeInTheDocument()
+    expect(screen.getByText('19Gi (95%)')).toHaveClass('text-usage-high')
+    await userEvent.click(screen.getByRole('button', { name: /^Used/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^Used/ }))
+    expect(firstCellTexts()[0]).toBe('pod-00002')
+  })
+
   const widths = () => usePanes.getState().columnWidths['/pods'] ?? {}
 
   it('column resize updates pane columnWidths', async () => {

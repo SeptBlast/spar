@@ -14,6 +14,7 @@ import { ClusterOverview } from '@/features/overview/ClusterOverview'
 import { Filters } from '@/features/resources/Filters'
 import { ResourceTable } from '@/features/resources/ResourceTable'
 import { usePodMetrics } from '@/features/resources/usePodMetrics'
+import { useStorageSummary } from '@/features/storage/useStorageSummary'
 import { usePaneCluster, usePaneSubscription } from '@/features/resources/useSubscription'
 import { cn } from '@/lib/utils'
 import { MIN_PANE_SIZE, usePane, usePanes } from '@/state/panes'
@@ -248,12 +249,15 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
  * the cluster's types (Controlled By links) and, for Pods, metrics-server
  * usage polled while it is shown.
  */
-function PaneTable(props: Omit<ComponentProps<typeof ResourceTable>, 'types' | 'metrics'>) {
+function PaneTable(props: Omit<ComponentProps<typeof ResourceTable>, 'types' | 'metrics' | 'volumes'>) {
   const cluster = usePaneCluster(props.paneId)
   const usable = useClusterUsable(cluster)
   const discovery = useDiscovery(cluster, usable)
   const metrics = usePodMetrics(props.paneId)
-  return <ResourceTable {...props} types={discovery?.types} metrics={metrics} />
+  const pane = usePane(props.paneId)
+  const pvcs = pane?.view === 'resources' && pane.gvr?.group === '' && pane.gvr.resource === 'persistentvolumeclaims'
+  const storage = useStorageSummary(cluster, pvcs)
+  return <ResourceTable {...props} types={discovery?.types} metrics={metrics} volumes={pvcs ? storage.data?.volumes : null} />
 }
 
 /** Back (⌘[) and forward (⌘]) through the pane's link history. */
