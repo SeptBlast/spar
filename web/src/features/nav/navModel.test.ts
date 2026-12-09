@@ -66,6 +66,24 @@ describe('buildNav', () => {
     expect(labels(onlyNew)).toEqual(['Events'])
   })
 
+  it('Network keeps common kinds directly and groups Ingress and Gateway', () => {
+    const nav = buildNav([
+      ...CORE,
+      rt('networking.k8s.io', 'networkpolicies', 'NetworkPolicy', 'Network'),
+      rt('networking.k8s.io', 'ingresses', 'Ingress', 'Network'),
+      rt('networking.k8s.io', 'ingressclasses', 'IngressClass', 'Network'),
+      rt('gateway.networking.k8s.io', 'gateways', 'Gateway', 'Network'),
+    ])
+    expect(labels(children(nav, 'network'))).toEqual(['Services', 'NetworkPolicies', 'Ingress', 'Gateway'])
+    expect(labels(children(nav, 'network/ingress'))).toEqual(['Ingresses', 'IngressClasses'])
+    expect(labels(children(nav, 'network/gateway'))).toEqual(['Gateways'])
+    // No Gateway API served: no empty Gateway folder.
+    expect(labels(children(buildNav([...CORE, rt('networking.k8s.io', 'ingresses', 'Ingress', 'Network')]), 'network'))).toEqual([
+      'Services',
+      'Ingress',
+    ])
+  })
+
   it('Device Resources appears only with resource.k8s.io kinds', () => {
     expect(findNode(buildNav(CORE), 'device')).toBeUndefined()
     const nav = buildNav([
@@ -107,7 +125,8 @@ describe('buildNav', () => {
     expect(labels(groups)).toEqual(['cert-manager.io', 'monitoring.coreos.com'])
     expect(labels(children(nav, 'custom/cert-manager.io'))).toEqual(['Certificate', 'Issuer'])
     expect(labels(children(nav, 'custom/monitoring.coreos.com'))).toEqual(['Alertmanager', 'ServiceMonitor'])
-    expect(labels(children(nav, 'network'))).toEqual(['Services', 'Gateways', 'HTTPRoutes'])
+    expect(labels(children(nav, 'network'))).toEqual(['Services', 'Gateway'])
+    expect(labels(children(nav, 'network/gateway'))).toEqual(['Gateways', 'HTTPRoutes'])
   })
 
   it('handles a large discovery: ~50 CRD groups, multi-version resources, unknown Gateway API kinds', () => {
@@ -138,7 +157,7 @@ describe('buildNav', () => {
     expect(widgets[0].kind === 'type' && widgets[0].type.gvr.version).toBe('v2')
     const deploy = findNode(nav, 'workloads/deployments.apps')
     expect(deploy?.kind === 'type' && deploy.type.gvr.version).toBe('v1')
-    expect(labels(children(nav, 'network'))).toEqual(['Services', 'GatewayClasses', 'HTTPRoutes', 'XBackendPolicy'])
+    expect(labels(children(nav, 'network/gateway'))).toEqual(['GatewayClasses', 'HTTPRoutes', 'XBackendPolicy'])
     // Every node ID is unique.
     const ids: string[] = []
     const walk = (ns: NavNode[]) => ns.forEach((n) => (ids.push(n.id), n.kind === 'folder' && walk(n.children)))

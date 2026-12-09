@@ -502,6 +502,32 @@ func TestGetMasksSecretUnlessRevealed(t *testing.T) {
 
 const lastApplied = "kubectl.kubernetes.io/last-applied-configuration"
 
+func TestRevealSecretRefusedOnProductionAndAudited(t *testing.T) {
+	secret := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Secret",
+		"metadata": map[string]any{"name": "s1", "namespace": "default", "resourceVersion": "1"},
+		"data":     map[string]any{"password": "aHVudGVyMg=="},
+	}}
+	f := newFixture(t, secret)
+	ctx := context.Background()
+	prod := stream.ObjectRef{Cluster: "prod", GVR: secretGVR, Namespace: "default", Name: "s1"}
+	_, err := f.core.Get(ctx, prod, GetOptions{RevealSecret: true})
+	require.Equal(t, apierr.Forbidden, codeOf(t, err))
+	obj, err := f.core.Get(ctx, prod, GetOptions{})
+	require.NoError(t, err, "masked reads stay allowed on production")
+	require.NotContains(t, obj.YAML, "aHVudGVyMg==")
+
+	_, err = f.core.Get(ctx, stream.ObjectRef{Cluster: "dev", GVR: secretGVR, Namespace: "default", Name: "s1"}, GetOptions{RevealSecret: true})
+	require.NoError(t, err)
+	entries := f.audit.all()
+	require.Len(t, entries, 2)
+	require.Equal(t, "reveal-secret", entries[0].Verb)
+	require.Equal(t, "error", entries[0].Result)
+	require.Equal(t, "reveal-secret", entries[1].Verb)
+	require.Equal(t, "dev", entries[1].Cluster)
+	require.Equal(t, "ok", entries[1].Result)
+}
+
 func TestGetDropsEmptyAnnotationsOnMaskedSecret(t *testing.T) {
 	secret := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1", "kind": "Secret",

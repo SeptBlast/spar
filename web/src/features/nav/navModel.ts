@@ -55,13 +55,18 @@ const CONFIG = [
 
 export const GATEWAY_GROUP = 'gateway.networking.k8s.io'
 
+/** Common network kinds, directly under Network. */
 const NETWORK = [
   w('', 'services', 'Services'),
   w('', 'endpoints', 'Endpoints'),
   w('discovery.k8s.io', 'endpointslices', 'EndpointSlices'),
+  w('networking.k8s.io', 'networkpolicies', 'NetworkPolicies'),
+]
+
+/** Network > Ingress. */
+const INGRESS = [
   w('networking.k8s.io', 'ingresses', 'Ingresses'),
   w('networking.k8s.io', 'ingressclasses', 'IngressClasses'),
-  w('networking.k8s.io', 'networkpolicies', 'NetworkPolicies'),
 ]
 
 /** Gateway API kinds in display order; other kinds of the group follow by kind. */
@@ -169,7 +174,7 @@ export function buildNav(types: ResourceType[]): NavNode[] {
     .sort(byKind)
     .map((t) => ({
       kind: 'type',
-      id: typeNodeId('network', t),
+      id: typeNodeId('network/gateway', t),
       label: t.kind,
       type: t,
     }))
@@ -214,7 +219,15 @@ export function buildNav(types: ResourceType[]): NavNode[] {
     leaf('nodes', NODES),
     folder('workloads', 'Workloads', leaves('workloads', WORKLOADS)),
     folder('config', 'Config', leaves('config', CONFIG)),
-    folder('network', 'Network', [...leaves('network', NETWORK), ...leaves('network', GATEWAY), ...gatewayExtra]),
+    folder(
+      'network',
+      'Network',
+      [
+        ...leaves('network', NETWORK),
+        folder('network/ingress', 'Ingress', leaves('network/ingress', INGRESS)),
+        folder('network/gateway', 'Gateway', [...leaves('network/gateway', GATEWAY), ...gatewayExtra]),
+      ].filter((n): n is NavNode => n !== null),
+    ),
     folder('storage', 'Storage', leaves('storage', STORAGE)),
     folder('device', 'Device Resources', leaves('device', DEVICE)),
     leaf('namespaces', NAMESPACES),

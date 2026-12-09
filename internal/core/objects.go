@@ -70,6 +70,16 @@ func render(ref stream.ObjectRef, u *unstructured.Unstructured, reveal bool) (*O
 
 // Get fetches one object live from the API server.
 func (c *Core) Get(ctx context.Context, ref stream.ObjectRef, opts GetOptions) (*Object, error) {
+	if opts.RevealSecret && isSecret(ref) {
+		// Secret values are never shown on production clusters; every
+		// reveal elsewhere is audited.
+		if c.tags(ref.Cluster).Production {
+			err := apierr.New(apierr.Forbidden, "secret values are hidden on production clusters")
+			c.record("reveal-secret", ref, err)
+			return nil, err
+		}
+		defer c.record("reveal-secret", ref, nil)
+	}
 	conn, err := c.conn(ctx, ref.Cluster)
 	if err != nil {
 		return nil, err

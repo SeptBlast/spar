@@ -10,6 +10,7 @@ import { isAccelerator } from '@/lib/accelerators'
 import { Overview } from '../Overview'
 import { list, record, str, strings, type Obj } from '../fields'
 import { Collapsible } from './Collapsible'
+import { KeyValueEditor } from './KeyValueEditor'
 import { Badge, Section, SelectedPods, Stat, Summary, type Tone } from './kit'
 import { selectorString } from './kitFormat'
 import { count, toleration } from './podFormat'
@@ -293,18 +294,8 @@ export function ConfigMapOverview(props: OverviewProps) {
     >
       <Section title="Data">
         {data.length === 0 && binary.length === 0 && <p className="text-muted-foreground">No data</p>}
-        <ul className="grid gap-2" aria-label="Keys">
-          {data.map(([k, v]) => {
-            const text = str(v)
-            const long = text.length > 400 || text.split('\n').length > 12
-            const block = <pre className="max-h-80 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">{text}</pre>
-            return (
-              <li key={k} className="grid gap-1">
-                <span className="font-mono font-semibold">{k}</span>
-                {long ? <Collapsible label={`${text.split('\n').length} lines, ${text.length} characters`}>{block}</Collapsible> : block}
-              </li>
-            )
-          })}
+        <KeyValueEditor objRef={props.objRef} secret={false} keys={data.map(([k]) => k)} values={Object.fromEntries(data.map(([k, v]) => [k, str(v)]))} />
+        <ul className="grid gap-2" aria-label="Binary keys">
           {binary.map(([k, v]) => (
             <li key={k} className="flex gap-2">
               <span className="font-mono font-semibold">{k}</span>
@@ -348,15 +339,8 @@ export function SecretOverview(props: OverviewProps) {
         ) : keys.length === 0 ? (
           <p className="text-muted-foreground">No keys</p>
         ) : (
-          <ul className="flex flex-wrap gap-1" aria-label="Keys">
-            {keys.map((k) => (
-              <Chip key={k} title="Value hidden. Reveal it from the YAML tab.">
-                {k}
-              </Chip>
-            ))}
-          </ul>
+          <KeyValueEditor objRef={props.objRef} secret keys={keys} />
         )}
-        <p className="text-muted-foreground">Values are hidden. Use Edit (YAML tab) and Reveal to see them.</p>
       </Section>
     </Overview>
   )
