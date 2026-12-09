@@ -1,8 +1,10 @@
-import { ArrowRight, Globe, KeyRound, Lock, Server, ShieldCheck } from 'lucide-react'
+import { ArrowRight, ArrowRightLeft, Globe, KeyRound, Lock, Server, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { parse } from 'yaml'
 import { useTransport } from '@/app/spar'
+import { Button } from '@/components/ui/button'
 import { UsageBar } from '@/features/details/ResourcesCard'
+import { ForwardDialog } from '@/features/portforward/ForwardDialog'
 import { useStorageSummary } from '@/features/storage/useStorageSummary'
 import { formatBytes } from '@/lib/quantity'
 import { formatAge, useNow } from '@/lib/age'
@@ -48,6 +50,7 @@ function Chips({ values }: { values: string[] }) {
  */
 export function ServiceOverview(props: OverviewProps) {
   const { objRef, object, onSelect } = props
+  const [forwardPort, setForwardPort] = useState<number | null>(null)
   if (!object) return <Overview {...props} />
   const spec = record(object.spec)
   const type = str(spec.type) || 'ClusterIP'
@@ -98,6 +101,19 @@ export function ServiceOverview(props: OverviewProps) {
                   <span title="Target port on the pods">{str(p.targetPort ?? p.port)}</span>
                   {p.nodePort !== undefined && <span className="text-muted-foreground">(node port {str(p.nodePort)})</span>}
                   {str(p.appProtocol) && <span className="text-muted-foreground">{str(p.appProtocol)}</span>}
+                  {proto === 'TCP' && Object.keys(record(spec.selector)).length > 0 && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="font-sans"
+                      aria-label={`Forward… ${str(p.port)}`}
+                      title="Forward a local port to this Service port (follows a ready pod)"
+                      onClick={() => setForwardPort(Number(str(p.port)))}
+                    >
+                      <ArrowRightLeft aria-hidden />
+                      Forward…
+                    </Button>
+                  )}
                 </li>
               )
             })}
@@ -107,6 +123,12 @@ export function ServiceOverview(props: OverviewProps) {
       <Section title="Pods">
         <SelectedPods cluster={objRef.cluster} namespace={objRef.namespace} selector={selector} onSelect={onSelect} />
       </Section>
+      {forwardPort !== null && (
+        <ForwardDialog
+          target={{ cluster: objRef.cluster, namespace: objRef.namespace, kind: 'service', name: objRef.name, port: forwardPort }}
+          onOpenChange={(o) => !o && setForwardPort(null)}
+        />
+      )}
     </Overview>
   )
 }

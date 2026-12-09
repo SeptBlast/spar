@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useDockStore } from '@/app/spar'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
@@ -6,6 +6,7 @@ import { podTarget } from '@/features/dock/podTarget'
 import { useDiscovery } from '@/features/nav/discovery'
 import { LinkCell } from '@/features/resources/cells/LinkCell'
 import { kindTarget, openNamespace, openObject } from '@/features/resources/links'
+import { ForwardDialog } from '@/features/portforward/ForwardDialog'
 import { useNamespaceMetrics } from '@/features/resources/usePodMetrics'
 import { useNow } from '@/lib/age'
 import { formatTimestamp } from '@/lib/time'
@@ -75,6 +76,7 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
   const events = useObjectEvents(objRef)
   const dock = useDockStore()
   const { readOnly } = useClusterGuards(objRef.cluster)
+  const [forwardPort, setForwardPort] = useState<number | null>(null)
 
   if (!object) return <p className="p-3 text-xs text-muted-foreground">Loading…</p>
 
@@ -82,6 +84,7 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
     readOnly,
     onLogs: (c: string) => void dock.getState().openLogs(podTarget(objRef, object, c)),
     onShell: (c: string, command?: string[]) => void dock.getState().openExec({ ...podTarget(objRef, object, c), command }),
+    onForward: setForwardPort,
   }
 
   const now = new Date(nowMs)
@@ -116,6 +119,12 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
 
   return (
     <div className="grid gap-4 p-3 text-xs">
+      {forwardPort !== null && (
+        <ForwardDialog
+          target={{ cluster: objRef.cluster, namespace: objRef.namespace, kind: 'pod', name: objRef.name, port: forwardPort }}
+          onOpenChange={(o) => !o && setForwardPort(null)}
+        />
+      )}
       <MetricsSlot cluster={objRef.cluster} namespace={namespace} name={str(meta.name) || objRef.name} />
 
       <Section title="Resources">

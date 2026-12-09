@@ -19,6 +19,8 @@ type Event struct {
 	Data      string         `json:"data,omitempty"`
 	Lines     []string       `json:"lines,omitempty"`
 	Error     *apierr.Error  `json:"error,omitempty"`
+	// PortForward is set on "port-forward" events (an ops.PortForward).
+	PortForward any `json:"portForward,omitempty"`
 }
 
 // Emitter delivers an Event to the UI.

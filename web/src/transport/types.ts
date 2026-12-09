@@ -198,6 +198,29 @@ export interface LogsRequest {
   sinceSeconds?: number
 }
 
+/** ops.PortForwardRequest: localPort 0 picks a free port. */
+export interface PortForwardRequest {
+  cluster: string
+  namespace: string
+  kind: 'pod' | 'service'
+  name: string
+  port: number
+  localPort: number
+}
+
+/** ops.PortForward: bound on 127.0.0.1:localPort. */
+export interface PortForward extends PortForwardRequest {
+  id: string
+  pod: string
+  state: 'active' | 'reconnecting' | 'stopped'
+  message?: string
+}
+
+export interface PortForwardEvent {
+  type: 'port-forward'
+  portForward: PortForward
+}
+
 /** ops.ExecRequest */
 export interface ExecRequest {
   cluster: string
@@ -356,6 +379,9 @@ export interface ApiMethods {
   Delete(ref: ObjectRef, opts: DeleteOptions): Promise<void>
   OpenLogs(req: LogsRequest): Promise<string>
   OpenExec(req: ExecRequest): Promise<string>
+  StartPortForward(req: PortForwardRequest): Promise<PortForward>
+  StopPortForward(id: string): Promise<void>
+  ListPortForwards(): Promise<PortForward[] | null>
   SessionInput(id: string, data: string): Promise<void>
   SessionResize(id: string, cols: number, rows: number): Promise<void>
   CloseSession(id: string): Promise<void>
@@ -400,6 +426,9 @@ export const API_METHODS = [
   'Delete',
   'OpenLogs',
   'OpenExec',
+  'StartPortForward',
+  'StopPortForward',
+  'ListPortForwards',
   'SessionInput',
   'SessionResize',
   'CloseSession',
@@ -492,5 +521,6 @@ export type SparEvent =
   | ObjectDeletedEvent
   | SessionDataEvent
   | SessionClosedEvent
+  | PortForwardEvent
 
 export type SparEventType = SparEvent['type']

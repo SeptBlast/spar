@@ -99,8 +99,14 @@ func TestUnauthorizedWatchErrorMarksAuthExpiredAndStopsInformers(t *testing.T) {
 	}, 5*time.Second, 5*time.Millisecond)
 
 	for _, id := range []string{sub, obj} {
-		ev, found := f.events.find(func(e event.Event) bool { return e.Type == stream.EventError && e.SubID == id })
-		require.True(t, found, "sub %s needs a terminal error event", id)
+		// The hub drops subscriptions before it emits their terminal
+		// events, so under load the event can trail the count above.
+		var ev event.Event
+		require.Eventually(t, func() bool {
+			var found bool
+			ev, found = f.events.find(func(e event.Event) bool { return e.Type == stream.EventError && e.SubID == id })
+			return found
+		}, 5*time.Second, 5*time.Millisecond, "sub %s needs a terminal error event", id)
 		require.Equal(t, apierr.AuthExpired, ev.Error.Code)
 	}
 	_, found := f.events.find(func(e event.Event) bool { return e.Type == stream.EventError && e.SubID == other })

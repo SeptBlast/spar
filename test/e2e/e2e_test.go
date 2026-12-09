@@ -14,6 +14,8 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -209,4 +212,78 @@ func TestE2EExecBashFallback(t *testing.T) {
 	_, data, closed := e.ev.session(id)
 	require.Nil(t, closed, "session ended early: %+v", closed)
 	require.Contains(t, data, "shell=/bin/sh done-42", "the fallback shell ran the input")
+}
+
+// A Service forward reaches a ready backing pod over a real kubelet, and
+// keeps its local port when that pod is replaced.
+func TestE2EPortForwardService(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	script := `mkdir -p /www && hostname > /www/index.html && httpd -f -p 8080 -h /www`
+	mk := func(name string) {
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"app": "web"}},
+			Spec: corev1.PodSpec{
+				TerminationGracePeriodSeconds: new(int64),
+				RestartPolicy:                 corev1.RestartPolicyNever,
+				Containers: []corev1.Container{{
+					Name: "c", Image: busybox, Command: []string{"sh", "-c", script},
+					Ports:          []corev1.ContainerPort{{Name: "http", ContainerPort: 8080}},
+					ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(8080)}}, PeriodSeconds: 1},
+				}},
+			},
+		}
+		_, err := e.kube.CoreV1().Pods(e.ns).Create(ctx, pod, metav1.CreateOptions{})
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			p, err := e.kube.CoreV1().Pods(e.ns).Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				return false
+			}
+			for _, c := range p.Status.Conditions {
+				if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+					return true
+				}
+			}
+			return false
+		}, 90*time.Second, 500*time.Millisecond, "pod %s not ready", name)
+	}
+	_, err := e.kube.CoreV1().Services(e.ns).Create(ctx, &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "web"},
+		Spec: corev1.ServiceSpec{
+			Selector: map[string]string{"app": "web"},
+			Ports:    []corev1.ServicePort{{Port: 80, TargetPort: intstr.FromString("http")}},
+		},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	mk("web-1")
+
+	f, err := e.core.StartPortForward(ctx, ops.PortForwardRequest{Cluster: e.id, Namespace: e.ns, Kind: "service", Name: "web", Port: 80})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = e.core.StopPortForward(ctx, f.ID) })
+	require.Equal(t, "web-1", f.Pod)
+	get := func() (string, error) {
+		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", f.LocalPort))
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		return strings.TrimSpace(string(b)), err
+	}
+	body, err := get()
+	require.NoError(t, err)
+	require.Equal(t, "web-1", body)
+
+	// Replace the backing pod: the forward follows it on the same port.
+	mk("web-2")
+	require.NoError(t, e.kube.CoreV1().Pods(e.ns).Delete(ctx, "web-1", metav1.DeleteOptions{GracePeriodSeconds: new(int64)}))
+	require.Eventually(t, func() bool {
+		b, err := get()
+		return err == nil && b == "web-2"
+	}, 60*time.Second, 500*time.Millisecond, "forward did not move to web-2")
+
+	require.NoError(t, e.core.StopPortForward(ctx, f.ID))
+	_, err = get()
+	require.Error(t, err, "local port is closed after Stop")
 }
