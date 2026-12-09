@@ -283,6 +283,33 @@ func TestTimingLogKeepsLast50(t *testing.T) {
 	require.Equal(t, int64(maxTimings+6), got[maxTimings-1].Objects)
 }
 
+// A 403 is reported with the GVR and the connection, and the informer is
+// not stopped by it (the cluster stays connected, degraded).
+func TestForbiddenReportsGVR(t *testing.T) {
+	f := newFixture(t)
+	f.dyn.PrependReactor("list", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "", errors.New("rbac"))
+	})
+	denied := make(chan resources.GVR, 8)
+	m := NewManager(func(id string) (*cluster.Conn, bool) { c, ok := f.conns[id]; return c, ok },
+		Options{OnForbidden: func(id string, c *cluster.Conn, gvr resources.GVR, err error) {
+			if id == "c1" && c == f.conns["c1"] {
+				denied <- gvr
+			}
+		}})
+	t.Cleanup(m.Shutdown)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	_, err := m.Acquire(ctx, cmKey())
+	require.Error(t, err)
+	select {
+	case g := <-denied:
+		require.Equal(t, cmKey().GVR, g)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no forbidden report")
+	}
+}
+
 // A 401 stops the informer for good (not merely records the error) and is
 // reported once with the connection the informer was built on.
 func TestUnauthorizedStopsInformerAndReportsConn(t *testing.T) {

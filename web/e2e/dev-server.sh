@@ -10,7 +10,11 @@
 set -eu
 cluster="${SPAR_E2E_KIND:-spar-e2e}"
 home="$(mktemp -d)"
-kind get kubeconfig --name "$cluster" >"$home/kind.kubeconfig"
+trap 'rm -rf "$home"' EXIT
+if ! kind get kubeconfig --name "$cluster" >"$home/kind.kubeconfig"; then
+  echo "kind cluster \"$cluster\" not found: run kind create cluster --config test/e2e/kind.yaml" >&2
+  exit 1
+fi
 chmod 600 "$home/kind.kubeconfig"
 printf 'kubeconfigs:\n  - %s\n' "$home/kind.kubeconfig" >"$home/config.yaml"
 export SPAR_HOME="$home"

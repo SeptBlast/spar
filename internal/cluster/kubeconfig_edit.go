@@ -97,8 +97,14 @@ func (m *Manager) WriteKubeconfig(path, content string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := clientcmd.Load([]byte(content)); err != nil {
+	cfg, err := clientcmd.Load([]byte(content))
+	if err != nil {
 		return apierr.New(apierr.Invalid, "invalid kubeconfig: %v", err)
+	}
+	// An empty or context-less save would silently drop every cluster of
+	// the file; removing a source is done in Settings instead.
+	if len(cfg.Contexts) == 0 {
+		return apierr.New(apierr.Invalid, "kubeconfig has no contexts; to stop using this file, remove it from Kubeconfig sources")
 	}
 	m.editMu.Lock()
 	defer m.editMu.Unlock()

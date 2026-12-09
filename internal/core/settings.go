@@ -182,29 +182,34 @@ func (c *Core) ReadKubeconfig(_ context.Context, path string) (string, error) {
 // WriteKubeconfig validates and writes a configured kubeconfig file,
 // keeping a .bak copy. Every attempt is audited.
 func (c *Core) WriteKubeconfig(_ context.Context, path, content string) error {
-	return c.kubeconfigWrite(path, func() error { return c.clusters.WriteKubeconfig(path, content) })
+	return c.kubeconfigWrite(path, "", func() error { return c.clusters.WriteKubeconfig(path, content) })
 }
 
 // RenameContext renames a context in a configured kubeconfig file.
 func (c *Core) RenameContext(_ context.Context, path, oldName, newName string) error {
-	return c.kubeconfigWrite(path, func() error { return c.clusters.RenameContext(path, oldName, newName) })
+	return c.kubeconfigWrite(path, "rename:"+oldName+"->"+newName, func() error { return c.clusters.RenameContext(path, oldName, newName) })
 }
 
 // DeleteContext removes a context from a configured kubeconfig file.
 func (c *Core) DeleteContext(_ context.Context, path, name string) error {
-	return c.kubeconfigWrite(path, func() error { return c.clusters.DeleteContext(path, name) })
+	return c.kubeconfigWrite(path, "delete:"+name, func() error { return c.clusters.DeleteContext(path, name) })
 }
 
 // SetContextNamespace sets a context's default namespace.
 func (c *Core) SetContextNamespace(_ context.Context, path, name, namespace string) error {
-	return c.kubeconfigWrite(path, func() error { return c.clusters.SetContextNamespace(path, name, namespace) })
+	return c.kubeconfigWrite(path, "namespace:"+name+"="+namespace, func() error { return c.clusters.SetContextNamespace(path, name, namespace) })
 }
 
-// kubeconfigWrite runs write and records it with verb kubeconfig-write
-// (the file path as the name), refused attempts included.
-func (c *Core) kubeconfigWrite(path string, write func() error) (err error) {
+// kubeconfigWrite runs write and records it with verb kubeconfig-write,
+// refused attempts included. The name is the file path, plus "#<change>"
+// for a context edit so the audit log says which context changed.
+func (c *Core) kubeconfigWrite(path, change string, write func() error) (err error) {
+	name := path
+	if change != "" {
+		name += "#" + change
+	}
 	defer func() {
-		c.record("kubeconfig-write", stream.ObjectRef{GVR: resources.GVR{Resource: "kubeconfig"}, Name: path}, err)
+		c.record("kubeconfig-write", stream.ObjectRef{GVR: resources.GVR{Resource: "kubeconfig"}, Name: name}, err)
 	}()
 	return wrap(write())
 }

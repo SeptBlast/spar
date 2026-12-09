@@ -245,7 +245,7 @@ UI ◀── snapshot, then delta{added[], updated[], removed[]} ─────
 
 ### 4.6 Discovery and columns
 
-- Discovery is cached per cluster (memory plus `~/.spar/cache/discovery/<cluster>`). It refreshes on connect and whenever a CRD is added or changed, via a CRD informer.
+- Discovery is cached per cluster (memory plus `~/.spar/cache/discovery/<cluster>/`). The disk copy is keyed by the cluster's CRD set (every CRD's uid and resourceVersion), so it is re-read whenever a CRD is added, changed or removed, including while Spar was closed, and at least every 6 hours for aggregated APIs. The memory copy is dropped by the CRD informer.
 - **Columns:**
   - built-in definitions for core kinds (Pods, Deployments, Nodes, Services…) matching `kubectl get` plus Lens extras such as restarts, CPU and memory;
   - `additionalPrinterColumns` for CRDs (JSONPath evaluated against the unstructured object);
@@ -326,7 +326,7 @@ Long-running operations are **sessions**. Each has an ID and is multiplexed over
 
 ### 5.2 Shell
 - `remotecommand` with the WebSocket executor, falling back to SPDY. Supports TTY and resize via `TerminalSizeQueue`.
-- Container picker, with `/bin/sh` → `/bin/bash` → custom command.
+- Container picker. The shell is `/bin/bash`, falling back to `/bin/sh` when bash is missing; "Run command" runs a custom command instead (for images with neither).
 - **Debug container (Phase 2):** ephemeral container with a configurable image (default `busybox`), for distroless pods.
 - **Node shell (Phase 2):** a short-lived privileged pod pinned to the node, using `nsenter -t 1 -m -u -i -n -p`. The image is configurable, the UI labels it as privileged, and the pod is deleted when the session closes or on next start if it was orphaned (labelled `spar.dev/node-shell`).
 
