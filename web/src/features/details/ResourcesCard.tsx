@@ -17,7 +17,7 @@ const LEVEL_TEXT = { ok: 'text-usage-ok', warn: 'text-usage-warn', high: 'text-u
 const LEVEL_BG = { ok: 'bg-usage-ok', warn: 'bg-usage-warn', high: 'bg-usage-high' } as const
 
 /** UsageBar draws requested/allocatable: green under 70%, amber 70–90%, red above. */
-export function UsageBar({ fraction, label }: { fraction: number; label: string }) {
+export function UsageBar({ fraction, label, what = 'requested' }: { fraction: number; label: string; what?: string }) {
   const f = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0))
   const pct = Math.round(f * 100)
   const level = usageLevel(f)
@@ -25,7 +25,7 @@ export function UsageBar({ fraction, label }: { fraction: number; label: string 
     <div className="flex items-center gap-1.5">
       <div
         role="progressbar"
-        aria-label={`${label} requested`}
+        aria-label={`${label} ${what}`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}

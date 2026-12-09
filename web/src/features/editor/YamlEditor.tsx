@@ -1,4 +1,6 @@
 import { Eye, LoaderCircle, Save } from 'lucide-react'
+import { useClusterGuards } from '@/features/actions/useClusterGuards'
+import { PROD_SECRET_TOOLTIP } from '@/features/details/overviews/KeyValueEditor'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
@@ -44,6 +46,8 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
   const transport = useTransport()
   const theme = useEditorTheme()
   const secret = isSecretRef(objRef)
+  // The backend refuses to reveal Secrets on production clusters.
+  const { production } = useClusterGuards(objRef.cluster)
 
   const [base, setBase] = useState<Base | null>(null)
   const [text, setText] = useState('')
@@ -153,7 +157,14 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
           Save
         </GuardedButton>
         {secret && !revealed && (
-          <GuardedButton size="xs" variant="outline" readOnly={readOnly} disabled={deleted} onClick={() => setConfirmReveal(true)}>
+          <GuardedButton
+            size="xs"
+            variant="outline"
+            readOnly={readOnly}
+            disabled={deleted || production}
+            title={production ? PROD_SECRET_TOOLTIP : undefined}
+            onClick={() => setConfirmReveal(true)}
+          >
             <Eye aria-hidden />
             Reveal
           </GuardedButton>

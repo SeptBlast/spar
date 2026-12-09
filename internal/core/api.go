@@ -40,6 +40,7 @@ type API interface {
 	NodeResources(ctx context.Context, ref stream.ObjectRef) (ResourceSummary, error)
 	PodResources(ctx context.Context, ref stream.ObjectRef) (ResourceSummary, error)
 	ClusterSummary(ctx context.Context, clusterID string) (ClusterSummary, error)
+	StorageSummary(ctx context.Context, clusterID string) (StorageSummary, error)
 	PodMetrics(ctx context.Context, clusterID string, namespaces []string) (map[string]Usage, error)
 	Debug(ctx context.Context) (DebugInfo, error)
 	GetSettings(ctx context.Context) (Settings, error)

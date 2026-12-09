@@ -29,7 +29,7 @@ import { filterByGpu } from '@/features/gpu/gpuFilter'
 import { GpuFilterChips } from '@/features/gpu/GpuFilterChips'
 import { Splitter } from '@/features/layout/Splitter'
 import { formatAge, useNow } from '@/lib/age'
-import { parseQuantity } from '@/lib/quantity'
+import { formatBytes, parseQuantity } from '@/lib/quantity'
 import { shortName } from '@/features/clusters/health'
 import { cn } from '@/lib/utils'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, columnWidthKey, usePane, usePanes } from '@/state/panes'
@@ -43,7 +43,7 @@ import {
   type RowState,
   type Sort,
 } from '@/state/rows'
-import type { ObjectRef, ResourceType, Row } from '@/transport/types'
+import type { ObjectRef, ResourceType, Row, VolumeUsage } from '@/transport/types'
 import { ContainerDots, containerSeverity } from './cells/ContainerDots'
 import { LinkCell } from './cells/LinkCell'
 import { rowWarning, WarningCell } from './cells/WarningCell'
@@ -57,6 +57,8 @@ const SELECT_COLUMN = '__select'
 const CLUSTER_COLUMN = 'Cluster'
 const WARNING_COLUMN = '__warning'
 const CPU_COLUMN = 'CPU'
+/** PVC table: live usage of mounted claims (kubelet stats). */
+const USED_COLUMN = 'Used'
 const MEMORY_COLUMN = 'Memory'
 const CONTAINERS_COLUMN = 'Containers'
 const ROW_HEIGHT = 28
@@ -101,6 +103,25 @@ function isNodesGVR(gvr: { group: string; resource: string } | null): boolean {
   return !!gvr && gvr.group === '' && gvr.resource === 'nodes'
 }
 
+function usedFraction(v: VolumeUsage | undefined): number {
+  return v && v.capacityBytes > 0 ? v.usedBytes / v.capacityBytes : -1
+}
+
+/** VolumeUsedCell: used bytes and percent of the volume, amber past 80%, red past 90%. */
+function VolumeUsedCell({ usage }: { usage: VolumeUsage | undefined }) {
+  if (!usage) return <span className="text-muted-foreground" title="Not mounted, or usage not reported">—</span>
+  const f = usedFraction(usage)
+  const pct = Math.round(Math.max(0, f) * 100)
+  return (
+    <span
+      className={cn('tabular-nums', f >= 0.9 ? 'text-usage-high' : f >= 0.8 ? 'text-usage-warn' : undefined)}
+      title={`${formatBytes(usage.usedBytes)} of ${formatBytes(usage.capacityBytes)} used, ${formatBytes(usage.availableBytes)} free`}
+    >
+      {formatBytes(usage.usedBytes)} ({pct}%)
+    </span>
+  )
+}
+
 function metricsKey(r: Row): string {
   return `${r.namespace}/${r.name}`
 }
@@ -143,6 +164,8 @@ interface ResourceTableProps {
   types?: ResourceType[] | null
   /** Pod usage from metrics-server (Pods table only). */
   metrics?: PodMetrics
+  /** Mounted claims' usage keyed "namespace/name" (PVC table only). */
+  volumes?: Record<string, VolumeUsage> | null
 }
 
 /**
@@ -160,6 +183,7 @@ export function ResourceTable({
   onDeleteSelected,
   types,
   metrics,
+  volumes,
 }: ResourceTableProps) {
   const pane = usePane(paneId)
   const update = usePanes((s) => s.update)
@@ -167,6 +191,7 @@ export function ResourceTable({
   const widths = usePanes((s) => (gvr ? s.columnWidths[columnWidthKey(gvr)] : undefined))
   const setColumnWidth = usePanes((s) => s.setColumnWidth)
   const pods = isPodsGVR(gvr)
+  const pvcs = !!gvr && gvr.group === '' && gvr.resource === 'persistentvolumeclaims'
   const nodes = isNodesGVR(gvr)
   const merged = (pane?.compareClusters?.length ?? 0) > 1
   const gpuFilter = nodes ? pane?.gpuFilter : undefined
@@ -218,14 +243,16 @@ export function ResourceTable({
       [WARNING_COLUMN]: (r) => (rowWarning(r, Date.now()) ? 1 : 0),
       // Worst state first when descending, then by count.
       [CONTAINERS_COLUMN]: (r) => containerSeverity(r.containers) * 10_000 + (r.containers?.length ?? 0),
+      // Fullest first when descending; unmounted claims sort as empty.
+      [USED_COLUMN]: (r) => usedFraction(volumes?.[`${r.namespace}/${r.name}`]),
     }),
-    [usage],
+    [usage, volumes],
   )
 
   const data = useMemo(() => {
     const sort = toSort(sorting)
     // state.order is already sorted by DEFAULT_SORT.
-    const keys = sort === DEFAULT_SORT ? state.order : sortKeys(state, sort, pods ? extraSort : undefined)
+    const keys = sort === DEFAULT_SORT ? state.order : sortKeys(state, sort, pods || pvcs ? extraSort : undefined)
     const rows: Row[] = []
     for (const k of keys) {
       const r = state.byKey.get(k)
@@ -336,6 +363,15 @@ export function ResourceTable({
           id: AGE_COLUMN,
           header: 'Age',
           cell: ({ row }) => <AgeCell createdAt={row.original.createdAt} />,
+        }) as ColumnDef<typeof features, Row, unknown>,
+      )
+    }
+    if (pvcs && cols.length > 0) {
+      defs.push(
+        helper.accessor((r: Row) => String(volumes?.[`${r.namespace}/${r.name}`]?.usedBytes ?? ''), {
+          id: USED_COLUMN,
+          header: USED_COLUMN,
+          cell: ({ row }) => <VolumeUsedCell usage={volumes?.[`${row.original.namespace}/${row.original.name}`]} />,
         }) as ColumnDef<typeof features, Row, unknown>,
       )
     }

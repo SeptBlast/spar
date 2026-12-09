@@ -29,7 +29,8 @@ function podRow(name: string, status = 'ok'): Row {
 }
 
 /** Renders the registered overview for `objRef` with a live pods subscription. */
-async function show(objRef: ObjectRef, object: Record<string, unknown>, pods: Row[] = []) {
+async function show(objRef: ObjectRef, object: Record<string, unknown>, pods: Row[] = [], getYaml = '') {
+  const gets: unknown[] = []
   const onSelect = vi.fn()
   const subs: Query[] = []
   const Comp = overviewFor(objRef)
@@ -41,8 +42,16 @@ async function show(objRef: ObjectRef, object: Record<string, unknown>, pods: Ro
       return 'sub-pods'
     },
     Unsubscribe: async () => {},
+    Get: async (_ref, opts) => {
+      gets.push(opts)
+      return { yaml: getYaml } as never
+    },
+    StorageSummary: async () => ({
+      classes: [],
+      volumes: { 'ml/data': { usedBytes: 9 * 2 ** 30, capacityBytes: 10 * 2 ** 30, availableBytes: 2 ** 30, inodesUsed: 50, inodes: 1000 } },
+    }),
   })
-  return { onSelect, subs }
+  return { onSelect, subs, gets }
 }
 
 describe('workload overviews', () => {
@@ -180,11 +189,15 @@ describe('config, storage and cluster overviews', () => {
     expect(screen.getByText('debug')).toBeInTheDocument()
   })
 
-  it('a Secret shows key names, never values', async () => {
-    await show(ref('', 'secrets', 'db'), { kind: 'Secret', type: 'kubernetes.io/basic-auth', metadata: { name: 'db' }, data: { password: '***' } })
+  it('a Secret shows key names from the masked copy, never values', async () => {
+    // The live object is metadata only (as the secrets informer delivers it).
+    const { gets } = await show(ref('', 'secrets', 'db'), { kind: 'Secret', metadata: { name: 'db', resourceVersion: '4' } }, [],
+      "kind: Secret\ntype: kubernetes.io/basic-auth\ndata:\n  username: '***'\n  password: '***'\n")
+    expect(await screen.findByText('password')).toBeInTheDocument()
+    expect(screen.getByText('username')).toBeInTheDocument()
     expect(screen.getByText('kubernetes.io/basic-auth')).toBeInTheDocument()
-    expect(screen.getByText('password')).toBeInTheDocument()
     expect(screen.queryByText('***')).toBeNull()
+    expect(gets).toEqual([{ revealSecret: false }])
   })
 
   it('a PVC shows phase, capacity and links its volume', async () => {
@@ -195,6 +208,10 @@ describe('config, storage and cluster overviews', () => {
       status: { phase: 'Bound', capacity: { storage: '20Gi' } },
     })
     expect(screen.getByText('Bound')).toBeInTheDocument()
+    // Live usage of the mounted claim (kubelet stats via StorageSummary).
+    expect(await screen.findByText('9Gi used of 10Gi (1Gi free)')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Volume used' })).toHaveAttribute('aria-valuenow', '90')
+    expect(screen.getByText('Inodes 50 of 1000')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'pv-123' }))
     expect(onSelect).toHaveBeenCalledWith({ cluster: 'c1', gvr: { group: '', version: 'v1', resource: 'persistentvolumes' }, namespace: '', name: 'pv-123' })
   })

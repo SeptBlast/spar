@@ -1,9 +1,16 @@
 import { ArrowRight, Globe, KeyRound, Lock, Server, ShieldCheck } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { parse } from 'yaml'
+import { useTransport } from '@/app/spar'
+import { UsageBar } from '@/features/details/ResourcesCard'
+import { useStorageSummary } from '@/features/storage/useStorageSummary'
+import { formatBytes } from '@/lib/quantity'
 import { formatAge, useNow } from '@/lib/age'
 import { isAccelerator } from '@/lib/accelerators'
 import { Overview } from '../Overview'
 import { list, record, str, strings, type Obj } from '../fields'
 import { Collapsible } from './Collapsible'
+import { KeyValueEditor } from './KeyValueEditor'
 import { Badge, Section, SelectedPods, Stat, Summary, type Tone } from './kit'
 import { selectorString } from './kitFormat'
 import { count, toleration } from './podFormat'
@@ -287,18 +294,8 @@ export function ConfigMapOverview(props: OverviewProps) {
     >
       <Section title="Data">
         {data.length === 0 && binary.length === 0 && <p className="text-muted-foreground">No data</p>}
-        <ul className="grid gap-2" aria-label="Keys">
-          {data.map(([k, v]) => {
-            const text = str(v)
-            const long = text.length > 400 || text.split('\n').length > 12
-            const block = <pre className="max-h-80 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">{text}</pre>
-            return (
-              <li key={k} className="grid gap-1">
-                <span className="font-mono font-semibold">{k}</span>
-                {long ? <Collapsible label={`${text.split('\n').length} lines, ${text.length} characters`}>{block}</Collapsible> : block}
-              </li>
-            )
-          })}
+        <KeyValueEditor objRef={props.objRef} secret={false} keys={data.map(([k]) => k)} values={Object.fromEntries(data.map(([k, v]) => [k, str(v)]))} />
+        <ul className="grid gap-2" aria-label="Binary keys">
           {binary.map(([k, v]) => (
             <li key={k} className="flex gap-2">
               <span className="font-mono font-semibold">{k}</span>
@@ -317,36 +314,62 @@ export function ConfigMapOverview(props: OverviewProps) {
  */
 export function SecretOverview(props: OverviewProps) {
   const { object } = props
+  const masked = useMaskedSecret(props.objRef, str(record(object?.metadata).resourceVersion))
   if (!object) return <Overview {...props} />
-  const keys = [...Object.keys(record(object.data)), ...Object.keys(record(object.stringData))]
-  const type = str(object.type) || 'Opaque'
+  // The live watch is metadata only (values never enter the cache): key
+  // names and type come from the backend's masked copy.
+  const keys = masked ? [...Object.keys(record(masked.data)), ...Object.keys(record(masked.stringData))] : []
+  const type = str(masked?.type ?? object.type) || 'Opaque'
   return (
     <Overview
       {...props}
       summary={
         <Summary>
           <Badge tone="info" icon={KeyRound} label={type} title="Secret type" />
-          <Stat label="Keys" value={keys.length} />
-          {object.immutable === true && <Badge tone="idle" icon={Lock} label="Immutable" title="data cannot be changed" />}
+          <Stat label="Keys" value={masked ? keys.length : '…'} />
+          {(masked?.immutable ?? object.immutable) === true && (
+            <Badge tone="idle" icon={Lock} label="Immutable" title="data cannot be changed" />
+          )}
         </Summary>
       }
     >
       <Section title="Keys">
-        {keys.length === 0 ? (
+        {!masked ? (
+          <p className="text-muted-foreground">Loading key names…</p>
+        ) : keys.length === 0 ? (
           <p className="text-muted-foreground">No keys</p>
         ) : (
-          <ul className="flex flex-wrap gap-1" aria-label="Keys">
-            {keys.map((k) => (
-              <Chip key={k} title="Value hidden. Reveal it from the YAML tab.">
-                {k}
-              </Chip>
-            ))}
-          </ul>
+          <KeyValueEditor objRef={props.objRef} secret keys={keys} />
         )}
-        <p className="text-muted-foreground">Values are hidden. Use Edit (YAML tab) and Reveal to see them.</p>
       </Section>
     </Overview>
   )
+}
+
+/**
+ * useMaskedSecret reads a Secret's masked copy (Get, values replaced by the
+ * backend, never revealed) again whenever its resourceVersion changes.
+ */
+function useMaskedSecret(ref: OverviewProps['objRef'], rv: string): Obj | null {
+  const t = useTransport()
+  const key = `${JSON.stringify(ref)}@${rv}`
+  const [state, setState] = useState<{ key: string; obj: Obj } | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    t.call('Get', ref, { revealSecret: false }).then(
+      (o) => {
+        if (cancelled) return
+        const parsed: unknown = parse(o?.yaml ?? '')
+        setState({ key, obj: record(parsed) })
+      },
+      () => {},
+    )
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key covers ref and rv
+  }, [t, key])
+  return state?.key === key ? state.obj : null
 }
 
 const PHASE_TONE: Record<string, Tone> = { Bound: 'ok', Available: 'ok', Pending: 'warn', Released: 'warn', Lost: 'error', Failed: 'error' }
@@ -354,6 +377,9 @@ const PHASE_TONE: Record<string, Tone> = { Bound: 'ok', Available: 'ok', Pending
 /** PVCOverview: phase, requested versus actual capacity, class, modes and the bound volume. */
 export function PVCOverview(props: OverviewProps) {
   const { objRef, object, onSelect } = props
+  // One StorageSummary on open (and Refresh); mounted claims report usage.
+  const storage = useStorageSummary(objRef.cluster, true, true)
+  const usage = storage.data?.volumes?.[`${objRef.namespace}/${objRef.name}`]
   if (!object) return <Overview {...props} />
   const spec = record(object.spec)
   const status = record(object.status)
@@ -370,6 +396,28 @@ export function PVCOverview(props: OverviewProps) {
         </Summary>
       }
     >
+      <Section title="Usage">
+        {usage ? (
+          <div className="grid gap-1">
+            <span className="flex items-center gap-2">
+              <span className="tabular-nums">
+                {formatBytes(usage.usedBytes)} used of {formatBytes(usage.capacityBytes)} ({formatBytes(usage.availableBytes)} free)
+              </span>
+              <UsageBar fraction={usage.capacityBytes > 0 ? usage.usedBytes / usage.capacityBytes : 0} label="Volume" what="used" />
+            </span>
+            {!!usage.inodes && (
+              <span className="text-muted-foreground tabular-nums">
+                Inodes {usage.inodesUsed ?? 0} of {usage.inodes}
+              </span>
+            )}
+          </div>
+        ) : (
+          <p className="text-muted-foreground">
+            {storage.data?.usageError ??
+              (storage.data ? 'Not reported: the claim is not mounted by a running pod.' : storage.error ? storage.error.message : 'Loading usage…')}
+          </p>
+        )}
+      </Section>
       <Section title="Claim Properties">
         <PropertiesTable>
           <Prop label="Requested">{requested}</Prop>
