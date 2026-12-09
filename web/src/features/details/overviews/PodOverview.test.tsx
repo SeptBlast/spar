@@ -214,17 +214,22 @@ describe('PodOverview', () => {
     expect(startup.slice(1).map((li) => li.textContent)).toEqual(['delay 0s', 'timeout 5s', 'period 10s', 'success 1', 'failure 60'])
   })
 
-  it('Forward disabled with phase tooltip', async () => {
-    await renderPod()
+  it('Forward on a container port starts a port forward to the pod', async () => {
+    const reqs: unknown[] = []
+    await renderPod({
+      StartPortForward: async (req) => {
+        reqs.push(req)
+        return { ...req, id: 'pf1', pod: req.name, state: 'active', localPort: 8080 }
+      },
+    })
     const main = container('main')
     expect(within(main).getByText('http: 8080/TCP')).toBeInTheDocument()
-    expect(within(main).getByText('metrics: 9090/TCP')).toBeInTheDocument()
-    const forwards = screen.getAllByRole('button', { name: /^Forward…/ })
-    expect(forwards).toHaveLength(4)
-    for (const b of forwards) {
-      expect(b).toBeDisabled()
-      expect(b.closest('[title]')).toHaveAttribute('title', 'Port-forward arrives in Phase 2')
-    }
+    await userEvent.click(within(main).getByRole('button', { name: 'Forward… http: 8080/TCP' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Port forward' })
+    expect(within(dialog).getByRole('textbox', { name: 'Local port' })).toHaveValue('8080')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(reqs).toEqual([{ cluster: ISTIO_POD_REF.cluster, namespace: ISTIO_POD_REF.namespace, kind: 'pod', name: ISTIO_POD_REF.name, port: 8080, localPort: 8080 }])
   })
 
   it('metrics slot shows current usage from metrics-server', async () => {

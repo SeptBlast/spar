@@ -37,6 +37,9 @@ type API interface {
 	SessionInput(ctx context.Context, id string, data string) error
 	SessionResize(ctx context.Context, id string, cols, rows uint16) error
 	CloseSession(ctx context.Context, id string) error
+	StartPortForward(ctx context.Context, req ops.PortForwardRequest) (ops.PortForward, error)
+	StopPortForward(ctx context.Context, id string) error
+	ListPortForwards(ctx context.Context) ([]ops.PortForward, error)
 	NodeResources(ctx context.Context, ref stream.ObjectRef) (ResourceSummary, error)
 	PodResources(ctx context.Context, ref stream.ObjectRef) (ResourceSummary, error)
 	ClusterSummary(ctx context.Context, clusterID string) (ClusterSummary, error)

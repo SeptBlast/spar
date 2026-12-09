@@ -77,6 +77,8 @@ type Core struct {
 	typesMu sync.Mutex
 	types   map[string]*clusterTypes
 
+	forwards *ops.PortForwards
+
 	// saveMu serialises SaveSettings so its read of the previous config,
 	// the persisted write and SetSources apply as one step.
 	saveMu sync.Mutex
@@ -113,6 +115,7 @@ func New(deps Deps) *Core {
 	if c.sessions == nil {
 		c.sessions = ops.NewRegistry(emit)
 	}
+	c.forwards = ops.NewPortForwards(func(f ops.PortForward) { emit(event.Event{Type: "port-forward", PortForward: &f}) })
 	c.hub = deps.Hub
 	if c.hub == nil {
 		c.hub = stream.NewHub(c.cache, c.columnSource, c.kubeSource, emit, stream.HubOptions{})
@@ -130,6 +133,7 @@ func (c *Core) dropCluster(id string, conn *cluster.Conn) {
 	c.cache.StopCluster(id, conn)
 	c.releaseCRDWatchesFor(id, conn)
 	c.forgetMetrics(id)
+	c.forwards.StopCluster(id)
 }
 
 // kubeSource is the hub's non-blocking typed-client lookup.
@@ -186,6 +190,7 @@ func (c *Core) DisconnectCluster(_ context.Context, id string) error {
 		c.releaseCRDWatchesFor(id, conn)
 		c.forgetMetrics(id)
 	}
+	c.forwards.StopCluster(id)
 	return nil
 }
 
@@ -281,6 +286,7 @@ func (c *Core) Shutdown(timeout time.Duration) {
 		done := make(chan struct{})
 		go func() {
 			c.sessions.CloseAll()
+			c.forwards.StopAll()
 			close(done)
 		}()
 		select {

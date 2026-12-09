@@ -293,6 +293,25 @@ func (a *App) ClusterSummary(clusterID string) (core.ClusterSummary, error) {
 	})
 }
 
+// StartPortForward binds core.API.StartPortForward.
+func (a *App) StartPortForward(req ops.PortForwardRequest) (ops.PortForward, error) {
+	return call1(a, func(ctx context.Context, api core.API) (ops.PortForward, error) {
+		return api.StartPortForward(ctx, req)
+	})
+}
+
+// StopPortForward binds core.API.StopPortForward.
+func (a *App) StopPortForward(id string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.StopPortForward(ctx, id) })
+}
+
+// ListPortForwards binds core.API.ListPortForwards.
+func (a *App) ListPortForwards() ([]ops.PortForward, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]ops.PortForward, error) {
+		return api.ListPortForwards(ctx)
+	})
+}
+
 // StorageSummary binds core.API.StorageSummary.
 func (a *App) StorageSummary(clusterID string) (core.StorageSummary, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.StorageSummary, error) {

@@ -67,3 +67,33 @@ func (c *Core) SessionResize(_ context.Context, id string, cols, rows uint16) er
 func (c *Core) CloseSession(_ context.Context, id string) error {
 	return wrap(c.sessions.Close(id))
 }
+
+// StartPortForward forwards a local port (127.0.0.1) to a pod or Service
+// port of a connected cluster (spec §5.3). Audited as port-forward.
+func (c *Core) StartPortForward(ctx context.Context, req ops.PortForwardRequest) (f ops.PortForward, err error) {
+	gvr := podsGVR
+	if req.Kind == "service" {
+		gvr = resources.GVR{Version: "v1", Resource: "services"}
+	}
+	ref := stream.ObjectRef{Cluster: req.Cluster, GVR: gvr, Namespace: req.Namespace, Name: req.Name}
+	defer func() { c.record("port-forward", ref, err) }()
+	conn, err := c.conn(ctx, req.Cluster)
+	if err != nil {
+		return ops.PortForward{}, err
+	}
+	if conn.REST == nil {
+		return ops.PortForward{}, apierr.New(apierr.Internal, "cluster %q has no REST config", req.Cluster)
+	}
+	// The forward outlives this call: scoped to the Core, not the request.
+	return c.forwards.Start(c.ctx, conn.REST, conn.Kube, req)
+}
+
+// StopPortForward ends a port forward.
+func (c *Core) StopPortForward(_ context.Context, id string) error {
+	return wrap(c.forwards.Stop(id))
+}
+
+// ListPortForwards returns the running port forwards.
+func (c *Core) ListPortForwards(_ context.Context) ([]ops.PortForward, error) {
+	return c.forwards.List(), nil
+}

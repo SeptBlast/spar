@@ -12,7 +12,6 @@ import { ProbeChips } from './ProbeChips'
 import { Chip, Prop, PropertiesTable } from './PropertiesTable'
 
 /** Tooltip of the disabled port Forward… button until Phase 2. */
-export const FORWARD_TOOLTIP = 'Port-forward arrives in Phase 2'
 
 const DOT_CLASS = {
   green: 'bg-status-ok',
@@ -67,6 +66,7 @@ export function ContainerSection({
   now,
   readOnly,
   onLogs,
+  onForward,
   onShell,
 }: {
   spec: Obj
@@ -76,6 +76,8 @@ export function ContainerSection({
   /** Absent (with onLogs/onShell) for a pod template: there is no pod to open. */
   readOnly?: boolean
   onLogs?(container: string): void
+  /** Forward a container port (absent for a pod template). */
+  onForward?(port: number): void
   /** Opens a shell; `command` runs instead of the default shell. */
   onShell?(container: string, command?: string[]): void
 }) {
@@ -186,12 +188,18 @@ export function ContainerSection({
                 return (
                   <li key={text} className="flex items-center gap-2">
                     <span className="font-mono">{text}</span>
-                    <span className="inline-flex" title={FORWARD_TOOLTIP}>
-                      <Button size="xs" variant="outline" disabled aria-label={`Forward… ${text}`}>
+                    {onForward && (str(p.protocol) || 'TCP') === 'TCP' && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        aria-label={`Forward… ${text}`}
+                        title={`Forward a local port to ${num(p.containerPort, 0)}`}
+                        onClick={() => onForward(num(p.containerPort, 0))}
+                      >
                         <ArrowRightLeft aria-hidden />
                         Forward…
                       </Button>
-                    </span>
+                    )}
                   </li>
                 )
               })}
