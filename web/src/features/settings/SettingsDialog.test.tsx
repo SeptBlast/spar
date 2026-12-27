@@ -77,6 +77,38 @@ describe('SettingsDialog', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('must be between 10 and 3600')
     expect(grace).toHaveValue(5)
   })
+
+  it('shows the config.yaml load error under General until a save succeeds', async () => {
+    useAppSettings.getState().apply({ ...SETTINGS, configError: 'a copy was kept at /tmp/copy' })
+    await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
+      GetSettings: async () => ({ ...SETTINGS, configError: 'a copy was kept at /tmp/copy' }),
+      SaveSettings: async () => {},
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('a copy was kept at /tmp/copy')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(useAppSettings.getState().configError).toBeUndefined())
+  })
+
+  it('keeps the edits and shows no error when the user cancels the confirmation', async () => {
+    const onOpenChange = vi.fn()
+    let asked = 0
+    await renderWithSpar(<SettingsDialog open onOpenChange={onOpenChange} />, {
+      GetSettings: async () => SETTINGS,
+      SaveSettings: async () => {
+        asked++
+        throw new SparError('forbidden', 'cancelled by user')
+      },
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    const save = await within(dialog).findByRole('button', { name: 'Save' })
+    await userEvent.click(save)
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(asked).toBe(1)
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
 })
 
 describe('KubeconfigEditor', () => {
@@ -105,6 +137,23 @@ describe('KubeconfigEditor', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(writes.at(-1)).toEqual(['/home/u/.kube/config', 'apiVersion: v1\nkind: Config\ncurrent-context: a\n'])
     expect(await screen.findByRole('status')).toHaveTextContent('Saved. A backup was kept as config.bak')
+  })
+
+  it('KubeconfigEditor stays quiet and keeps text when the user cancels the confirmation', async () => {
+    await renderWithSpar(<KubeconfigEditor path="/a" />, {
+      ReadKubeconfig: async () => '# a\n',
+      WriteKubeconfig: async () => {
+        throw new SparError('forbidden', 'cancelled by user')
+      },
+    })
+    const editor = await screen.findByRole('textbox', { name: 'YAML editor' })
+    await userEvent.type(editor, 'x')
+    const save = screen.getByRole('button', { name: 'Save file' })
+    await userEvent.click(save)
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(editor).toHaveValue('# a\nx')
   })
 
   it('asks before discarding unsaved kubeconfig edits on file switch or close', async () => {

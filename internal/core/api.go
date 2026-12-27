@@ -83,9 +83,11 @@ type EventItem struct {
 
 // DebugInfo reports live backend resource counts.
 type DebugInfo struct {
-	ActiveInformers int `json:"activeInformers"`
-	Subscriptions   int `json:"subscriptions"`
-	Sessions        int `json:"sessions"`
+	// Version is the Spar release version ("dev" for a local build).
+	Version         string `json:"version"`
+	ActiveInformers int    `json:"activeInformers"`
+	Subscriptions   int    `json:"subscriptions"`
+	Sessions        int    `json:"sessions"`
 	// Timings are the cold-start stages of the last informers started.
 	Timings []SyncTiming `json:"timings"`
 }

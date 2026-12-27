@@ -6,17 +6,21 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/event"
 )
 
+// MaxSessions caps the live sessions of a Registry.
+const MaxSessions = 64
+
 // Session is a single long-running operation. Kind is "logs" or "exec".
 type Session struct {
-	ID   string
-	Kind string
+	ID      string
+	Kind    string
+	Cluster string
 
 	cancel context.CancelFunc
 
@@ -103,26 +107,41 @@ func NewRegistry(emit event.Emitter) *Registry {
 	return &Registry{emit: emit, sessions: map[string]*Session{}}
 }
 
-func newID() string {
+// randRead is crypto/rand.Read; tests replace it.
+var randRead = rand.Read
+
+func newID() (string, error) {
 	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		panic(fmt.Sprintf("ops: crypto/rand: %v", err))
+	if _, err := randRead(b); err != nil {
+		return "", apierr.New(apierr.Internal, "generate session id: %v", err)
 	}
-	return hex.EncodeToString(b)
+	return hex.EncodeToString(b), nil
 }
 
-// Start registers a session, runs run in a goroutine and returns the ID.
-// When run returns, the session is removed and session-closed is emitted.
-// After CloseAll, run is never called: the session is closed at once with an
-// internal "shutting down" error.
-func (r *Registry) Start(parent context.Context, kind string, run func(ctx context.Context, s *Session) error) string {
+// Start registers a session of cluster, runs run in a goroutine and returns
+// the ID. When run returns, the session is removed and session-closed is
+// emitted. It fails with invalid once MaxSessions are live. After CloseAll,
+// run is never called: the session is closed at once with an internal
+// "shutting down" error.
+func (r *Registry) Start(parent context.Context, cluster, kind string, run func(ctx context.Context, s *Session) error) (string, error) {
 	ctx, cancel := context.WithCancel(parent)
-	s := &Session{Kind: kind, cancel: cancel}
+	s := &Session{Kind: kind, Cluster: cluster, cancel: cancel}
 
 	r.mu.Lock()
+	if !r.closed && len(r.sessions) >= MaxSessions {
+		r.mu.Unlock()
+		cancel()
+		return "", apierr.New(apierr.Invalid, "too many open sessions")
+	}
 	for {
-		s.ID = newID()
-		if _, taken := r.sessions[s.ID]; !taken {
+		id, err := newID()
+		if err != nil {
+			r.mu.Unlock()
+			cancel()
+			return "", err
+		}
+		if _, taken := r.sessions[id]; !taken {
+			s.ID = id
 			break
 		}
 	}
@@ -132,7 +151,7 @@ func (r *Registry) Start(parent context.Context, kind string, run func(ctx conte
 		// Emitted asynchronously so the caller learns the ID first.
 		go r.emit(event.Event{Type: "session-closed", SessionID: s.ID,
 			Error: apierr.New(apierr.Internal, "shutting down")})
-		return s.ID
+		return s.ID, nil
 	}
 	r.sessions[s.ID] = s
 	r.wg.Add(1)
@@ -153,7 +172,22 @@ func (r *Registry) Start(parent context.Context, kind string, run func(ctx conte
 		}
 		r.emit(ev)
 	}()
-	return s.ID
+	return s.ID, nil
+}
+
+// CloseCluster cancels the sessions of cluster whose kind is one of kinds
+// (every kind when none is given). They are removed at once, so no further
+// input reaches them; session-closed follows asynchronously.
+func (r *Registry) CloseCluster(cluster string, kinds ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, s := range r.sessions {
+		if s.Cluster != cluster || (len(kinds) > 0 && !slices.Contains(kinds, s.Kind)) {
+			continue
+		}
+		delete(r.sessions, id)
+		s.cancel()
+	}
 }
 
 func safeRun(ctx context.Context, s *Session, run func(context.Context, *Session) error) (err error) {

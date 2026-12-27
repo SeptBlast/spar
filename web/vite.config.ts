@@ -7,16 +7,20 @@ import { defineConfig } from 'vitest/config'
 // Content-Security-Policy for the bundled desktop app. Everything is served
 // from the Wails asset server ('self'); Wails injects only same-origin
 // /wails/*.js scripts, and Go→JS calls are evaluated natively (not subject
-// to CSP). Inline styles are needed by Radix and Monaco; Monaco workers are
-// same-origin files (blob: kept for worker fallbacks).
+// to CSP). Inline styles are needed by Radix and Monaco. Monaco workers are
+// same-origin files: src/lib/monaco.ts supplies getWorker, so Monaco never
+// falls back to its blob: workers.
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
   "font-src 'self' data:",
-  "worker-src 'self' blob:",
+  "worker-src 'self'",
   "connect-src 'self'",
+  "base-uri 'none'",
+  "object-src 'none'",
+  "form-action 'none'",
 ].join('; ')
 
 // Build only: the dev server needs inline scripts and a websocket for HMR.

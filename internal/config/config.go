@@ -19,6 +19,20 @@ type ClusterTags struct {
 	ReadOnly   bool `json:"readOnly"`
 	// Color overrides the cluster's derived avatar colour (any CSS colour).
 	Color string `json:"color,omitempty"`
+	// File and Context bind a stored entry to one kubeconfig context: the
+	// absolute kubeconfig path and the context name in it. The cluster ID
+	// keying Config.Clusters depends on load order, so tags apply only where
+	// the binding matches. An entry without a binding (hand written or from
+	// an older version) is bound to whichever context has its ID on load.
+	// cluster.Manager owns both fields.
+	File    string `json:"file,omitempty"`
+	Context string `json:"context,omitempty"`
+}
+
+// Unbound returns t without its binding: the tags alone.
+func (t ClusterTags) Unbound() ClusterTags {
+	t.File, t.Context = "", ""
+	return t
 }
 
 // Config is the on-disk user configuration.
@@ -35,6 +49,9 @@ type Config struct {
 	LogBufferLines int `json:"logBufferLines,omitempty"`
 	// MetricsPollSeconds is the metrics-server polling interval; zero means the default.
 	MetricsPollSeconds int `json:"metricsPollSeconds,omitempty"`
+
+	// dir is where Load read the config from; see Persist.
+	dir string
 }
 
 // Clone returns a copy that shares no slices or maps with c.
@@ -51,7 +68,8 @@ func (c *Config) Clone() *Config {
 	return &out
 }
 
-// Dir returns $SPAR_HOME or ~/.spar, creating it with mode 0700.
+// Dir returns $SPAR_HOME or ~/.spar, creating it with mode 0700 or
+// tightening an existing directory to it.
 func Dir() (string, error) {
 	dir := os.Getenv("SPAR_HOME")
 	if dir == "" {
@@ -64,6 +82,10 @@ func Dir() (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", apierr.New(apierr.Internal, "create config dir: %v", err)
 	}
+	// MkdirAll leaves the mode of an existing directory alone.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", apierr.New(apierr.Internal, "restrict config dir: %v", err)
+	}
 	return dir, nil
 }
 
@@ -71,12 +93,12 @@ func Dir() (string, error) {
 func Load(dir string) (*Config, error) {
 	b, err := os.ReadFile(filepath.Join(dir, fileName))
 	if errors.Is(err, os.ErrNotExist) {
-		return &Config{}, nil
+		return &Config{dir: dir}, nil
 	}
 	if err != nil {
 		return nil, apierr.New(apierr.Internal, "read config: %v", err)
 	}
-	c := &Config{}
+	c := &Config{dir: dir}
 	if err := yaml.Unmarshal(b, c); err != nil {
 		return nil, apierr.New(apierr.Invalid, "malformed config: %v", err)
 	}
@@ -117,6 +139,15 @@ func (c *Config) Save(dir string) error {
 		return apierr.New(apierr.Internal, "write config: %v", err)
 	}
 	return nil
+}
+
+// Persist saves c back to the directory Load read it from. A Config that did
+// not come from Load has none, and Persist does nothing.
+func (c *Config) Persist() error {
+	if c.dir == "" {
+		return nil
+	}
+	return c.Save(c.dir)
 }
 
 // Tags returns the tags for a cluster; unknown IDs yield the zero value.

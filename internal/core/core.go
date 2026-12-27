@@ -2,9 +2,11 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/audit"
+	"github.com/SeptBlast/spar/internal/buildinfo"
 	"github.com/SeptBlast/spar/internal/cache"
 	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/config"
@@ -26,9 +29,9 @@ import (
 //
 // cache.Manager calls its conns func while holding its own mutex, so that
 // func must only use the non-blocking cluster.Manager.Get, never Connect.
-// cluster.Manager.MarkAuthExpired runs its OnDisconnect hooks (which call the
-// hub and the cache) only after releasing cluster.Manager.mu, so the order
-// above is never inverted. Core.typesMu is a leaf: nothing is called on the cache, hub or cluster
+// cluster.Manager runs its OnDisconnect hooks (which call the hub and the
+// cache) only after releasing cluster.Manager.mu, so the order above is never
+// inverted. Core.typesMu is a leaf: nothing is called on the cache, hub or cluster
 // manager while it is held. Cluster tags and the hotbar live in the cluster
 // manager (Tags/SetTags, Hotbar/SetHotbar, under cluster.Manager.mu); Core
 // keeps no config of its own.
@@ -45,6 +48,11 @@ type Deps struct {
 	Sessions *ops.Registry
 	Audit    audit.Logger
 	Emit     event.Emitter
+	// Confirm shows a native dialog, outside the webview, and reports the
+	// user's approval. Nil denies every guarded action.
+	Confirm func(title, message string) bool
+	// ConfigError, when set, says why config.yaml was not loaded.
+	ConfigError string
 }
 
 type (
@@ -63,6 +71,10 @@ type Core struct {
 	emit     event.Emitter
 	user     string
 
+	confirmFn func(title, message string) bool
+	// configError is Deps.ConfigError until settings are saved.
+	configError atomic.Pointer[string]
+
 	// ctx scopes sessions to the Core's lifetime rather than a UI call.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -77,8 +89,10 @@ type Core struct {
 	typesMu sync.Mutex
 	types   map[string]*clusterTypes
 
-	// saveMu serialises SaveSettings so its read of the previous config,
-	// the persisted write and SetSources apply as one step.
+	// saveMu serialises SaveSettings and SetClusterTags so the read of the
+	// previous config, the user's confirmation, the persisted write and
+	// SetSources apply as one step. Held across dialogs, never taken by a
+	// disconnect hook.
 	saveMu sync.Mutex
 
 	// metricsMu (a leaf) guards metricsAPI, the per-connection
@@ -108,6 +122,11 @@ func New(deps Deps) *Core {
 		types:    map[string]*clusterTypes{},
 		logsFn:   ops.StreamLogs,
 		execFn:   ops.Exec,
+
+		confirmFn: deps.Confirm,
+	}
+	if deps.ConfigError != "" {
+		c.configError.Store(&deps.ConfigError)
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	if c.sessions == nil {
@@ -117,8 +136,9 @@ func New(deps Deps) *Core {
 	if c.hub == nil {
 		c.hub = stream.NewHub(c.cache, c.columnSource, c.kubeSource, emit, stream.HubOptions{})
 	}
-	// A cluster whose credentials expire is dropped by the cluster manager;
-	// tell the hub (terminal error event) and the cache (stop informers).
+	// The cluster manager drops a connection whose credentials expire, whose
+	// kubeconfig entry is replaced or removed, or that is re-dialled; tell the hub (terminal error
+	// event), the cache (stop informers) and the sessions.
 	// Registered here, so no manager lock is held when they run.
 	c.clusters.OnDisconnect(c.dropCluster)
 	return c
@@ -126,7 +146,14 @@ func New(deps Deps) *Core {
 
 // dropCluster is the cluster manager's disconnect hook.
 func (c *Core) dropCluster(id string, conn *cluster.Conn) {
-	c.hub.DropCluster(id, conn, apierr.New(apierr.AuthExpired, "credentials for cluster %q expired; reconnect to continue", id))
+	reason := apierr.New(apierr.Unreachable, "the connection to cluster %q was replaced or removed", id)
+	for _, info := range c.clusters.List() {
+		if info.ID == id && info.State == cluster.AuthExpired {
+			reason = apierr.New(apierr.AuthExpired, "credentials for cluster %q expired; reconnect to continue", id)
+		}
+	}
+	c.sessions.CloseCluster(id)
+	c.hub.DropCluster(id, conn, reason)
 	c.cache.StopCluster(id, conn)
 	c.releaseCRDWatchesFor(id, conn)
 	c.forgetMetrics(id)
@@ -165,21 +192,24 @@ func (c *Core) ListClusters(_ context.Context) ([]cluster.Info, error) {
 }
 
 // ConnectCluster connects to id. It is the only call that dials a cluster.
-func (c *Core) ConnectCluster(ctx context.Context, id string) error {
-	_, err := c.clusters.Connect(ctx, id)
+func (c *Core) ConnectCluster(ctx context.Context, id string) (err error) {
+	defer func() { c.record("connect", stream.ObjectRef{Cluster: id}, err) }()
+	_, err = c.clusters.Connect(ctx, id)
 	return wrap(err)
 }
 
 // DisconnectCluster ends a cluster's connection at the user's request: its
 // table and object subscriptions end with an unreachable "disconnected"
-// error, its informers and CRD watches stop at once (no grace period) and
-// its metrics probe is forgotten. Open log and shell sessions are left to
-// end on their own. It never dials; reconnecting is ConnectCluster.
-func (c *Core) DisconnectCluster(_ context.Context, id string) error {
+// error, its informers and CRD watches stop at once (no grace period), its
+// metrics probe is forgotten and its log and shell sessions are closed. It
+// never dials; reconnecting is ConnectCluster.
+func (c *Core) DisconnectCluster(_ context.Context, id string) (err error) {
+	defer func() { c.record("disconnect", stream.ObjectRef{Cluster: id}, err) }()
 	conn, found := c.clusters.Disconnect(id)
 	if !found {
 		return apierr.New(apierr.NotFound, "cluster %q not found", id)
 	}
+	c.sessions.CloseCluster(id)
 	if conn != nil {
 		c.hub.DropCluster(id, conn, apierr.New(apierr.Unreachable, "cluster %q was disconnected; connect to continue", id))
 		c.cache.StopCluster(id, conn)
@@ -191,8 +221,25 @@ func (c *Core) DisconnectCluster(_ context.Context, id string) error {
 
 // SetClusterTags records and persists the guard tags of a cluster, then
 // emits its updated cluster-state. The cluster manager owns the tags and
-// serialises every read and write under its own lock.
-func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterTags) error {
+// serialises every read and write under its own lock. Clearing readOnly or
+// production needs the user's confirmation; setting readOnly closes the
+// cluster's shells.
+func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterTags) (err error) {
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+	prev := c.tags(id)
+	defer func() {
+		c.recordEntry(audit.Entry{Cluster: id, Verb: "set-tags", Detail: tagChange(prev, tags)}, err)
+	}()
+	if !c.clusters.Has(id) {
+		return apierr.New(apierr.NotFound, "cluster %q not found", id)
+	}
+	if clearsGuard(prev, tags) {
+		if err := c.confirm("Remove cluster protection?",
+			fmt.Sprintf("Cluster %q: %s", id, tagChange(prev, tags))); err != nil {
+			return err
+		}
+	}
 	info, found, err := c.clusters.SetTags(id, tags, func(cfg *config.Config) error { return cfg.Save(c.dir) })
 	if !found {
 		return apierr.New(apierr.NotFound, "cluster %q not found", id)
@@ -200,8 +247,26 @@ func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterT
 	if err != nil {
 		return apierr.As(err)
 	}
+	c.closeReadOnlyShells(id)
 	c.emit(event.Event{Type: "cluster-state", Cluster: &info})
 	return nil
+}
+
+// clearsGuard reports whether going from prev to next removes a guard.
+func clearsGuard(prev, next config.ClusterTags) bool {
+	return prev.ReadOnly && !next.ReadOnly || prev.Production && !next.Production
+}
+
+func tagChange(prev, next config.ClusterTags) string {
+	return fmt.Sprintf("readOnly %t->%t, production %t->%t", prev.ReadOnly, next.ReadOnly, prev.Production, next.Production)
+}
+
+// closeReadOnlyShells ends the shells of id if it is now read-only. Log
+// sessions only read and stay.
+func (c *Core) closeReadOnlyShells(id string) {
+	if c.tags(id).ReadOnly {
+		c.sessions.CloseCluster(id, "exec")
+	}
 }
 
 // GetHotbar returns the pinned cluster IDs in order. It may include IDs of
@@ -267,6 +332,7 @@ func (c *Core) Unsubscribe(_ context.Context, id string) error {
 // Debug reports live resource counts.
 func (c *Core) Debug(_ context.Context) (DebugInfo, error) {
 	return DebugInfo{
+		Version:         buildinfo.Version,
 		ActiveInformers: c.cache.ActiveCount(),
 		Subscriptions:   c.hub.Count(),
 		Sessions:        c.sessions.Count(),
@@ -296,23 +362,32 @@ func (c *Core) Shutdown(timeout time.Duration) {
 	})
 }
 
-// record writes an audit entry for verb on ref. A failed write is logged and
-// never fails the user's action.
+// auditEntry is an entry for verb on ref, without its outcome.
+func auditEntry(verb string, ref stream.ObjectRef) audit.Entry {
+	return audit.Entry{
+		Cluster: ref.Cluster, Verb: verb,
+		Group: ref.GVR.Group, Version: ref.GVR.Version, Resource: ref.GVR.Resource,
+		Namespace: ref.Namespace, Name: ref.Name,
+	}
+}
+
+// record writes an audit entry for verb on ref.
 func (c *Core) record(verb string, ref stream.ObjectRef, err error) {
+	c.recordEntry(auditEntry(verb, ref), err)
+}
+
+// recordEntry completes e with the time, user and outcome and writes it. A
+// failed write is logged and never fails the user's action.
+func (c *Core) recordEntry(e audit.Entry, err error) {
 	if c.audit == nil {
 		return
 	}
-	e := audit.Entry{
-		TS: time.Now().UTC(), User: c.user, Cluster: ref.Cluster, Verb: verb,
-		Group: ref.GVR.Group, Version: ref.GVR.Version, Resource: ref.GVR.Resource,
-		Namespace: ref.Namespace, Name: ref.Name, Result: "ok",
-	}
+	e.TS, e.User, e.Result, e.AppVersion = time.Now().UTC(), c.user, "ok", buildinfo.Version
 	if err != nil {
-		e.Result = "error"
-		e.Error = apierr.As(err).Message
+		e.Result, e.Error = "error", auditError(err)
 	}
 	if aerr := c.audit.Record(e); aerr != nil {
-		slog.Error("core: audit write failed", "verb", verb, "cluster", ref.Cluster, "name", ref.Name, "err", aerr)
+		slog.Error("core: audit write failed", "verb", e.Verb, "cluster", e.Cluster, "name", e.Name, "err", aerr)
 	}
 }
 

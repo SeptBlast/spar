@@ -111,7 +111,7 @@ func TestLogsLongLineTruncated(t *testing.T) {
 	if len(b) != 1 || len(b[0]) != 2 {
 		t.Fatalf("got %d batches", len(b))
 	}
-	want := strings.Repeat("x", 1<<20) + "…[truncated]"
+	want := strings.Repeat("x", 64<<10) + "…[truncated]"
 	if b[0][0] != want {
 		t.Fatalf("long line wrong, len=%d", len(b[0][0]))
 	}
@@ -181,7 +181,7 @@ func streamOne(t *testing.T, in string) []string {
 }
 
 func TestLogsTruncationKeepsValidUTF8(t *testing.T) {
-	// Offsets 1 MiB-1 .. 1 MiB-3 put the cut inside a 2-, 3- and 3-byte rune respectively.
+	// Offsets limit-1 .. limit-3 put the cut inside a 2-, 3- and 3-byte rune respectively.
 	for _, tc := range []struct{ name, r string }{{"two-byte", "é"}, {"three-byte", "日"}} {
 		for pad := 0; pad < len(tc.r); pad++ {
 			in := strings.Repeat("a", maxLogLine-1-pad) + strings.Repeat(tc.r, 10) + "\n"
@@ -200,8 +200,46 @@ func TestLogsTruncationKeepsValidUTF8(t *testing.T) {
 	}
 }
 
-func TestLogsLineExactly1MiBNotTruncated(t *testing.T) {
-	body := strings.Repeat("y", maxLogLine)
+func TestLogsBatchByteBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		lineLen int
+		lines   int
+		want    []int // lines per batch
+	}{
+		{"full lines", maxLogLine, 40, []int{16, 16, 8}},
+		{"budget not divisible", 60 << 10, 40, []int{17, 17, 6}},
+		{"small lines bound by count", 10, 600, []int{500, 100}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &batchSink{}
+			err := StreamLogs(context.Background(), nil, LogsRequest{}, sink.emit, LogOptions{
+				Clock: clocktesting.NewFakeClock(time.Unix(0, 0)),
+				open:  openReader(strings.NewReader(strings.Repeat(strings.Repeat("z", tc.lineLen)+"\n", tc.lines))),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []int
+			for _, b := range sink.snapshot() {
+				size := 0
+				for _, l := range b {
+					size += len(l)
+				}
+				if size > maxBatchBytes {
+					t.Fatalf("batch of %d bytes", size)
+				}
+				got = append(got, len(b))
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Fatalf("batches %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLogsLineExactlyAtLimitNotTruncated(t *testing.T) {
+	body := strings.Repeat("y", 64<<10)
 	lines := streamOne(t, body+"\nnext\n")
 	if len(lines) != 2 || lines[0] != body || lines[1] != "next" {
 		t.Fatalf("got %d lines, first len %d", len(lines), len(lines[0]))

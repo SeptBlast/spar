@@ -10,6 +10,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 
+	"github.com/SeptBlast/spar/internal/buildinfo"
 	wailsapp "github.com/SeptBlast/spar/internal/transport/wails"
 	"github.com/SeptBlast/spar/web"
 )
@@ -30,11 +31,16 @@ func main() {
 		OnStartup:  app.Startup,
 		OnShutdown: app.Shutdown,
 		Bind:       []any{app},
+		// A file dropped on the window must not navigate the webview away.
+		DragAndDrop: &options.DragAndDrop{DisableWebViewDrop: true},
 		Mac: &mac.Options{
 			// Standard 28px title band (no toolbar): the traffic lights sit centred in
 			// it, and the web header matches that height in px (AppShell).
 			TitleBar: mac.TitleBarHidden(),
-			About:    &mac.AboutInfo{Title: "Spar", Message: "Kubernetes IDE"},
+			About: &mac.AboutInfo{
+				Title:   "Spar",
+				Message: "Kubernetes IDE\nVersion " + buildinfo.Version + "\nApache License 2.0",
+			},
 		},
 	})
 	if err != nil {

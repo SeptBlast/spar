@@ -1,15 +1,18 @@
 package ops
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
@@ -109,6 +112,98 @@ func waitFor(t *testing.T, f func() bool) {
 			t.Fatal("timeout")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestExecCoalescesOutput(t *testing.T) {
+	big := bytes.Repeat([]byte("0123456789abcdef"), 3*execMaxChunk/16+100)
+	for _, tc := range []struct {
+		name   string
+		writes [][]byte
+		chunks int
+		err    error
+	}{
+		{"small writes become one chunk at stream end", bytes.SplitAfter([]byte(strings.Repeat("line\n", 500)), []byte("\n")), 1, nil},
+		{"one huge write is split", [][]byte{big}, 4, nil},
+		{"full buffer flushes early, order kept", [][]byte{[]byte("head"), big, []byte("tail")}, 4, nil},
+		{"flushed on stream error", [][]byte{[]byte("a"), []byte("b")}, 1, errors.New("connection reset")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var chunks [][]byte
+			opts := fakeFactory(func(_ context.Context, _ *url.URL, o remotecommand.StreamOptions) error {
+				for _, w := range tc.writes {
+					if _, err := o.Stdout.Write(w); err != nil {
+						return err
+					}
+				}
+				return tc.err
+			})
+			opts.flushPeriod = time.Hour
+			err := ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, &Session{},
+				func(b []byte) { chunks = append(chunks, b) }, opts)
+			if (err == nil) != (tc.err == nil) {
+				t.Fatalf("err=%v", err)
+			}
+			if len(chunks) != tc.chunks {
+				t.Fatalf("got %d chunks, want %d", len(chunks), tc.chunks)
+			}
+			for _, c := range chunks {
+				if len(c) > execMaxChunk {
+					t.Fatalf("chunk of %d bytes", len(c))
+				}
+			}
+			if !bytes.Equal(bytes.Join(chunks, nil), bytes.Join(tc.writes, nil)) {
+				t.Fatal("bytes lost or reordered")
+			}
+		})
+	}
+}
+
+func TestExecFlushesOnTimerWhileStreaming(t *testing.T) {
+	out := &outSink{}
+	release := make(chan struct{})
+	opts := fakeFactory(func(_ context.Context, _ *url.URL, o remotecommand.StreamOptions) error {
+		if _, err := o.Stdout.Write([]byte("prompt$ ")); err != nil {
+			return err
+		}
+		<-release
+		return nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, &Session{}, out.write, opts)
+	}()
+	waitFor(t, func() bool { return out.String() == "prompt$ " })
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExecSlowConsumerBlocksWriter(t *testing.T) {
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	written := make(chan struct{})
+	opts := fakeFactory(func(_ context.Context, _ *url.URL, o remotecommand.StreamOptions) error {
+		_, err := o.Stdout.Write(make([]byte, execMaxChunk))
+		close(written)
+		return err
+	})
+	opts.flushPeriod = time.Hour
+	done := make(chan error, 1)
+	go func() {
+		done <- ExecWith(context.Background(), &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, &Session{},
+			func([]byte) { close(entered); <-unblock }, opts)
+	}()
+	<-entered
+	select {
+	case <-written:
+		t.Fatal("write returned while the consumer was still busy")
+	default:
+	}
+	close(unblock)
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -340,10 +435,11 @@ func TestExecEarlyInputSurvivesStartAndFallback(t *testing.T) {
 	openRelease := func() { releaseOnce.Do(func() { close(release) }) }
 	// Runs before CloseAll (LIFO), so a failed assertion cannot hang it.
 	t.Cleanup(func() { openGate(); openRelease() })
-	id := r.Start(context.Background(), "exec", func(ctx context.Context, s *Session) error {
+	id, err := r.Start(context.Background(), "c1", "exec", func(ctx context.Context, s *Session) error {
 		<-gate // the handler is not installed yet
 		return ExecWith(ctx, &rest.Config{}, testKube(t), ExecRequest{Namespace: "ns", Pod: "p"}, s, func([]byte) {}, opts)
 	})
+	require.NoError(t, err)
 	if err := r.Input(id, []byte("ab\n")); err != nil {
 		t.Fatalf("early input refused: %v", err)
 	}
@@ -366,10 +462,11 @@ func TestExecEarlyInputSurvivesStartAndFallback(t *testing.T) {
 func TestLogsSessionsRefuseInput(t *testing.T) {
 	r := NewRegistry(func(event.Event) {})
 	t.Cleanup(func() { r.CloseAll() })
-	id := r.Start(context.Background(), "logs", func(ctx context.Context, _ *Session) error {
+	id, err := r.Start(context.Background(), "c1", "logs", func(ctx context.Context, _ *Session) error {
 		<-ctx.Done()
 		return nil
 	})
+	require.NoError(t, err)
 	if ae := apierr.As(r.Input(id, []byte("x"))); ae == nil || ae.Code != apierr.Invalid {
 		t.Fatalf("logs input: %v", ae)
 	}

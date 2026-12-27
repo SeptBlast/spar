@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -24,6 +25,11 @@ import (
 const (
 	defaultShell  = "/bin/bash"
 	fallbackShell = "/bin/sh"
+
+	// Shell output is coalesced into one chunk per execFlushPeriod, or
+	// sooner when execMaxChunk bytes are buffered.
+	execFlushPeriod = 16 * time.Millisecond
+	execMaxChunk    = 64 << 10
 )
 
 // ExecRequest selects the pod container to open a shell in. An empty
@@ -45,6 +51,9 @@ type ExecOptions struct {
 	// argument is "POST"; the default factory ignores it and builds a
 	// websocket executor with SPDY fallback.
 	Factory executorFactory
+
+	// flushPeriod overrides execFlushPeriod (tests inject it).
+	flushPeriod time.Duration
 }
 
 func defaultExecutorFactory(cfg *rest.Config, _ string, u *url.URL) (remotecommand.Executor, error) {
@@ -62,7 +71,9 @@ func defaultExecutorFactory(cfg *rest.Config, _ string, u *url.URL) (remotecomma
 }
 
 // Exec runs an interactive TTY shell in the pod container, wiring the
-// session's input and resize handlers and sending stdout chunks to out.
+// session's input and resize handlers and sending coalesced stdout chunks of
+// at most execMaxChunk bytes to out, all of them before returning. A slow out
+// blocks the shell's output stream rather than growing a buffer.
 func Exec(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, req ExecRequest, s *Session, out func([]byte)) error {
 	return ExecWith(ctx, cfg, kube, req, s, out, ExecOptions{})
 }
@@ -88,7 +99,12 @@ func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, 
 	var earlyMu sync.Mutex
 	var early []byte
 	var earlyFull bool
-	stdout := &chunkWriter{out: out}
+	period := opts.flushPeriod
+	if period <= 0 {
+		period = execFlushPeriod
+	}
+	stdout := &chunkWriter{out: out, period: period}
+	defer stdout.close() // flush the tail before the caller reports the exit
 	command := req.Command
 	canFallback := len(command) == 0
 	if canFallback {
@@ -216,10 +232,19 @@ func shellMissing(err error) bool {
 	return strings.Contains(msg, "not found") || strings.Contains(msg, "no such file")
 }
 
-// chunkWriter forwards each write to out as a fresh copy.
+// chunkWriter coalesces writes into chunks of at most execMaxChunk bytes and
+// hands each to out, which owns it. A chunk is sent when full, period after
+// its first byte, or on close. out runs under mu: that keeps byte order and
+// makes writers wait while out is busy.
 type chunkWriter struct {
-	out func([]byte)
-	n   atomic.Int64
+	out    func([]byte)
+	period time.Duration
+	n      atomic.Int64 // bytes accepted
+
+	mu     sync.Mutex
+	buf    []byte
+	timer  *time.Timer // pending flush of buf, if any
+	closed bool
 }
 
 func (w *chunkWriter) Write(p []byte) (int, error) {
@@ -227,8 +252,51 @@ func (w *chunkWriter) Write(p []byte) (int, error) {
 		return 0, nil
 	}
 	w.n.Add(int64(len(p)))
-	w.out(append([]byte(nil), p...))
-	return len(p), nil
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return 0, io.ErrClosedPipe
+	}
+	total := len(p)
+	for len(p) > 0 {
+		k := min(len(p), execMaxChunk-len(w.buf))
+		w.buf = append(w.buf, p[:k]...)
+		p = p[k:]
+		if len(w.buf) == execMaxChunk {
+			w.flushLocked()
+		}
+	}
+	if len(w.buf) > 0 && w.timer == nil {
+		w.timer = time.AfterFunc(w.period, w.flush)
+	}
+	return total, nil
+}
+
+func (w *chunkWriter) flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.flushLocked()
+}
+
+// close sends what is buffered; later writes fail and reach nobody.
+func (w *chunkWriter) close() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.flushLocked()
+	w.closed = true
+}
+
+func (w *chunkWriter) flushLocked() {
+	if w.timer != nil {
+		w.timer.Stop()
+		w.timer = nil
+	}
+	if len(w.buf) == 0 {
+		return
+	}
+	b := w.buf
+	w.buf = nil
+	w.out(b)
 }
 
 // sizeQueue holds at most one pending size; newer sizes replace stale ones.

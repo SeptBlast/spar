@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRecordAppendsJSONL(t *testing.T) {
@@ -104,6 +108,46 @@ func TestConcurrentRecordsNotInterleaved(t *testing.T) {
 			t.Fatalf("line %d not valid JSON: %v", i, err)
 		}
 	}
+}
+
+func TestRotatesAndKeepsFiveBackups(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := NewFileLogger(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	l.maxSize = 1 // every entry after the first rotates
+
+	for i := range 9 {
+		require.NoError(t, l.Record(Entry{Name: strconv.Itoa(i)}))
+	}
+	name := func(p string) string {
+		lines := readLines(t, p)
+		require.Len(t, lines, 1, p)
+		var e Entry
+		require.NoError(t, json.Unmarshal([]byte(lines[0]), &e))
+		st, err := os.Stat(p)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), st.Mode().Perm(), p)
+		return e.Name
+	}
+	assert.Equal(t, "8", name(path))
+	for i := 1; i <= 5; i++ {
+		assert.Equal(t, strconv.Itoa(8-i), name(path+"."+strconv.Itoa(i)))
+	}
+	assert.NoFileExists(t, path+".6")
+}
+
+func TestRotationCountsExistingSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	require.NoError(t, os.WriteFile(path, make([]byte, maxFileSize), 0o600))
+	l, err := NewFileLogger(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	require.NoError(t, l.Record(Entry{Name: "new"}))
+	st, err := os.Stat(path + ".1")
+	require.NoError(t, err)
+	assert.EqualValues(t, maxFileSize, st.Size())
+	assert.Len(t, readLines(t, path), 1)
 }
 
 func readLines(t *testing.T, path string) []string {

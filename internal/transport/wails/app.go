@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -27,16 +28,23 @@ import (
 // EventChannel is the one Wails event name every backend event is sent on.
 const EventChannel = "spar:event"
 
-// eventsEmit is runtime.EventsEmit; tests replace it.
-var eventsEmit = runtime.EventsEmit
+// eventsEmit and messageDialog are the Wails runtime calls; tests replace them.
+var (
+	eventsEmit    = runtime.EventsEmit
+	messageDialog = runtime.MessageDialog
+)
+
+// callTimeout bounds every bound call; tests shorten it. Work that outlives a
+// call (sessions, subscriptions) is not tied to the call's context.
+var callTimeout = 30 * time.Second
 
 // BootstrapFunc builds the backend once the Wails context exists. It matches
 // core.Bootstrap with the concrete *core.Core widened to core.API.
-type BootstrapFunc func(ctx context.Context, emit event.Emitter) (core.API, func(), error)
+type BootstrapFunc func(ctx context.Context, emit event.Emitter, opts core.Options) (core.API, func(), error)
 
 // CoreBootstrap adapts core.Bootstrap to a BootstrapFunc.
-func CoreBootstrap(ctx context.Context, emit event.Emitter) (core.API, func(), error) {
-	c, shutdown, err := core.Bootstrap(ctx, emit)
+func CoreBootstrap(ctx context.Context, emit event.Emitter, opts core.Options) (core.API, func(), error) {
+	c, shutdown, err := core.Bootstrap(ctx, emit, opts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -82,12 +90,31 @@ func (a *App) Startup(ctx context.Context) {
 			return
 		}
 		eventsEmit(ctx, EventChannel, ev)
-	})
+	}, core.Options{Confirm: func(title, message string) bool { return confirm(ctx, title, message) }})
 	if err != nil {
 		a.bootErr = err
 		return
 	}
 	a.api, a.shutdown = api, shutdown
+}
+
+// confirm shows a native dialog, outside the webview, that defaults to
+// Cancel. A dialog that cannot be shown denies.
+func confirm(ctx context.Context, title, message string) bool {
+	const ok, cancel = "Continue", "Cancel"
+	got, err := messageDialog(ctx, runtime.MessageDialogOptions{
+		Type:          runtime.QuestionDialog,
+		Title:         title,
+		Message:       message,
+		Buttons:       []string{cancel, ok},
+		DefaultButton: cancel,
+		CancelButton:  cancel,
+	})
+	if err != nil {
+		slog.Error("wails: confirmation dialog", "err", err)
+		return false
+	}
+	return got == ok
 }
 
 // Shutdown is the Wails OnShutdown hook. It is safe to call more than once.
@@ -148,6 +175,8 @@ func call0(a *App, f func(context.Context, core.API) error) (err error) {
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
 	return wrap(f(ctx, api))
 }
 
@@ -163,6 +192,8 @@ func call1[T any](a *App, f func(context.Context, core.API) (T, error)) (v T, er
 	if err != nil {
 		return v, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
 	v, err = f(ctx, api)
 	if err != nil {
 		var zero T

@@ -5,6 +5,7 @@ import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
 import { useIntents } from '@/state/intents'
 import { usePanes } from '@/state/panes'
 import { clusterInfo, renderWithSpar } from '@/test/spar'
+import { SparError } from '@/transport/transport'
 import type { MemoryHandlers, MemoryTransport } from '@/transport/memory'
 import type { GetOptions, KubeObject, ObjectRef, ResourceType } from '@/transport/types'
 import { DetailPanel } from './DetailPanel'
@@ -160,6 +161,26 @@ describe('DetailPanel', () => {
     await waitFor(() => expect(editor).toHaveValue(podYaml('6', 'x: 1\n')))
     expect(t.calls.filter((c) => c[0] === 'Apply')).toEqual([['Apply', POD, podYaml('5', 'x: 1\n'), '5']])
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
+  it('a Save the user cancels keeps the edit and shows no error', async () => {
+    const { t } = await open((t) =>
+      objectHandlers(t, {
+        Apply: async () => {
+          throw new SparError('forbidden', 'cancelled by user')
+        },
+      }),
+    )
+    const editor = await yamlTab()
+    await waitFor(() => expect(editor).toHaveValue(podYaml('5')))
+    fireEvent.change(editor, { target: { value: podYaml('5', 'x: 1\n') } })
+    const save = screen.getByRole('button', { name: 'Save' })
+    await userEvent.click(save)
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(t.calls.filter((c) => c[0] === 'Apply')).toHaveLength(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/cancelled by user/)).toBeNull()
+    expect(editor).toHaveValue(podYaml('5', 'x: 1\n'))
   })
 
   it('a conflict on Save opens the conflict diff; re-apply uses the latest version', async () => {

@@ -87,11 +87,23 @@ type entry struct {
 	stop   chan struct{}
 	conn   *cluster.Conn // the connection the informer was built on
 	refs   int
+	// denied is closed at the first LIST refused with 403, after deniedErr
+	// is set: waiting for a sync that RBAC forbids would only time out.
+	denied    chan struct{}
+	deniedErr error
+	denyOnce  sync.Once
 	// graceCancel is non-nil while the entry is in its idle grace period.
 	graceCancel chan struct{}
 
 	errMu   sync.Mutex
 	lastErr error
+}
+
+func (e *entry) deny(err error) {
+	e.denyOnce.Do(func() {
+		e.deniedErr = err
+		close(e.denied)
+	})
 }
 
 func (e *entry) setErr(err error) {
@@ -129,16 +141,22 @@ func NewManager(conns func(id string) (*cluster.Conn, bool), opts Options) *Mana
 }
 
 // Acquire returns a Handle on the informer for k, starting it on first use,
-// and waits (bounded by ctx) until its cache has synced.
+// and waits (bounded by ctx) until its cache has synced. A LIST refused by
+// RBAC fails it at once with Forbidden. An informer built on a connection
+// that is no longer the cluster's current one is stopped and rebuilt.
 func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return nil, apierr.New(apierr.Internal, "cache shut down")
 	}
+	conn, found := m.conns(k.Cluster)
 	e, ok := m.entries[k]
+	if ok && (!found || e.conn != conn) {
+		m.stopLocked(k, e)
+		ok = false
+	}
 	if !ok {
-		conn, found := m.conns(k.Cluster)
 		if !found || conn == nil {
 			m.mu.Unlock()
 			return nil, apierr.New(apierr.Unreachable, "cluster %q is not connected", k.Cluster)
@@ -164,6 +182,11 @@ func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 		return h, nil
 	}
 	h.Release()
+	select {
+	case <-e.denied:
+		return nil, apierr.FromK8s(e.deniedErr)
+	default:
+	}
 	if err := e.err(); err != nil {
 		return nil, apierr.FromK8s(err)
 	}
@@ -179,16 +202,17 @@ func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 // cluster-scoped kind) from an informer that is already running and synced
 // for k, or for k's whole cluster (Namespace ""). It never starts an
 // informer and never contacts the cluster; ok is false when no synced
-// informer holds the object.
+// informer of the cluster's current connection holds the object.
 func (m *Manager) Peek(k Key, key string) (obj any, ok bool) {
 	keys := []Key{k}
 	if k.Namespace != "" {
 		keys = append(keys, Key{Cluster: k.Cluster, GVR: k.GVR})
 	}
 	m.mu.Lock()
+	conn, _ := m.conns(k.Cluster)
 	var found []*entry
 	for _, kk := range keys {
-		if e, has := m.entries[kk]; has {
+		if e, has := m.entries[kk]; has && e.conn == conn {
 			found = append(found, e)
 		}
 	}
@@ -209,7 +233,8 @@ func (m *Manager) Peek(k Key, key string) (obj any, ok bool) {
 	return nil, false
 }
 
-// waitSynced blocks until e has synced, ctx ends or e is stopped.
+// waitSynced blocks until e has synced, ctx ends, e is stopped or its LIST is
+// forbidden.
 func waitSynced(ctx context.Context, e *entry) bool {
 	if e.inf.HasSynced() {
 		return true
@@ -222,17 +247,25 @@ func waitSynced(ctx context.Context, e *entry) bool {
 		select {
 		case <-ctx.Done():
 		case <-e.stop:
+		case <-e.denied:
 		case <-finished:
 		}
 	}()
-	return toolscache.WaitForCacheSync(done, e.inf.HasSynced)
+	// HasSynced again: the sync may have won against a later wake-up.
+	return toolscache.WaitForCacheSync(done, e.inf.HasSynced) || e.inf.HasSynced()
 }
 
 func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onAuth, onDenied func(error)) *entry {
 	gvr := k.GVR.ToSchema()
 	indexers := toolscache.Indexers{toolscache.NamespaceIndex: toolscache.MetaNamespaceIndexFunc}
 	probe := newSyncProbe(ssar)
-	e := &entry{stop: make(chan struct{}), probe: probe, conn: conn}
+	e := &entry{stop: make(chan struct{}), denied: make(chan struct{}), probe: probe, conn: conn}
+	checkDenied := func(o runtime.Object, err error) (runtime.Object, error) {
+		if k8serrors.IsForbidden(err) {
+			e.deny(err)
+		}
+		return o, err
+	}
 	var (
 		lw      *toolscache.ListWatch
 		client  any
@@ -242,13 +275,17 @@ func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onA
 		// Secret payloads never enter the cache: metadata only.
 		ri := conn.Metadata.Resource(gvr).Namespace(k.Namespace)
 		lw = probe.listWatch(
-			func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) { return ri.List(ctx, o) },
+			func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+				return checkDenied(ri.List(ctx, o))
+			},
 			ri.Watch, &e.synced)
 		client, example = conn.Metadata, &metav1.PartialObjectMetadata{}
 	} else {
 		ri := conn.Dynamic.Resource(gvr).Namespace(k.Namespace)
 		lw = probe.listWatch(
-			func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) { return ri.List(ctx, o) },
+			func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+				return checkDenied(ri.List(ctx, o))
+			},
 			ri.Watch, &e.synced)
 		client, example = conn.Dynamic, &unstructured.Unstructured{}
 	}
@@ -372,16 +409,20 @@ func (m *Manager) StopCluster(clusterID string, conn *cluster.Conn) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, e := range m.entries {
-		if k.Cluster != clusterID || e.conn != conn {
-			continue
+		if k.Cluster == clusterID && e.conn == conn {
+			m.stopLocked(k, e)
 		}
-		if e.graceCancel != nil {
-			close(e.graceCancel)
-			e.graceCancel = nil
-		}
-		close(e.stop)
-		delete(m.entries, k)
 	}
+}
+
+// stopLocked stops e and forgets it. Callers hold m.mu.
+func (m *Manager) stopLocked(k Key, e *entry) {
+	if e.graceCancel != nil {
+		close(e.graceCancel)
+		e.graceCancel = nil
+	}
+	close(e.stop)
+	delete(m.entries, k)
 }
 
 // ActiveCount is the number of running informers, including those in grace.
@@ -400,12 +441,7 @@ func (m *Manager) Shutdown() {
 	}
 	m.closed = true
 	for k, e := range m.entries {
-		if e.graceCancel != nil {
-			close(e.graceCancel)
-			e.graceCancel = nil
-		}
-		close(e.stop)
-		delete(m.entries, k)
+		m.stopLocked(k, e)
 	}
 }
 

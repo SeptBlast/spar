@@ -289,10 +289,14 @@ export interface Settings {
   informerGraceSeconds: number
   logBufferLines: number
   metricsPollSeconds: number
+  /** Read-only: why config.yaml was not loaded and defaults are in use. */
+  configError?: string
 }
 
 /** core.DebugInfo */
 export interface DebugInfo {
+  /** Spar release version, "dev" for a local build. */
+  version: string
   activeInformers: number
   subscriptions: number
   sessions: number

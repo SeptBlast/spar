@@ -17,6 +17,7 @@ import { useRefreshNav } from '@/features/nav/discovery'
 import { NavTree } from '@/features/nav/NavTree'
 import { usePanesFollowCatalog, usePanesReleaseDisconnected, usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
 import { CommandPalette } from '@/features/palette/CommandPalette'
+import { ConfigErrorBanner } from '@/features/settings/ConfigErrorNotice'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
 import { CompareDialog } from '@/features/compare/CompareDialog'
 import { ObjectDiff } from '@/features/compare/ObjectDiff'
@@ -145,6 +146,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
           </Button>
         </div>
       </header>
+      <ConfigErrorBanner />
 
       <div className="flex min-h-0 flex-1">
         <ClusterTree store={clusters} renderNav={renderNav} onRefreshNav={refreshNav} onOpenSettings={openSettings} />

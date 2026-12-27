@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/event"
 )
@@ -30,6 +33,14 @@ func (c *collector) next(t *testing.T) event.Event {
 	}
 }
 
+// start is Start for tests that expect it to succeed.
+func start(t *testing.T, r *Registry, ctx context.Context, cluster, kind string, run func(context.Context, *Session) error) string {
+	t.Helper()
+	id, err := r.Start(ctx, cluster, kind, run)
+	require.NoError(t, err)
+	return id
+}
+
 func code(t *testing.T, err error) apierr.Code {
 	t.Helper()
 	var ae *apierr.Error
@@ -43,7 +54,7 @@ func TestStartRunsAndClosesWithEvent(t *testing.T) {
 	c := newCollector()
 	r := NewRegistry(c.emit)
 	release := make(chan struct{})
-	id := r.Start(context.Background(), "logs", func(ctx context.Context, s *Session) error {
+	id := start(t, r, context.Background(), "c1", "logs", func(ctx context.Context, s *Session) error {
 		<-release
 		return nil
 	})
@@ -66,7 +77,7 @@ func TestStartRunsAndClosesWithEvent(t *testing.T) {
 func TestCloseCancelsContext(t *testing.T) {
 	c := newCollector()
 	r := NewRegistry(c.emit)
-	id := r.Start(context.Background(), "exec", func(ctx context.Context, s *Session) error {
+	id := start(t, r, context.Background(), "c1", "exec", func(ctx context.Context, s *Session) error {
 		<-ctx.Done()
 		return ctx.Err()
 	})
@@ -96,7 +107,7 @@ func TestInputAndResizeDispatch(t *testing.T) {
 	r := NewRegistry(c.emit)
 	ready := make(chan struct{})
 	var got []byte
-	id := r.Start(context.Background(), "exec", func(ctx context.Context, s *Session) error {
+	id := start(t, r, context.Background(), "c1", "exec", func(ctx context.Context, s *Session) error {
 		s.SetInput(func(b []byte) error { got = b; return nil })
 		close(ready)
 		<-ctx.Done()
@@ -114,7 +125,7 @@ func TestInputAndResizeDispatch(t *testing.T) {
 
 func TestInputWithoutHandlerIsInvalid(t *testing.T) {
 	r := NewRegistry(func(event.Event) {})
-	id := r.Start(context.Background(), "logs", func(ctx context.Context, s *Session) error {
+	id := start(t, r, context.Background(), "c1", "logs", func(ctx context.Context, s *Session) error {
 		<-ctx.Done()
 		return nil
 	})
@@ -127,7 +138,7 @@ func TestInputWithoutHandlerIsInvalid(t *testing.T) {
 func TestRunErrorReportedOnClosed(t *testing.T) {
 	c := newCollector()
 	r := NewRegistry(c.emit)
-	r.Start(context.Background(), "logs", func(ctx context.Context, s *Session) error {
+	start(t, r, context.Background(), "c1", "logs", func(ctx context.Context, s *Session) error {
 		return apierr.New(apierr.NotFound, "gone")
 	})
 	e := c.next(t)
@@ -139,7 +150,7 @@ func TestRunErrorReportedOnClosed(t *testing.T) {
 func TestCanceledIsNotAnError(t *testing.T) {
 	c := newCollector()
 	r := NewRegistry(c.emit)
-	r.Start(context.Background(), "logs", func(ctx context.Context, s *Session) error {
+	start(t, r, context.Background(), "c1", "logs", func(ctx context.Context, s *Session) error {
 		return context.Canceled
 	})
 	if e := c.next(t); e.Error != nil {
@@ -150,7 +161,7 @@ func TestCanceledIsNotAnError(t *testing.T) {
 func TestPanicReportedAsInternal(t *testing.T) {
 	c := newCollector()
 	r := NewRegistry(c.emit)
-	r.Start(context.Background(), "logs", func(ctx context.Context, s *Session) error {
+	start(t, r, context.Background(), "c1", "logs", func(ctx context.Context, s *Session) error {
 		panic("boom")
 	})
 	e := c.next(t)
@@ -167,7 +178,7 @@ func TestCloseAllWaits(t *testing.T) {
 	exited := 0
 	r := NewRegistry(func(event.Event) {})
 	for i := 0; i < 5; i++ {
-		r.Start(context.Background(), "logs", func(ctx context.Context, s *Session) error {
+		start(t, r, context.Background(), "c1", "logs", func(ctx context.Context, s *Session) error {
 			<-ctx.Done()
 			time.Sleep(10 * time.Millisecond)
 			mu.Lock()
@@ -188,7 +199,7 @@ func TestParentCancelEndsSession(t *testing.T) {
 	c := newCollector()
 	r := NewRegistry(c.emit)
 	ctx, cancel := context.WithCancel(context.Background())
-	r.Start(ctx, "logs", func(ctx context.Context, s *Session) error {
+	start(t, r, ctx, "c1", "logs", func(ctx context.Context, s *Session) error {
 		<-ctx.Done()
 		return ctx.Err()
 	})
@@ -203,7 +214,7 @@ func TestStartAfterCloseAllIsClosedImmediately(t *testing.T) {
 	r := NewRegistry(c.emit)
 	r.CloseAll()
 	ran := make(chan struct{}, 1)
-	id := r.Start(context.Background(), "exec", func(ctx context.Context, s *Session) error {
+	id := start(t, r, context.Background(), "c1", "exec", func(ctx context.Context, s *Session) error {
 		ran <- struct{}{}
 		return nil
 	})
@@ -223,4 +234,67 @@ func TestStartAfterCloseAllIsClosedImmediately(t *testing.T) {
 	if r.Count() != 0 {
 		t.Fatalf("count = %d", r.Count())
 	}
+}
+
+func block(ctx context.Context, _ *Session) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestCloseClusterFiltersByClusterAndKind(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		kinds  []string
+		closed []string // of "a-exec", "a-logs", "b-exec"
+	}{
+		{"all kinds", nil, []string{"a-exec", "a-logs"}},
+		{"exec only", []string{"exec"}, []string{"a-exec"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newCollector()
+			r := NewRegistry(c.emit)
+			t.Cleanup(r.CloseAll)
+			ids := map[string]string{
+				"a-exec": start(t, r, context.Background(), "a", "exec", block),
+				"a-logs": start(t, r, context.Background(), "a", "logs", block),
+				"b-exec": start(t, r, context.Background(), "b", "exec", block),
+			}
+			r.CloseCluster("a", tt.kinds...)
+
+			var want, got []string
+			for _, n := range tt.closed {
+				want = append(want, ids[n])
+				// Gone at once: input no longer reaches it.
+				assert.Equal(t, apierr.NotFound, code(t, r.Input(ids[n], []byte("x"))))
+				got = append(got, c.next(t).SessionID)
+			}
+			assert.ElementsMatch(t, want, got)
+			assert.Equal(t, 3-len(tt.closed), r.Count())
+		})
+	}
+}
+
+func TestStartRefusesBeyondCap(t *testing.T) {
+	r := NewRegistry(func(event.Event) {})
+	t.Cleanup(r.CloseAll)
+	for range MaxSessions {
+		start(t, r, context.Background(), "a", "logs", block)
+	}
+	id, err := r.Start(context.Background(), "a", "logs", block)
+	assert.Empty(t, id)
+	assert.Equal(t, apierr.Invalid, code(t, err))
+	assert.Equal(t, "too many open sessions", err.(*apierr.Error).Message)
+	assert.Equal(t, MaxSessions, r.Count())
+}
+
+func TestStartReturnsErrorWhenRandFails(t *testing.T) {
+	orig := randRead
+	randRead = func([]byte) (int, error) { return 0, errors.New("no entropy") }
+	t.Cleanup(func() { randRead = orig })
+
+	r := NewRegistry(func(event.Event) {})
+	id, err := r.Start(context.Background(), "a", "logs", block)
+	assert.Empty(t, id)
+	assert.Equal(t, apierr.Internal, code(t, err))
+	assert.Zero(t, r.Count())
 }

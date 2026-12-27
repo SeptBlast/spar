@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	testingclock "k8s.io/utils/clock/testing"
 
 	"github.com/SeptBlast/spar/internal/apierr"
@@ -526,5 +529,71 @@ func TestMarkAuthExpiredIgnoresReportFromReplacedConn(t *testing.T) {
 	m.MarkAuthExpired(id, a, "late 401 from the old connection")
 	if got, ok := m.Get(id); !ok || got != b || m.List()[0].State != Ready {
 		t.Fatalf("new connection was expired: %+v", m.List()[0])
+	}
+}
+
+func TestReloadRunsDisconnectHooksForDroppedConns(t *testing.T) {
+	a := writeKubeconfig(t, "a", "https://127.0.0.1:1", tokenUser)
+	b := writeKubeconfig(t, "b", "https://127.0.0.1:2", tokenUser)
+	c := writeKubeconfig(t, "c", "https://127.0.0.1:3", tokenUser)
+	m := newMgr(t, &recorder{}, ManagerOptions{Connector: func(Context) (*Conn, error) { return &Conn{}, nil }}, a, b, c)
+	conns := map[string]*Conn{}
+	for _, id := range []string{"a", "b", "c"} {
+		conn, err := m.Connect(t.Context(), id)
+		require.NoError(t, err)
+		conns[id] = conn
+	}
+	dropped := map[string]*Conn{}
+	m.OnDisconnect(func(id string, conn *Conn) {
+		// No manager lock is held, and the old connection is already gone.
+		_, live := m.Get(id)
+		assert.False(t, live, id)
+		dropped[id] = conn
+	})
+
+	// a's server changes, b is removed, c is unchanged.
+	body, err := os.ReadFile(a)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(a, bytes.ReplaceAll(body, []byte(":1,"), []byte(":9,")), 0o600))
+	require.NoError(t, os.Remove(b))
+	m.Reload()
+
+	require.Len(t, dropped, 2)
+	assert.Same(t, conns["a"], dropped["a"])
+	assert.Same(t, conns["b"], dropped["b"])
+	got, ok := m.Get("c")
+	require.True(t, ok)
+	assert.Same(t, conns["c"], got)
+}
+
+func TestConnectRunsDisconnectHooksForReplacedConn(t *testing.T) {
+	for name, dialErr := range map[string]error{"replaced": nil, "lost": errors.New("connection refused")} {
+		t.Run(name, func(t *testing.T) {
+			var fail atomic.Bool
+			m := newMgr(t, &recorder{}, ManagerOptions{
+				Clock: testingclock.NewFakeClock(time.Unix(1000, 0)),
+				Connector: func(Context) (*Conn, error) {
+					if fail.Load() {
+						return nil, dialErr
+					}
+					return &Conn{}, nil
+				},
+			}, writeKubeconfig(t, "a", "https://127.0.0.1:1", tokenUser))
+			var dropped []*Conn
+			m.OnDisconnect(func(id string, c *Conn) {
+				m.Has(id) // no manager lock is held
+				dropped = append(dropped, c)
+			})
+			old, err := m.Connect(t.Context(), "a")
+			require.NoError(t, err)
+			require.Empty(t, dropped)
+
+			m.MarkDegraded("a", "slow")
+			fail.Store(dialErr != nil)
+			_, err = m.Connect(t.Context(), "a")
+			assert.Equal(t, dialErr == nil, err == nil, "%v", err)
+			require.Len(t, dropped, 1)
+			assert.Same(t, old, dropped[0])
+		})
 	}
 }

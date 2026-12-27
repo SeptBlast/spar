@@ -167,7 +167,6 @@ func TestForbiddenDoesNotStopCluster(t *testing.T) {
 // reconnected, must not expire the new connection or stop its informers.
 func TestStaleConnAuthErrorLeavesReconnectedClusterAlone(t *testing.T) {
 	f := newFixture(t, configMap("cm1", "default", "1"))
-	gate := gateConfigMaps(f.clusters["dev"], apierrors.NewUnauthorized("token expired"))
 	ctx := context.Background()
 
 	_, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"dev"}, GVR: cmGVR}) // informer on conn A
@@ -180,11 +179,7 @@ func TestStaleConnAuthErrorLeavesReconnectedClusterAlone(t *testing.T) {
 	podSub, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"dev"}, GVR: podGVR}) // informer on conn B
 	require.NoError(t, err)
 
-	gate.trip() // conn A's configmaps informer now sees 401
-	n := gate.lists.Load()
-	require.Eventually(t, func() bool { return gate.lists.Load() > n }, 5*time.Second, 5*time.Millisecond)
-	// Give the handler time to run, then check nothing happened to B.
-	time.Sleep(200 * time.Millisecond)
+	f.core.clusters.MarkAuthExpired("dev", a, "token expired") // a late report about conn A
 
 	require.Equal(t, cluster.Ready, f.state("dev"))
 	got, ok := f.core.clusters.Get("dev")

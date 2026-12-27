@@ -27,6 +27,8 @@ import (
 const (
 	DefaultBatch      = 150 * time.Millisecond
 	DefaultQueueLimit = 2000
+	// DefaultMaxSubscriptions caps concurrent table and object subscriptions.
+	DefaultMaxSubscriptions = 256
 )
 
 // Event types emitted by the Hub.
@@ -51,6 +53,8 @@ type HubOptions struct {
 	Batch      time.Duration // delta window, default 150ms
 	QueueLimit int           // pending keys per window before resync, default 2000
 	Clock      clock.WithTicker
+
+	MaxSubscriptions int // live subscriptions, default 256
 }
 
 // ObjectRef names one object for a detail subscription.
@@ -71,12 +75,14 @@ type Hub struct {
 	batch time.Duration
 	limit int
 	clock clock.WithTicker
+	max   int
 
 	seq atomic.Uint64
 
-	mu     sync.Mutex
-	subs   map[string]*subscription
-	closed bool
+	mu      sync.Mutex
+	subs    map[string]*subscription
+	opening int // subscriptions being set up; they count towards max
+	closed  bool
 }
 
 // NewHub builds a Hub over the informer cache c.
@@ -90,7 +96,11 @@ func NewHub(c *cache.Manager, cols ColumnSource, kube KubeSource, emit event.Emi
 	if opts.Clock == nil {
 		opts.Clock = clock.RealClock{}
 	}
+	if opts.MaxSubscriptions <= 0 {
+		opts.MaxSubscriptions = DefaultMaxSubscriptions
+	}
 	return &Hub{
+		max:   opts.MaxSubscriptions,
 		cache: c,
 		cols:  cols,
 		kube:  kube,
@@ -153,6 +163,15 @@ func (h *Hub) Subscribe(ctx context.Context, q Query) (string, error) {
 	if len(q.Clusters) == 0 {
 		return "", apierr.New(apierr.Invalid, "no cluster selected")
 	}
+	if err := h.reserve(); err != nil {
+		return "", err
+	}
+	registered := false
+	defer func() {
+		if !registered {
+			h.unreserve()
+		}
+	}()
 	s := &subscription{
 		id:    h.newID(),
 		emit:  h.emit,
@@ -170,16 +189,11 @@ func (h *Hub) Subscribe(ctx context.Context, q Query) (string, error) {
 		if err != nil {
 			return "", apierr.FromK8s(err)
 		}
-		kube, ok := h.kube(c)
-		if !ok || kube == nil {
-			return "", apierr.New(apierr.Unreachable, "cluster %q is not connected", c)
-		}
-		start := time.Now()
-		sc, err := cache.Scopes(ctx, kube, q.GVR, rt.Namespaced, q.Namespaces)
+		sc, d, err := h.scopes(ctx, c, q.GVR, rt.Namespaced, q.Namespaces)
 		if err != nil {
-			return "", apierr.FromK8s(err)
+			return "", err
 		}
-		ssar[c] = time.Since(start)
+		ssar[c] = d
 		scopes[c] = sc
 		s.cols[c] = cols
 		if i == 0 {
@@ -209,6 +223,7 @@ func (h *Hub) Subscribe(ctx context.Context, q Query) (string, error) {
 	s.quit = make(chan struct{})
 	s.done = make(chan struct{})
 	go s.loop(h.clock.NewTicker(h.batch))
+	registered = true // register consumes the reservation
 	if err := h.register(s); err != nil {
 		return "", err
 	}
@@ -217,9 +232,33 @@ func (h *Hub) Subscribe(ctx context.Context, q Query) (string, error) {
 
 // SubscribeObject starts a detail subscription on one object. It emits the
 // current object before returning, then on every change, and object-deleted
-// when it is removed. A missing object is not_found.
+// when it is removed. A missing object is not_found; no list/watch access to
+// its resource is forbidden.
 func (h *Hub) SubscribeObject(ctx context.Context, ref ObjectRef) (string, error) {
-	hd, err := h.cache.Acquire(ctx, cache.Key{Cluster: ref.Cluster, GVR: ref.GVR, Namespace: ref.Namespace})
+	if err := h.reserve(); err != nil {
+		return "", err
+	}
+	registered := false
+	defer func() {
+		if !registered {
+			h.unreserve()
+		}
+	}()
+
+	rt, _, err := h.cols(ref.Cluster, ref.GVR)
+	if err != nil {
+		return "", apierr.FromK8s(err)
+	}
+	var namespaces []string
+	if ref.Namespace != "" {
+		namespaces = []string{ref.Namespace}
+	}
+	// Checked before Acquire: an informer refused by RBAC never syncs.
+	_, ssar, err := h.scopes(ctx, ref.Cluster, ref.GVR, rt.Namespaced, namespaces)
+	if err != nil {
+		return "", err
+	}
+	hd, err := h.cache.Acquire(cache.WithSSAR(ctx, ssar), cache.Key{Cluster: ref.Cluster, GVR: ref.GVR, Namespace: ref.Namespace})
 	if err != nil {
 		return "", err
 	}
@@ -248,15 +287,50 @@ func (h *Hub) SubscribeObject(ctx context.Context, ref ObjectRef) (string, error
 	s.emit(event.Event{Type: EventObject, SubID: s.id, Object: m})
 	s.ready = true
 	s.mu.Unlock()
+	registered = true // register consumes the reservation
 	if err := h.register(s); err != nil {
 		return "", err
 	}
 	return s.id, nil
 }
 
-// register adds s to the hub, or stops it if the hub has been closed.
+// scopes runs the access check for gvr on cluster (see cache.Scopes) and
+// reports how long it took.
+func (h *Hub) scopes(ctx context.Context, cluster string, gvr resources.GVR, namespaced bool, namespaces []string) ([]string, time.Duration, error) {
+	kube, ok := h.kube(cluster)
+	if !ok || kube == nil {
+		return nil, 0, apierr.New(apierr.Unreachable, "cluster %q is not connected", cluster)
+	}
+	start := time.Now()
+	sc, err := cache.Scopes(ctx, kube, gvr, namespaced, namespaces)
+	if err != nil {
+		return nil, 0, apierr.FromK8s(err)
+	}
+	return sc, time.Since(start), nil
+}
+
+// reserve claims a subscription slot; register or unreserve gives it up.
+func (h *Hub) reserve() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.subs)+h.opening >= h.max {
+		return apierr.New(apierr.Invalid, "too many subscriptions")
+	}
+	h.opening++
+	return nil
+}
+
+func (h *Hub) unreserve() {
+	h.mu.Lock()
+	h.opening--
+	h.mu.Unlock()
+}
+
+// register turns s's reservation into a hub entry, or stops s if the hub has
+// been closed.
 func (h *Hub) register(s *subscription) error {
 	h.mu.Lock()
+	h.opening--
 	if h.closed {
 		h.mu.Unlock()
 		s.stop()

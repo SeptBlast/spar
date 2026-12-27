@@ -8,6 +8,16 @@
 
 ---
 
+## Install
+
+macOS 13 (Ventura) or later, Apple silicon or Intel:
+
+```sh
+brew install --cask septblast/tap/spar
+```
+
+Or download `Spar-<version>-universal.dmg` from [Releases](https://github.com/SeptBlast/spar/releases). Every release is signed with a Developer ID and notarized by Apple, and lists its SHA-256 in `SHA256SUMS`. Update with `brew upgrade --cask spar`.
+
 ## Why Spar
 
 | | Lens | k9s | **Spar** |
@@ -43,7 +53,7 @@ Phases follow spec §11. ✅ = working on the branch, 🚧 = in progress, the re
    - **GPU-first:** ✅ accelerator family and product on Node rows, GPU columns, GPU inventory API, accelerator icon and family filter chips, Resources cards, cluster GPU overview.
    - ✅ Logs and shell dock (log viewer with search and download, xterm.js shells).
    - ✅ ⌘K palette, keyboard map, saved layout, Light/Dark/System themes, text size, debug panel.
-   - ✅ Resizable columns, detail panel and dock; in-app settings and safe kubeconfig editing (validated, `.bak` kept).
+   - ✅ Resizable columns, detail panel and dock; in-app settings and safe kubeconfig editing (validated, last 5 timestamped `.bak.*` copies kept).
    - **Multiple live contexts:** ✅ several clusters live at once, up to 4 split panes, compare merged or side by side, cross-cluster YAML diff.
 2. **Ops:** multi-pod logs, port-forward with auto-reconnect, scale/rollout/CronJob actions, cordon/drain with an eviction preview, node shell, debug containers, Helm releases (values diff, rollback, install), **cloud account discovery** (AKS/EKS/GKE with your own credentials), **GitOps** (Argo CD and Flux views with guarded actions), **Security Center** (built-in posture checks, Trivy Operator reports).
 3. **Metrics:** Prometheus / Mimir (with tenant header), NVIDIA DCGM GPU metrics, pod/container/node charts, Cost view. Basic metrics-server usage already ships in Phase 1.
@@ -54,7 +64,7 @@ Phases follow spec §11. ✅ = working on the branch, 🚧 = in progress, the re
 ## Architecture at a glance
 
 ```
-React UI ── transport (Wails events | WebSocket, Phase 5) ── core.API (Go, 22 methods)
+React UI ── transport (Wails events | WebSocket, Phase 5) ── core.API (Go, 32 methods)
                                                                ├─ cluster    kubeconfig, health, connect on user action only
                                                                ├─ cache      dynamic informers, ref-counted, gzip LIST sync
                                                                ├─ stream     filter → rows → 150 ms diff batches
@@ -65,7 +75,7 @@ React UI ── transport (Wails events | WebSocket, Phase 5) ── core.API (G
 ```
 
 - The **backend owns the cache** (k9s-style dynamic informers). The **UI receives pushed diffs** of precomputed rows (Lens-style responsiveness without the browser memory cost).
-- **Desktop mode has no listening port.** The UI talks to Go through Wails bindings, and loads only bundled assets under a strict CSP.
+- **Desktop mode has no listening port.** The UI talks to Go through Wails bindings, and loads only bundled assets under a CSP that allows no inline or remote scripts.
 - **Server mode** uses the same `core.API` over WebSocket. Every user action runs with that user's own Kubernetes RBAC.
 
 Details: [HLD](docs/architecture/HLD.md) ([interactive version](docs/architecture/hld.html)) · [design spec](docs/superpowers/specs/2026-10-19-spar-design.md) · [architecture decisions](docs/adr/)
@@ -106,7 +116,9 @@ hotbar:                       # pinned clusters, in display order
   - prod-uat-aws-k8s-cluster
 ```
 
-The hotbar and tags are also set from the UI (pin, drag to reorder). The audit log is `~/.spar/audit.jsonl`.
+The hotbar and tags are also set from the UI (pin, drag to reorder). Tags stay with the kubeconfig file and context they were set on: Spar records `file` and `context` in each `clusters:` entry, so a same-named context in another file never inherits them. Clearing `readOnly` or `production`, adding a kubeconfig source, adding a credential plugin (`exec` or `auth-provider`) and scaling a production workload to zero ask for confirmation in a native dialog.
+
+The audit log is `~/.spar/audit.jsonl`. It rotates at 10 MiB and keeps five old files. If `config.yaml` cannot be parsed, Spar keeps a copy as `config.yaml.invalid-*`, starts with defaults and shows a warning, because tags are not applied until the file is fixed.
 
 Planned keys, not read yet: per-cluster `aiPolicy` (`off | local-only | any`) and `prometheus` (`url`, `orgID`) and a top-level `ai.providers` list (Phases 3–4). AI API keys will be stored in the OS keychain, never in this file.
 
@@ -182,10 +194,20 @@ SPAR_LIVE_CONTEXT=my-context go test -tags live -count=1 -v -run ColdSync ./test
 
 It only issues GET, LIST and WATCH requests, plus the SelfSubjectAccessReviews that Spar's normal subscribe path creates.
 
+### Releasing (macOS)
+
+A tag `vX.Y.Z` on `main` runs `.github/workflows/release.yml` on a macOS runner:
+
+1. `scripts/release/macos.sh` builds the universal app with the version linked in, bundles `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`, signs it with the Developer ID and the hardened runtime, notarizes and staples the app, then builds, signs, notarizes and staples the DMG.
+2. The workflow publishes a GitHub Release with the DMG, `SHA256SUMS`, an SPDX SBOM and the third-party notices. Tags with a suffix (`v0.2.0-rc.1`) become pre-releases.
+3. For final releases it renders `packaging/homebrew/spar.rb.tmpl` and pushes `Casks/spar.rb` to `<owner>/homebrew-tap`, where `<owner>` is the account that holds this repository.
+
+One-time setup: `scripts/release/setup-secrets.sh` walks you through the Developer ID certificate, the App Store Connect API key for notarization and the tap token, and stores them as GitHub secrets. `make release-dry` (or a manual run of the Release workflow) builds the same DMG unsigned. Add user-visible changes to `CHANGELOG.md`.
+
 ### Preview app (local only)
 
 `.superpowers/refresh-preview.sh` rebuilds a separate "Spar Preview" app from a pushed branch in a separate worktree (`../spar-preview`), copies it to `~/Applications/Spar Preview.app` and opens it. It is a local maintainer script: `.superpowers/` is gitignored, so the script is not in the repository.
 
 ## License
 
-Private, all rights reserved, until a public release is decided (spec Q4).
+Copyright 2026 SeptBlast. Licensed under the [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).

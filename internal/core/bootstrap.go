@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -24,10 +25,18 @@ const (
 	shutdownTimeout = 5 * time.Second
 )
 
+// Options are the parts of a Core only the host application can provide.
+type Options struct {
+	// Confirm is Deps.Confirm.
+	Confirm func(title, message string) bool
+}
+
 // Bootstrap builds a Core with production defaults from ~/.spar (or
 // $SPAR_HOME) and starts the kubeconfig watcher. The returned func shuts
-// everything down and is safe to call more than once.
-func Bootstrap(ctx context.Context, emit event.Emitter) (*Core, func(), error) {
+// everything down and is safe to call more than once. A config.yaml that does
+// not parse is copied aside and defaults are used; a "config-error" event and
+// Settings.ConfigError say so.
+func Bootstrap(ctx context.Context, emit event.Emitter, opts Options) (*Core, func(), error) {
 	// Must precede any client construction: client-go reads it once. The
 	// informer cache still syncs with LIST unless cache.Options.WatchList
 	// is set (watch streams are not compressed; see Task 27).
@@ -43,7 +52,7 @@ func Bootstrap(ctx context.Context, emit event.Emitter) (*Core, func(), error) {
 	if err != nil {
 		return nil, nil, apierr.As(err)
 	}
-	cfg, err := config.Load(dir)
+	cfg, configError, err := loadConfig(dir)
 	if err != nil {
 		return nil, nil, apierr.As(err)
 	}
@@ -77,7 +86,14 @@ func Bootstrap(ctx context.Context, emit event.Emitter) (*Core, func(), error) {
 		Sessions:  ops.NewRegistry(emit),
 		Audit:     logger,
 		Emit:      emit,
+		Confirm:   opts.Confirm,
+
+		ConfigError: configError,
 	})
+	if configError != "" {
+		// Usually sent before the UI listens; Settings.ConfigError persists.
+		emit(event.Event{Type: "config-error", Error: apierr.New(apierr.Invalid, "%s", configError)})
+	}
 
 	wctx, stopWatch := context.WithCancel(ctx)
 	watched := make(chan struct{})
@@ -97,4 +113,34 @@ func Bootstrap(ctx context.Context, emit event.Emitter) (*Core, func(), error) {
 		}
 	})
 	return c, shutdown, nil
+}
+
+// loadConfig is config.Load, except that a file that does not parse is copied
+// to config.yaml.invalid-<timestamp> (mode 0600) and replaced by defaults,
+// with a message saying so.
+func loadConfig(dir string) (*config.Config, string, error) {
+	cfg, lerr := config.Load(dir)
+	if lerr == nil {
+		return cfg, "", nil
+	}
+	if apierr.As(lerr).Code != apierr.Invalid {
+		return nil, "", lerr
+	}
+	path := filepath.Join(dir, "config.yaml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", apierr.New(apierr.Internal, "read config: %v", err)
+	}
+	f, err := os.CreateTemp(dir, "config.yaml.invalid-"+time.Now().UTC().Format("20060102T150405Z")+"-*")
+	if err != nil {
+		return nil, "", apierr.New(apierr.Internal, "copy invalid config: %v", err)
+	}
+	_, err = f.Write(b) // CreateTemp made the file 0600
+	if err := errors.Join(err, f.Close()); err != nil {
+		return nil, "", apierr.New(apierr.Internal, "copy invalid config: %v", err)
+	}
+	msg := fmt.Sprintf("%s could not be read (%s). Defaults are in use, so cluster tags are not applied; a copy was kept at %s.",
+		path, firstLine(apierr.As(lerr).Message), f.Name())
+	slog.Error("core: " + msg)
+	return &config.Config{}, msg, nil
 }
