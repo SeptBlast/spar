@@ -66,6 +66,7 @@ func LoadContexts(paths []string) ([]Context, []SourceError) {
 	var out []Context
 	var errs []SourceError
 	used := map[string]bool{}
+	seen := map[string]bool{}
 
 	for _, p := range paths {
 		files, err := expand(p)
@@ -74,6 +75,13 @@ func LoadContexts(paths []string) ([]Context, []SourceError) {
 			continue
 		}
 		for _, f := range files {
+			// A file reached through two sources is loaded once, so one
+			// context is never listed (and tagged) twice.
+			abs := absPath(f)
+			if seen[abs] {
+				continue
+			}
+			seen[abs] = true
 			cfg, lerr := clientcmd.LoadFromFile(f)
 			if lerr != nil {
 				code := apierr.Invalid
@@ -107,6 +115,18 @@ func LoadContexts(paths []string) ([]Context, []SourceError) {
 	return out, errs
 }
 
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return filepath.Clean(p)
+}
+
+// contextRef identifies a context independently of its load-order ID.
+type contextRef struct{ file, name string }
+
+func refOf(c Context) contextRef { return contextRef{file: absPath(c.File), name: c.Name} }
+
 func uniqueID(used map[string]bool, name, base string) string {
 	id := name
 	if used[id] {
@@ -138,7 +158,7 @@ func expand(p string) ([]string, *apierr.Error) {
 	for _, e := range entries {
 		// Dot files (including Spar's temp files) and in-app write backups
 		// are not kubeconfigs of their own.
-		if strings.HasPrefix(e.Name(), ".") || strings.HasSuffix(e.Name(), backupSuffix) || !e.Type().IsRegular() {
+		if strings.HasPrefix(e.Name(), ".") || strings.HasSuffix(e.Name(), backupSuffix) || strings.Contains(e.Name(), backupSuffix+".") || !e.Type().IsRegular() {
 			continue
 		}
 		files = append(files, filepath.Join(p, e.Name()))

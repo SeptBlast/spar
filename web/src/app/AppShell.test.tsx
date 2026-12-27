@@ -40,7 +40,7 @@ async function shell(production: boolean, opts: ShellOpts = {}) {
     GetHotbar: async () => opts.hotbar ?? [],
     ListResourceTypes: async (id) => opts.types?.[id] ?? [NODE_TYPE],
     Unsubscribe: async () => {},
-    Debug: async () => ({ activeInformers: 3, subscriptions: 2, sessions: 0 }),
+    Debug: async () => ({ version: '0.1.0', activeInformers: 3, subscriptions: 2, sessions: 0 }),
     DisconnectCluster: async () => {},
     Subscribe: async (q) => {
       const id = `sub-${q.gvr.resource}`
@@ -222,6 +222,7 @@ describe('AppShell', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     const debug = await screen.findByRole('complementary', { name: 'Debug' })
     expect(await within(debug).findByText('3')).toBeInTheDocument()
+    expect(within(debug).getByText('0.1.0')).toBeInTheDocument()
   })
 })
 

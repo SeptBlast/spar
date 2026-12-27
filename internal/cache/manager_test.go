@@ -363,3 +363,55 @@ func TestStopClusterOnlyStopsThatConn(t *testing.T) {
 	f.mgr.StopCluster("c1", f.conns["c1"])
 	require.Zero(t, f.mgr.ActiveCount())
 }
+
+// A forbidden LIST fails the waiting Acquire long before its deadline.
+func TestAcquireForbiddenReturnsPromptly(t *testing.T) {
+	for name, k := range map[string]Key{"dynamic": cmKey(), "secrets": {Cluster: "c1", GVR: secretGVR}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			deny := func(a k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewForbidden(a.GetResource().GroupResource(), "", errors.New("rbac"))
+			}
+			f.dyn.PrependReactor("list", "*", deny)
+			f.meta.PrependReactor("list", "*", deny)
+			ctx := syncCtx(t)
+			for range 2 { // the second finds the entry already denied
+				_, err := f.mgr.Acquire(ctx, k)
+				require.Equal(t, apierr.Forbidden, apierr.As(err).Code, "%v", err)
+				require.NoError(t, ctx.Err(), "Acquire waited out its context")
+			}
+			// Both failed acquires released their reference.
+			f.clk.Step(61 * time.Second)
+			require.Eventually(t, func() bool { return f.mgr.ActiveCount() == 0 }, 2*time.Second, 5*time.Millisecond)
+		})
+	}
+}
+
+func TestAcquireRebuildsInformerAfterConnChange(t *testing.T) {
+	f := newFixture(t)
+	old, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+
+	other := newFixture(t).conns["c1"]
+	require.NoError(t, other.Dynamic.Resource(cmGVR.ToSchema()).Namespace("default").
+		Delete(t.Context(), "cm1", metav1.DeleteOptions{}))
+	f.conns["c1"] = other
+
+	_, ok := f.mgr.Peek(cmKey(), "default/cm1")
+	require.False(t, ok, "Peek must not serve the old connection's objects")
+
+	h, err := f.mgr.Acquire(syncCtx(t), cmKey())
+	require.NoError(t, err)
+	require.Same(t, other, h.Conn())
+	require.Empty(t, h.Store().List())
+	require.Equal(t, 1, f.mgr.ActiveCount())
+	old.Release() // a handle of the stopped informer must not release the new one
+	f.clk.Step(61 * time.Second)
+	require.Equal(t, 1, f.mgr.ActiveCount())
+
+	// No current connection: nothing stale is served.
+	delete(f.conns, "c1")
+	_, err = f.mgr.Acquire(syncCtx(t), cmKey())
+	require.Equal(t, apierr.Unreachable, apierr.As(err).Code)
+	require.Zero(t, f.mgr.ActiveCount())
+}

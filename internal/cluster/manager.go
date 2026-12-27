@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -126,8 +129,12 @@ type Manager struct {
 	entries map[string]*entry
 	order   []string
 	closed  bool
+	// known holds the files (absolute paths) that have had contexts while
+	// Spar ran; they stay editable if they break, so they can be repaired.
+	// Guarded by mu.
+	known map[string]bool
 	// onDisconnect hooks run, outside mu, after a live connection is
-	// dropped by MarkAuthExpired. Guarded by mu.
+	// dropped by MarkAuthExpired or by a reload. Guarded by mu.
 	onDisconnect []func(id string, conn *Conn)
 
 	// rewatch asks a running Watch to restart on the current sources.
@@ -158,7 +165,7 @@ func NewManager(cfg *config.Config, sources []string, emit event.Emitter, opts M
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	m := &Manager{cfg: cfg, sources: sources, emit: emit, opts: opts, entries: map[string]*entry{}, rewatch: make(chan struct{}, 1)}
+	m := &Manager{cfg: cfg, sources: sources, emit: emit, opts: opts, entries: map[string]*entry{}, known: map[string]bool{}, rewatch: make(chan struct{}, 1)}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.reload(false)
 	return m
@@ -171,15 +178,74 @@ func (m *Manager) infoLocked(e *entry) Info {
 		DefaultNamespace: e.ctx.Namespace, File: e.ctx.File, Source: e.ctx.Source,
 		Provider: DetectProviderFor(e.ctx),
 		State:    e.state, Message: e.message,
-		Tags: m.cfg.Tags(e.ctx.ID), Invalid: e.invalid,
+		Tags: m.tagsLocked(e), Invalid: e.invalid,
 	}
 }
 
+// tagsLocked returns e's guard tags: the entry stored under its ID, only if
+// that entry is bound to e's context. Callers hold m.mu.
+func (m *Manager) tagsLocked(e *entry) config.ClusterTags {
+	t := m.cfg.Tags(e.ctx.ID)
+	if (contextRef{t.File, t.Context}) != refOf(e.ctx) {
+		return config.ClusterTags{}
+	}
+	return t.Unbound()
+}
+
+// bindTagsLocked re-keys the stored tags to the current cluster IDs. A bound
+// entry moves to the ID its context has now; an unbound one is bound to the
+// context holding its ID. An entry whose context is not loaded is kept, out
+// of the way of any context that now has its key. Callers hold m.mu.
+func (m *Manager) bindTagsLocked() {
+	if len(m.cfg.Clusters) == 0 {
+		return
+	}
+	idOf := make(map[contextRef]string, len(m.entries))
+	for id, e := range m.entries {
+		idOf[refOf(e.ctx)] = id
+	}
+	next := make(map[string]config.ClusterTags, len(m.cfg.Clusters))
+	var rest []string
+	for _, k := range slices.Sorted(maps.Keys(m.cfg.Clusters)) {
+		t := m.cfg.Clusters[k]
+		id, loaded := idOf[contextRef{t.File, t.Context}]
+		if _, dup := next[id]; !loaded || (dup && k != id) {
+			rest = append(rest, k)
+			continue
+		}
+		next[id] = t
+	}
+	for _, k := range rest {
+		t := m.cfg.Clusters[k]
+		if e := m.entries[k]; e != nil && t.Context == "" {
+			if _, taken := next[k]; !taken {
+				r := refOf(e.ctx)
+				t.File, t.Context = r.file, r.name
+				next[k] = t
+				continue
+			}
+		}
+		free := k
+		for i := 1; ; i++ {
+			if _, taken := next[free]; !taken && m.entries[free] == nil {
+				break
+			}
+			free = fmt.Sprintf("unbound/%d/%s", i, k)
+		}
+		next[free] = t
+	}
+	m.cfg.Clusters = next
+}
+
 // Tags returns the guard tags of a cluster, read under the manager lock.
+// Unknown IDs have none.
 func (m *Manager) Tags(id string) config.ClusterTags {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.cfg.Tags(id)
+	if e := m.entries[id]; e != nil {
+		return m.tagsLocked(e)
+	}
+	return config.ClusterTags{}
 }
 
 // SetTags records t for the known cluster id under the manager lock, calls
@@ -195,6 +261,8 @@ func (m *Manager) SetTags(id string, t config.ClusterTags, persist func(*config.
 		return Info{}, false, nil
 	}
 	prev, had := m.cfg.Clusters[id]
+	r := refOf(e.ctx)
+	t.File, t.Context = r.file, r.name
 	m.cfg.SetTags(id, t)
 	if persist != nil {
 		if err := persist(m.cfg); err != nil {
@@ -247,19 +315,39 @@ func (m *Manager) SetHotbar(ids []string, persist func(*config.Config) error) er
 }
 
 // Config returns a copy of the configuration, read under the manager lock.
+// Its Clusters are keyed by current cluster ID and carry no bindings.
 func (m *Manager) Config() *config.Config {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.cfg.Clone()
+	out := m.cfg.Clone()
+	for id, t := range out.Clusters {
+		out.Clusters[id] = t.Unbound()
+	}
+	return out
 }
 
 // UpdateConfig replaces the configuration under the manager lock after
 // persist (when non-nil) accepts next; on a persist error the old one stays.
 // Callers apply side effects (sources, informer grace) themselves.
+//
+// next.Clusters is keyed by cluster ID. Bindings in it are ignored: a known
+// ID's tags bind to its context, any other key keeps the binding it had, so a
+// caller can never move tags to another context.
 func (m *Manager) UpdateConfig(next *config.Config, persist func(*config.Config) error) error {
 	next = next.Clone()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for id, t := range next.Clusters {
+		var r contextRef
+		if e := m.entries[id]; e != nil {
+			r = refOf(e.ctx)
+		} else {
+			old := m.cfg.Clusters[id]
+			r = contextRef{old.File, old.Context}
+		}
+		t.File, t.Context = r.file, r.name
+		next.Clusters[id] = t
+	}
 	if persist != nil {
 		if err := persist(next); err != nil {
 			return err
@@ -320,9 +408,10 @@ func (m *Manager) MarkDegraded(id, msg string) {
 }
 
 // OnDisconnect registers fn to run after a live connection is dropped
-// because its credentials were rejected (MarkAuthExpired); conn is the
-// connection that was dropped. fn runs on the
-// caller's goroutine with no manager lock held, so it may call into the
+// because its credentials were rejected (MarkAuthExpired), because a reload
+// replaced or removed its context, or because Connect on a still-connected
+// (Degraded) cluster replaced or lost it; conn is the connection that was dropped.
+// fn runs on the caller's goroutine with no manager lock held, so it may call into the
 // informer cache and hub (lock order: cache.Manager.mu -> cluster.Manager.mu).
 func (m *Manager) OnDisconnect(fn func(id string, conn *Conn)) {
 	m.mu.Lock()
@@ -384,7 +473,9 @@ func (m *Manager) Disconnect(id string) (*Conn, bool) {
 }
 
 // Connect establishes (or returns) the connection for id. Concurrent calls
-// for one cluster share a single attempt. Failures are *apierr.Error whose
+// for one cluster share a single attempt. A new attempt on a still-connected
+// cluster runs the OnDisconnect hooks for the connection it replaces or, on
+// failure, loses. Failures are *apierr.Error whose
 // code is "unreachable" or "auth_expired".
 func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
 	m.mu.Lock()
@@ -423,10 +514,16 @@ func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
 
 	m.mu.Lock()
 	var out []Info
+	var replaced *Conn
+	var hooks []func(string, *Conn)
 	if m.closed {
 		f.err = apierr.New(apierr.Internal, "manager closed")
 	} else if m.entries[id] == e && e.flight == f {
 		e.flight = nil
+		if e.conn != nil && e.conn != conn {
+			replaced = e.conn
+			hooks = append(hooks, m.onDisconnect...)
+		}
 		if err == nil {
 			e.state, e.message, e.conn = Ready, "", conn
 			e.backoff, e.delays, e.everReady = 0, nil, true
@@ -449,6 +546,9 @@ func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
 	m.mu.Unlock()
 	close(f.done)
 	m.send(out...)
+	for _, h := range hooks {
+		h(id, replaced)
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -580,10 +680,37 @@ func (m *Manager) retryDelays(id string) []time.Duration {
 	return nil
 }
 
-// Reload re-reads the sources. Unchanged contexts keep their connections;
-// removed ones are dropped. A context whose source file turned invalid keeps
-// its last-known entry flagged Invalid with the parse error as Message.
+// Reload re-reads the sources. Unchanged contexts keep their connections and
+// every context keeps its ID. Changed and removed ones are dropped, and the
+// OnDisconnect hooks run for those that had a live connection. A context
+// whose source file turned invalid keeps its last-known entry flagged Invalid
+// with the parse error as Message.
 func (m *Manager) Reload() { m.reload(true) }
+
+// keepIDsLocked gives every already known context the ID it had, so that an
+// ID never silently starts naming another cluster while Spar runs. Callers
+// hold m.mu.
+func (m *Manager) keepIDsLocked(ctxs []Context, bad map[string]string) {
+	prev := make(map[contextRef]string, len(m.entries))
+	used := map[string]bool{}
+	for id, e := range m.entries {
+		prev[refOf(e.ctx)] = id
+		if _, isBad := bad[e.ctx.File]; isBad {
+			used[id] = true // the entry stays listed
+		}
+	}
+	for i := range ctxs {
+		ctxs[i].ID = prev[refOf(ctxs[i])]
+		if ctxs[i].ID != "" {
+			used[ctxs[i].ID] = true
+		}
+	}
+	for i := range ctxs {
+		if ctxs[i].ID == "" {
+			ctxs[i].ID = uniqueID(used, ctxs[i].Name, filepath.Base(ctxs[i].File))
+		}
+	}
+}
 
 func (m *Manager) reload(notify bool) {
 	ctxs, errs := LoadContexts(m.Sources())
@@ -599,7 +726,22 @@ func (m *Manager) reload(notify bool) {
 		m.mu.Unlock()
 		return
 	}
-	var changed []Info
+	m.keepIDsLocked(ctxs, bad)
+	for _, c := range ctxs {
+		m.known[absPath(c.File)] = true
+	}
+	type dropped struct {
+		id   string
+		conn *Conn
+	}
+	var drops []dropped
+	drop := func(e *entry) {
+		if e.conn != nil {
+			drops = append(drops, dropped{e.ctx.ID, e.conn})
+		}
+		m.dropLocked(e)
+	}
+	var changed, removed []*entry
 	next := map[string]*entry{}
 	var order []string
 	for _, c := range ctxs {
@@ -607,16 +749,16 @@ func (m *Manager) reload(notify bool) {
 		if old != nil && old.ctx == c {
 			if old.invalid {
 				old.invalid, old.message = false, ""
-				changed = append(changed, m.infoLocked(old))
+				changed = append(changed, old)
 			}
 			next[c.ID] = old
 		} else {
 			if old != nil {
-				m.dropLocked(old)
+				drop(old)
 			}
 			e := &entry{ctx: c, state: Disconnected}
 			next[c.ID] = e
-			changed = append(changed, m.infoLocked(e))
+			changed = append(changed, e)
 		}
 		order = append(order, c.ID)
 	}
@@ -628,21 +770,36 @@ func (m *Manager) reload(notify bool) {
 		if msg, isBad := bad[old.ctx.File]; isBad {
 			if !old.invalid || old.message != msg {
 				old.invalid, old.message = true, msg
-				changed = append(changed, m.infoLocked(old))
+				changed = append(changed, old)
 			}
 			next[id] = old
 			order = append(order, id)
 			continue
 		}
-		m.dropLocked(old)
-		gone := m.infoLocked(old)
-		gone.State = Disconnected
-		changed = append(changed, gone)
+		drop(old)
+		removed = append(removed, old)
 	}
 	m.entries, m.order = next, order
+	m.bindTagsLocked()
+	// Snapshot only now: tags resolve against the re-bound config.
+	infos := make([]Info, 0, len(changed)+len(removed))
+	for _, e := range changed {
+		infos = append(infos, m.infoLocked(e))
+	}
+	for _, e := range removed {
+		gone := m.infoLocked(e)
+		gone.State = Disconnected
+		infos = append(infos, gone)
+	}
+	hooks := append([]func(string, *Conn){}, m.onDisconnect...)
 	m.mu.Unlock()
 	if notify {
-		m.send(changed...)
+		m.send(infos...)
+	}
+	for _, d := range drops {
+		for _, h := range hooks {
+			h(d.id, d.conn)
+		}
 	}
 }
 

@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { DiffEditor } from '@/lib/monaco'
-import { toSparError } from '@/transport/transport'
+import { isCancelled, toSparError } from '@/transport/transport'
 import type { KubeObject, ObjectRef } from '@/transport/types'
 import { useEditorTheme } from './theme'
 
@@ -97,7 +97,7 @@ export function ConflictDialog({ objRef, mine, reveal, deleted = false, onApplie
         } catch (e2) {
           setError(toSparError(e2).message)
         }
-      } else {
+      } else if (!isCancelled(err)) {
         setError(err.message)
       }
     } finally {

@@ -8,6 +8,8 @@ import { ERROR_CODES, type ApiMethods, type ErrorCode, type SparEvent } from './
 export interface Transport {
   call<K extends keyof ApiMethods>(m: K, ...args: Parameters<ApiMethods[K]>): ReturnType<ApiMethods[K]>
   onEvent(h: (e: SparEvent) => void): () => void
+  /** Open a URL in the user's browser. Callers filter the scheme first. */
+  openURL(url: string): void
 }
 
 /** An apierr.Error decoded on the UI side. */
@@ -19,6 +21,15 @@ export class SparError extends Error {
     this.name = 'SparError'
     this.code = code
   }
+}
+
+/**
+ * isCancelled reports that the user declined the backend's native
+ * confirmation dialog: nothing happened and there is nothing to report.
+ */
+export function isCancelled(reason: unknown): boolean {
+  const e = toSparError(reason)
+  return e.code === 'forbidden' && e.message === 'cancelled by user'
 }
 
 function isErrorCode(v: unknown): v is ErrorCode {

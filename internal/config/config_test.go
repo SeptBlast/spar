@@ -110,3 +110,43 @@ func TestHotbarRoundTrip(t *testing.T) {
 		t.Fatalf("tags = %+v", tg)
 	}
 }
+
+func TestDirTightensExistingDirectory(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "spar")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SPAR_HOME", home)
+	if _, err := Dir(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := st.Mode().Perm(); m != 0o700 {
+		t.Fatalf("dir mode = %o", m)
+	}
+}
+
+func TestPersistWritesWhereLoaded(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetTags("a", ClusterTags{ReadOnly: true, File: "/k", Context: "a"})
+	if err := c.Clone().Persist(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (ClusterTags{ReadOnly: true, File: "/k", Context: "a"}); got.Tags("a") != want {
+		t.Fatalf("tags = %+v", got.Tags("a"))
+	}
+}

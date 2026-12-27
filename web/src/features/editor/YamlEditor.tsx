@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { GuardedButton } from '@/features/actions/GuardedButton'
 import { isSecretRef } from '@/features/details/useObjectSubscription'
 import { Editor } from '@/lib/monaco'
-import { toSparError } from '@/transport/transport'
+import { isCancelled, toSparError } from '@/transport/transport'
 import type { KubeObject, ObjectRef } from '@/transport/types'
 import { ConflictDialog } from './ConflictDialog'
 import { useEditorTheme } from './theme'
@@ -121,7 +121,7 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
     } catch (e) {
       const err = toSparError(e)
       if (err.code === 'conflict') setConflict(text)
-      else setError(err.message)
+      else if (!isCancelled(err)) setError(err.message)
     } finally {
       setSaving(false)
     }

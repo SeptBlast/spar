@@ -1,10 +1,12 @@
 import { RotateCw } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import '@xterm/xterm/css/xterm.css'
-import { useDockStore } from '@/app/spar'
+import { useDockStore, useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import type { DockTab } from '@/features/dock/dockStore'
 import { useEditorTheme } from '@/features/editor/theme'
+import { webURL } from './links'
+import { OpenLinkDialog } from './OpenLinkDialog'
 
 const THEMES = {
   vs: { background: '#ffffff', foreground: '#1f2328', cursor: '#1f2328', selectionBackground: '#add6ff' },
@@ -19,13 +21,16 @@ const RESIZE_DEBOUNCE_MS = 100
  * fit addon, loaded on first use. It replays the tab's backlog, then
  * writes session-data as it arrives; keystrokes go to SessionInput and
  * size changes (debounced, never 0×0) to SessionResize. When the session
- * ends, the reason is written into the terminal.
+ * ends, the reason is written into the terminal. Links in the output (OSC 8)
+ * are untrusted: only http(s) ones can be opened, after a confirmation.
  */
 export function TerminalPane({ tab }: { tab: DockTab }) {
   const dock = useDockStore()
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<import('@xterm/xterm').Terminal | null>(null)
   const theme = useEditorTheme()
+  const transport = useTransport()
+  const [link, setLink] = useState<string | null>(null)
 
   useEffect(() => {
     let disposed = false
@@ -37,6 +42,8 @@ export function TerminalPane({ tab }: { tab: DockTab }) {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
         fontSize: 12,
         theme: THEMES[document.documentElement.classList.contains('dark') ? 'vs-dark' : 'vs'],
+        // Replaces xterm's confirm()+window.open default.
+        linkHandler: { activate: (_event, uri) => setLink(webURL(uri)) },
       })
       const fit = new FitAddon()
       t.loadAddon(fit)
@@ -115,6 +122,7 @@ export function TerminalPane({ tab }: { tab: DockTab }) {
         </div>
       )}
       <div ref={host} data-testid="terminal" className="min-h-0 flex-1 p-1" />
+      {link && <OpenLinkDialog url={link} onOpen={() => transport.openURL(link)} onClose={() => setLink(null)} />}
     </div>
   )
 }

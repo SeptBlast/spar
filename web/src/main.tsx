@@ -5,10 +5,12 @@ import { SparProvider } from '@/app/SparContext'
 import { createClusterStore } from '@/features/clusters/clusterStore'
 import { createDockStore } from '@/features/dock/dockStore'
 import { useAppSettings } from '@/features/settings/appSettings'
+import { blockFileDrop } from '@/lib/blockFileDrop'
 import { startWorkspacePersistence } from '@/state/workspace'
 import { defaultTransport } from '@/transport'
 import './styles.css'
 
+blockFileDrop(document)
 const { transport, desktop } = defaultTransport()
 const clusters = createClusterStore(transport)
 void clusters.getState().start()

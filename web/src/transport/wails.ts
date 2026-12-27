@@ -14,6 +14,7 @@ export interface WailsWindow {
   go?: { wails?: { App?: Record<string, Bound> } }
   runtime?: {
     EventsOn(name: string, cb: (...data: unknown[]) => void): () => void
+    BrowserOpenURL?(url: string): void
   }
 }
 
@@ -40,6 +41,9 @@ export function createWailsTransport(win: WailsWindow = globalThis as unknown as
       const on = win.runtime?.EventsOn
       if (!on) return () => {}
       return on(EVENT_CHANNEL, (ev) => h(ev as SparEvent))
+    },
+    openURL(url) {
+      win.runtime?.BrowserOpenURL?.(url)
     },
   }
 }

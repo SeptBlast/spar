@@ -62,10 +62,43 @@ func (m *memAudit) Record(e audit.Entry) error {
 	return m.fail
 }
 
+func (m *memAudit) reset() {
+	m.mu.Lock()
+	m.entries = nil
+	m.mu.Unlock()
+}
+
 func (m *memAudit) all() []audit.Entry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]audit.Entry(nil), m.entries...)
+}
+
+// confirmer stands in for the native dialog: it approves unless deny is set
+// and records what it was asked.
+type confirmer struct {
+	mu    sync.Mutex
+	deny  bool
+	asked []string
+	// during, when set, runs while the "dialog" is open.
+	during func()
+}
+
+func (c *confirmer) confirm(title, message string) bool {
+	c.mu.Lock()
+	c.asked = append(c.asked, title+"\n"+message)
+	deny, during := c.deny, c.during
+	c.mu.Unlock()
+	if during != nil {
+		during()
+	}
+	return !deny
+}
+
+func (c *confirmer) messages() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.asked...)
 }
 
 // events records every emitted event.
@@ -198,6 +231,7 @@ func newFakeCluster(t *testing.T, id string, objs ...runtime.Object) *fakeCluste
 
 type fixture struct {
 	dials    atomic.Int64 // Connector calls
+	confirms *confirmer
 	core     *Core
 	audit    *memAudit
 	events   *events
@@ -229,7 +263,7 @@ func newFixtureWith(t *testing.T, connect bool, objs ...runtime.Object) *fixture
 	}
 	require.NoError(t, os.WriteFile(kc, []byte(b.String()), 0o600))
 
-	f := &fixture{audit: &memAudit{}, events: &events{}, clusters: map[string]*fakeCluster{}, dir: dir}
+	f := &fixture{confirms: &confirmer{}, audit: &memAudit{}, events: &events{}, clusters: map[string]*fakeCluster{}, dir: dir}
 	for _, n := range []string{"dev", "prod", "ro"} {
 		var copies []runtime.Object
 		for _, o := range objs {
@@ -267,11 +301,13 @@ func newFixtureWith(t *testing.T, connect bool, objs ...runtime.Object) *fixture
 		Emit:      f.events.emit,
 	})
 	t.Cleanup(func() { f.core.Shutdown(5 * time.Second) })
+	f.core.confirmFn = f.confirms.confirm
 	if connect {
 		for _, n := range []string{"dev", "prod", "ro"} {
 			require.NoError(t, f.core.ConnectCluster(context.Background(), n))
 		}
 	}
+	f.audit.reset()
 	return f
 }
 
@@ -755,7 +791,7 @@ func TestOpenExecAudited(t *testing.T) {
 	require.Len(t, entries, 2)
 	require.Equal(t, "error", entries[1].Result)
 
-	// Logs are not audited and emit session-data lines.
+	// Logs are audited too and emit session-data lines.
 	f.core.logsFn = func(ctx context.Context, _ kubernetes.Interface, req ops.LogsRequest, emit func([]string), _ ops.LogOptions) error {
 		emit([]string{"line-1", "line-2"})
 		return nil
@@ -766,7 +802,9 @@ func TestOpenExecAudited(t *testing.T) {
 		ev, ok := f.events.find(func(e event.Event) bool { return e.Type == "session-data" && e.SessionID == lid })
 		return ok && len(ev.Lines) == 2 && ev.Lines[0] == "line-1"
 	}, 2*time.Second, 5*time.Millisecond)
-	require.Len(t, f.audit.all(), 2)
+	entries = f.audit.all()
+	require.Len(t, entries, 3)
+	require.Equal(t, "open-logs", entries[2].Verb)
 }
 
 func TestSessionErrorsAreAPIErrors(t *testing.T) {
@@ -884,7 +922,7 @@ func TestDebugCounts(t *testing.T) {
 	ctx := context.Background()
 	d, err := f.core.Debug(ctx)
 	require.NoError(t, err)
-	require.Equal(t, DebugInfo{}, d)
+	require.Equal(t, DebugInfo{Version: "dev"}, d)
 
 	sub, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"dev"}, GVR: cmGVR})
 	require.NoError(t, err)
@@ -919,7 +957,7 @@ func TestDebugCounts(t *testing.T) {
 	require.Contains(t, scopes, "/v1, Resource=configmaps|")
 	require.Contains(t, scopes, "/v1, Resource=configmaps|default")
 	d.Timings = nil
-	require.Equal(t, DebugInfo{ActiveInformers: 3, Subscriptions: 2, Sessions: 1}, d)
+	require.Equal(t, DebugInfo{Version: "dev", ActiveInformers: 3, Subscriptions: 2, Sessions: 1}, d)
 
 	require.NoError(t, f.core.Unsubscribe(ctx, sub))
 	require.NoError(t, f.core.Unsubscribe(ctx, obj))
@@ -991,7 +1029,7 @@ func TestBootstrap(t *testing.T) {
 	t.Setenv("KUBE_FEATURE_WatchListClient", "")
 	require.NoError(t, os.Unsetenv("KUBE_FEATURE_WatchListClient"))
 
-	c, shutdown, err := Bootstrap(context.Background(), func(event.Event) {})
+	c, shutdown, err := Bootstrap(context.Background(), func(event.Event) {}, Options{})
 	require.NoError(t, err)
 	require.NotNil(t, c)
 	require.Equal(t, "true", os.Getenv("KUBE_FEATURE_WatchListClient"))
@@ -1008,7 +1046,7 @@ func TestBootstrap(t *testing.T) {
 
 	// A user-set value is respected.
 	t.Setenv("KUBE_FEATURE_WatchListClient", "false")
-	_, shutdown, err = Bootstrap(context.Background(), func(event.Event) {})
+	_, shutdown, err = Bootstrap(context.Background(), func(event.Event) {}, Options{})
 	require.NoError(t, err)
 	require.Equal(t, "false", os.Getenv("KUBE_FEATURE_WatchListClient"))
 	shutdown()

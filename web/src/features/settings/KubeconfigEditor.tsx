@@ -3,7 +3,7 @@ import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { useEditorTheme } from '@/features/editor/theme'
 import { Editor } from '@/lib/monaco'
-import { toSparError } from '@/transport/transport'
+import { isCancelled, toSparError } from '@/transport/transport'
 
 const basename = (p: string) => p.split(/[\\/]/).pop() ?? p
 
@@ -51,7 +51,7 @@ export function KubeconfigEditor({ path, onDirtyChange }: { path: string; onDirt
       setError(null)
       setSaved(true)
     } catch (e) {
-      setError(toSparError(e).message)
+      setError(isCancelled(e) ? null : toSparError(e).message)
     } finally {
       setBusy(false)
     }

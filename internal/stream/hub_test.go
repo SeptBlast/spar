@@ -454,6 +454,62 @@ func TestObjectSubscriptionMissingIsNotFound(t *testing.T) {
 	require.Equal(t, 0, f.hub.Count())
 }
 
+func TestSubscribeObjectForbiddenStartsNoInformer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		namespace string
+	}{{"namespaced object", "default"}, {"all namespaces", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newHubFixture(t, 2000, map[string][]runtime.Object{"c1": threePods()})
+			f.kube["c1"] = ssar(false)
+			_, err := f.hub.SubscribeObject(f.ctx(), ObjectRef{Cluster: "c1", GVR: podGVR, Namespace: tc.namespace, Name: "a"})
+			var ae *apierr.Error
+			require.True(t, errors.As(err, &ae), "err = %v", err)
+			require.Equal(t, apierr.Forbidden, ae.Code)
+			require.Equal(t, 0, f.hub.Count())
+			require.Equal(t, 0, f.mgr.ActiveCount())
+			require.Empty(t, f.dyn["c1"].Actions())
+		})
+	}
+}
+
+func TestSubscriptionCap(t *testing.T) {
+	f := newHubFixture(t, 2000, map[string][]runtime.Object{"c1": threePods()})
+	q := Query{Clusters: []string{"c1"}, GVR: podGVR}
+	ref := ObjectRef{Cluster: "c1", GVR: podGVR, Namespace: "default", Name: "a"}
+	requireFull := func(err error) {
+		t.Helper()
+		var ae *apierr.Error
+		require.True(t, errors.As(err, &ae), "err = %v", err)
+		require.Equal(t, apierr.Invalid, ae.Code)
+		require.Equal(t, "too many subscriptions", ae.Message)
+	}
+
+	// Failed subscribes must not use up slots.
+	for range DefaultMaxSubscriptions + 1 {
+		_, err := f.hub.SubscribeObject(f.ctx(), ObjectRef{Cluster: "c1", GVR: podGVR, Namespace: "default", Name: "zz"})
+		var ae *apierr.Error
+		require.True(t, errors.As(err, &ae))
+		require.Equal(t, apierr.NotFound, ae.Code)
+	}
+
+	var last string
+	for range DefaultMaxSubscriptions {
+		id, err := f.hub.SubscribeObject(f.ctx(), ref)
+		require.NoError(t, err)
+		last = id
+	}
+	_, err := f.hub.Subscribe(f.ctx(), q)
+	requireFull(err)
+	_, err = f.hub.SubscribeObject(f.ctx(), ref)
+	requireFull(err)
+	require.Equal(t, DefaultMaxSubscriptions, f.hub.Count())
+
+	require.NoError(t, f.hub.Unsubscribe(last))
+	_, err = f.hub.Subscribe(f.ctx(), q)
+	require.NoError(t, err)
+}
+
 func TestSubscribeForbiddenScopePropagates(t *testing.T) {
 	f := newHubFixture(t, 2000, map[string][]runtime.Object{"c1": threePods(), "c2": threePods()})
 	f.kube["c2"] = ssar(false)

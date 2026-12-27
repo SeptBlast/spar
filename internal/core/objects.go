@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 const (
 	maskedValue = "***"
 	maxEvents   = 100
+
+	confirmedApplyTimeout = 30 * time.Second
 
 	lastAppliedAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
 )
@@ -68,8 +71,12 @@ func render(ref stream.ObjectRef, u *unstructured.Unstructured, reveal bool) (*O
 	return &Object{Ref: ref, YAML: string(b), ResourceVersion: u.GetResourceVersion(), Kind: u.GetKind()}, nil
 }
 
-// Get fetches one object live from the API server.
-func (c *Core) Get(ctx context.Context, ref stream.ObjectRef, opts GetOptions) (*Object, error) {
+// Get fetches one object live from the API server. Revealing a Secret is
+// audited.
+func (c *Core) Get(ctx context.Context, ref stream.ObjectRef, opts GetOptions) (obj *Object, err error) {
+	if opts.RevealSecret && isSecret(ref) {
+		defer func() { c.record("reveal-secret", ref, err) }()
+	}
 	conn, err := c.conn(ctx, ref.Cluster)
 	if err != nil {
 		return nil, err
@@ -142,7 +149,8 @@ func eventItem(e *corev1.Event) EventItem {
 }
 
 // Apply replaces the object at ref with the edited YAML, guarded by
-// resourceVersion. Read-only clusters are refused. Every call is audited.
+// resourceVersion. Read-only clusters are refused, and scaling to zero on a
+// production cluster needs the user's confirmation. Every call is audited.
 func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string, resourceVersion string) (obj *Object, err error) {
 	defer func() { c.record("apply", ref, err) }()
 	if c.tags(ref.Cluster).ReadOnly {
@@ -153,7 +161,7 @@ func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string,
 	}
 	m := map[string]any{}
 	if err := yaml.Unmarshal([]byte(yamlText), &m); err != nil {
-		return nil, apierr.New(apierr.Invalid, "malformed YAML: %v", err)
+		return nil, apierr.New(apierr.Invalid, "malformed YAML: %s", firstLine(err.Error()))
 	}
 	u := &unstructured.Unstructured{Object: m}
 	ts, err := c.typesFor(ctx, ref.Cluster)
@@ -176,11 +184,51 @@ func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string,
 	if err != nil {
 		return nil, err
 	}
+	if n, ok := replicasOf(u); ok && n == 0 && c.tags(ref.Cluster).Production {
+		cur, err := resourceFor(conn.Dynamic, ref).Get(ctx, ref.Name, metav1.GetOptions{})
+		if err != nil {
+			return nil, apierr.FromK8s(err)
+		}
+		if was, ok := replicasOf(cur); ok && was > 0 {
+			if err := c.confirm("Scale to zero in production?", fmt.Sprintf("Scale %s %q in namespace %q on production cluster %q from %v replicas to 0?",
+				u.GetKind(), ref.Name, ref.Namespace, ref.Cluster, was)); err != nil {
+				return nil, err
+			}
+			// The dialog may have outlasted the call's deadline, and the
+			// cluster may have changed while it was open.
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(c.ctx, confirmedApplyTimeout)
+			defer cancel()
+			if c.tags(ref.Cluster).ReadOnly {
+				return nil, apierr.New(apierr.Forbidden, "cluster is read-only")
+			}
+			now, err := c.conn(ctx, ref.Cluster)
+			if err != nil {
+				return nil, err
+			}
+			if now != conn {
+				return nil, apierr.New(apierr.Conflict, "cluster %q reconnected while confirming; apply again", ref.Cluster)
+			}
+		}
+	}
 	out, err := resourceFor(conn.Dynamic, ref).Update(ctx, u, metav1.UpdateOptions{})
 	if err != nil {
 		return nil, apierr.FromK8s(err)
 	}
 	return render(ref, out, false)
+}
+
+// replicasOf reads spec.replicas, which is a float64 after YAML decoding and
+// an int64 from the API server.
+func replicasOf(u *unstructured.Unstructured) (float64, bool) {
+	v, _, _ := unstructured.NestedFieldNoCopy(u.Object, "spec", "replicas")
+	switch n := v.(type) {
+	case int64:
+		return float64(n), true
+	case float64:
+		return n, true
+	}
+	return 0, false
 }
 
 // hasMaskedValue reports whether a Secret's data or stringData still holds

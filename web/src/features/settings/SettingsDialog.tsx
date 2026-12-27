@@ -14,9 +14,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FONT_SCALE_MAX, FONT_SCALE_MIN, THEMES, useTheme } from '@/features/theme/theme'
 import { useClusterListPrefs, type ClusterSort } from '@/features/catalog/listPrefs'
-import { toSparError } from '@/transport/transport'
+import { isCancelled, toSparError } from '@/transport/transport'
 import type { ClusterTags, Settings } from '@/transport/types'
 import { useAppSettings } from './appSettings'
+import { ConfigErrorNotice } from './ConfigErrorNotice'
 import { KubeconfigEditor } from './KubeconfigEditor'
 
 const NO_TAGS: ClusterTags = { production: false, readOnly: false }
@@ -138,13 +139,15 @@ export function SettingsDialog({
     try {
       await t.call('SaveSettings', next)
     } catch (e) {
-      setError(toSparError(e).message)
+      // A declined confirmation keeps the edits and says nothing.
+      setError(isCancelled(e) ? null : toSparError(e).message)
       setSaving(false)
       return
     }
     // Saved: refreshing the views is best effort and must not read as a failed save.
     setError(null)
-    useAppSettings.getState().apply(next)
+    // The save rewrote config.yaml, so a load error no longer holds.
+    useAppSettings.getState().apply({ ...next, configError: undefined })
     clusters.setState({ hotbar: next.hotbar })
     await clusters.getState().refresh().catch(() => {})
     setFiles((await t.call('ListKubeconfigFiles').catch(() => [] as string[])) ?? [])
@@ -175,6 +178,7 @@ export function SettingsDialog({
 
             <TabsContent value="general">
               <Section>
+                {settings.configError && <ConfigErrorNotice message={settings.configError} className="rounded border" />}
                 <fieldset className="grid gap-1">
                   <legend className="mb-1 font-medium">Theme</legend>
                   <div className="flex gap-3">

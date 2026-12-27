@@ -38,6 +38,9 @@ export function DebugPanel({ onClose }: { onClose(): void }) {
           </div>
         ))}
       </dl>
+      <p className="mt-1 text-muted-foreground">
+        Version <span className="font-mono">{data?.version ?? '…'}</span>
+      </p>
       {error && (
         <p role="alert" className="mt-1 text-status-error">
           {error.message}

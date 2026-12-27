@@ -62,6 +62,25 @@ describe('ConflictDialog', () => {
     expect(t.calls.filter((c) => c[0] === 'Apply').map((c) => c[3])).toEqual(['7', '9'])
   })
 
+  it('a re-apply the user cancels shows no error', async () => {
+    const onApplied = vi.fn()
+    await renderWithSpar(
+      <ConflictDialog objRef={REF} mine="data: mine" reveal={false} onApplied={onApplied} onDiscard={() => {}} onCancel={() => {}} />,
+      {
+        Get: async () => obj('data: theirs', '7'),
+        Apply: async () => {
+          throw JSON.stringify({ code: 'forbidden', message: 'cancelled by user' })
+        },
+      },
+    )
+    await screen.findByText('data: theirs')
+    const reapply = screen.getByRole('button', { name: 'Re-apply mine on latest' })
+    await userEvent.click(reapply)
+    await waitFor(() => expect(reapply).toBeEnabled())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(onApplied).not.toHaveBeenCalled()
+  })
+
   it('discard hands back the server version', async () => {
     const onDiscard = vi.fn()
     await renderWithSpar(

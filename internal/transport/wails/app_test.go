@@ -6,6 +6,11 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/cluster"
@@ -50,8 +55,8 @@ func TestAppErrorsAreJSON(t *testing.T) {
 	if got.Code != apierr.Forbidden || got.Message != "no access to c1" {
 		t.Fatalf("got %+v", got)
 	}
-	if stub.gotID != "c1" || stub.gotCtx != ctx {
-		t.Fatalf("api not called with startup ctx and id: %q", stub.gotID)
+	if stub.gotID != "c1" || stub.gotCtx.Value(ctxKey{}) != "wails" {
+		t.Fatalf("api not called with a child of the startup ctx and the id: %q", stub.gotID)
 	}
 	// The returned error must be a plain error, not the *apierr.Error, so
 	// Wails rejects with exactly the JSON string.
@@ -88,6 +93,78 @@ func TestAppSuccessReturnsNil(t *testing.T) {
 	a.Startup(context.Background())
 	if err := a.ConnectCluster("ok"); err != nil {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// hangingAPI blocks until the call context ends.
+type hangingAPI struct{ core.API }
+
+func (hangingAPI) ConnectCluster(ctx context.Context, _ string) error {
+	<-ctx.Done()
+	return apierr.FromK8s(ctx.Err())
+}
+
+func (hangingAPI) ListClusters(ctx context.Context) ([]cluster.Info, error) {
+	<-ctx.Done()
+	return nil, apierr.FromK8s(ctx.Err())
+}
+
+func TestBoundCallsTimeOut(t *testing.T) {
+	orig := callTimeout
+	callTimeout = 10 * time.Millisecond
+	t.Cleanup(func() { callTimeout = orig })
+	a := NewWithAPI(hangingAPI{})
+	a.Startup(context.Background())
+
+	for name, call := range map[string]func() error{
+		"error only":  func() error { return a.ConnectCluster("c") },
+		"with result": func() error { _, err := a.ListClusters(); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := call()
+			var got apierr.Error
+			require.Error(t, err)
+			require.NoError(t, json.Unmarshal([]byte(err.Error()), &got))
+			assert.Equal(t, apierr.Unreachable, got.Code)
+		})
+	}
+}
+
+func TestBootstrapConfirmShowsNativeDialog(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ctxKey{}, "wails")
+	for _, tt := range []struct {
+		name   string
+		button string
+		err    error
+		want   bool
+	}{
+		{"continue", "Continue", nil, true},
+		{"cancel", "Cancel", nil, false},
+		{"dismissed", "", nil, false},
+		{"dialog failed", "Continue", errors.New("no window"), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			orig := messageDialog
+			t.Cleanup(func() { messageDialog = orig })
+			var shown runtime.MessageDialogOptions
+			messageDialog = func(c context.Context, o runtime.MessageDialogOptions) (string, error) {
+				assert.Equal(t, ctx, c)
+				shown = o
+				return tt.button, tt.err
+			}
+			var opts core.Options
+			a := New(func(_ context.Context, _ event.Emitter, o core.Options) (core.API, func(), error) {
+				opts = o
+				return &stubAPI{}, func() {}, nil
+			})
+			a.Startup(ctx)
+
+			assert.Equal(t, tt.want, opts.Confirm("Title", "Message"))
+			assert.Equal(t, "Title", shown.Title)
+			assert.Equal(t, "Message", shown.Message)
+			assert.Equal(t, "Cancel", shown.DefaultButton)
+			assert.Equal(t, []string{"Cancel", "Continue"}, shown.Buttons)
+		})
 	}
 }
 
@@ -143,7 +220,7 @@ func TestEmitterSendsOnSparEventChannel(t *testing.T) {
 
 	ctx := context.Background()
 	var emit event.Emitter
-	a := New(func(_ context.Context, e event.Emitter) (core.API, func(), error) {
+	a := New(func(_ context.Context, e event.Emitter, _ core.Options) (core.API, func(), error) {
 		emit = e
 		return &stubAPI{}, func() {}, nil
 	})
@@ -160,7 +237,7 @@ func TestEmitterSendsOnSparEventChannel(t *testing.T) {
 
 func TestShutdownRunsBootstrapCleanupOnce(t *testing.T) {
 	n := 0
-	a := New(func(context.Context, event.Emitter) (core.API, func(), error) {
+	a := New(func(context.Context, event.Emitter, core.Options) (core.API, func(), error) {
 		return &stubAPI{}, func() { n++ }, nil
 	})
 	a.Startup(context.Background())
@@ -172,7 +249,7 @@ func TestShutdownRunsBootstrapCleanupOnce(t *testing.T) {
 }
 
 func TestStartupBootstrapFailureSurfacesOnCalls(t *testing.T) {
-	a := New(func(context.Context, event.Emitter) (core.API, func(), error) {
+	a := New(func(context.Context, event.Emitter, core.Options) (core.API, func(), error) {
 		return nil, nil, apierr.New(apierr.Internal, "config broken")
 	})
 	a.Startup(context.Background())
@@ -211,7 +288,7 @@ func TestEmitterNoopAfterShutdown(t *testing.T) {
 	t.Cleanup(func() { eventsEmit = orig })
 
 	var emit event.Emitter
-	a := New(func(_ context.Context, e event.Emitter) (core.API, func(), error) {
+	a := New(func(_ context.Context, e event.Emitter, _ core.Options) (core.API, func(), error) {
 		emit = e
 		// Backend shutdown may still emit (e.g. session-closed).
 		return &stubAPI{}, func() { emit(event.Event{Type: "session-closed"}) }, nil

@@ -17,7 +17,8 @@ import (
 )
 
 const (
-	maxLogLine         = 1 << 20
+	maxLogLine         = 64 << 10
+	maxBatchBytes      = 1 << 20 // line bytes per emitted batch
 	truncatedSuffix    = "…[truncated]"
 	defaultFlushPeriod = 50 * time.Millisecond
 	defaultMaxBatch    = 500
@@ -52,7 +53,9 @@ type logItem struct {
 }
 
 // StreamLogs streams pod logs to emitLines in batches until EOF (nil),
-// ctx cancellation (ctx.Err()), or an error. Each emitted slice is fresh.
+// ctx cancellation (ctx.Err()), or an error. A batch holds at most
+// opts.MaxBatch lines and maxBatchBytes of line bytes. Each emitted slice is
+// fresh.
 // Lines still pending in the current batch are dropped on ctx cancel.
 func StreamLogs(ctx context.Context, kube kubernetes.Interface, req LogsRequest, emitLines func([]string), opts LogOptions) error {
 	if opts.FlushInterval <= 0 {
@@ -94,12 +97,14 @@ func StreamLogs(ctx context.Context, kube kubernetes.Interface, req LogsRequest,
 	defer ticker.Stop()
 
 	batch := make([]string, 0, opts.MaxBatch)
+	batchBytes := 0
 	flush := func() {
 		if len(batch) == 0 {
 			return
 		}
 		emitLines(batch)
 		batch = make([]string, 0, opts.MaxBatch)
+		batchBytes = 0
 	}
 	for {
 		select {
@@ -119,7 +124,11 @@ func StreamLogs(ctx context.Context, kube kubernetes.Interface, req LogsRequest,
 				}
 				return apierr.FromK8s(it.err)
 			}
+			if batchBytes+len(it.line) > maxBatchBytes {
+				flush()
+			}
 			batch = append(batch, it.line)
+			batchBytes += len(it.line)
 			if len(batch) >= opts.MaxBatch {
 				flush()
 			}

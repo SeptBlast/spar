@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,6 +44,9 @@ type Settings struct {
 	InformerGraceSeconds int                           `json:"informerGraceSeconds"`
 	LogBufferLines       int                           `json:"logBufferLines"`
 	MetricsPollSeconds   int                           `json:"metricsPollSeconds"`
+	// ConfigError is read-only: set when config.yaml could not be parsed and
+	// defaults are in use.
+	ConfigError string `json:"configError,omitempty"`
 }
 
 func orDefault(v, d int) int {
@@ -65,7 +70,12 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 	if clusters == nil {
 		clusters = map[string]config.ClusterTags{}
 	}
+	var configError string
+	if p := c.configError.Load(); p != nil {
+		configError = *p
+	}
 	return Settings{
+		ConfigError:          configError,
 		KubeconfigSources:    nonNil(cfg.Kubeconfigs),
 		DefaultSources:       nonNil(cluster.DefaultSources()),
 		Clusters:             clusters,
@@ -80,9 +90,17 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 // live: changed kubeconfig sources reload the cluster list (and the file
 // watcher), the informer grace applies to informers released from now on,
 // and tag changes are pushed as cluster-state events. Nothing reconnects.
-func (c *Core) SaveSettings(_ context.Context, s Settings) error {
+// Adding a source or clearing a readOnly or production tag needs the user's
+// confirmation. Every attempt is audited.
+func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
+	var detail string
+	defer func() {
+		e := auditEntry("save-settings", stream.ObjectRef{GVR: resources.GVR{Resource: "settings"}})
+		e.Detail = detail
+		c.recordEntry(e, err)
+	}()
 	sources, err := validSources(s.KubeconfigSources)
 	if err != nil {
 		return err
@@ -108,9 +126,17 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) error {
 	next.InformerGraceSeconds = s.InformerGraceSeconds
 	next.LogBufferLines = s.LogBufferLines
 	next.MetricsPollSeconds = s.MetricsPollSeconds
+	changes := diffSettings(prev, sources, s.Clusters)
+	detail = changes.detail()
+	if msg := changes.confirmation(); msg != "" {
+		if err := c.confirm("Apply these settings?", msg); err != nil {
+			return err
+		}
+	}
 	if err := c.clusters.UpdateConfig(next, func(cfg *config.Config) error { return cfg.Save(c.dir) }); err != nil {
 		return apierr.As(err)
 	}
+	c.configError.Store(nil)
 
 	c.cache.SetGrace(time.Duration(s.InformerGraceSeconds) * time.Second)
 	if !slices.Equal(prev.Kubeconfigs, sources) {
@@ -118,9 +144,76 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) error {
 	}
 	// Tags may have changed: refresh every cluster in the UI.
 	for _, info := range c.clusters.List() {
+		c.closeReadOnlyShells(info.ID)
 		c.emit(event.Event{Type: "cluster-state", Cluster: &info})
 	}
 	return nil
+}
+
+// settingsChanges is what a save changes that is confirmed or audited.
+type settingsChanges struct {
+	added, removed []string // kubeconfig sources
+	tags, cleared  []string // one line per cluster; cleared removes a guard
+}
+
+func diffSettings(prev *config.Config, sources []string, clusters map[string]config.ClusterTags) settingsChanges {
+	// Sources already in effect, including the defaults, are not "added".
+	var had []string
+	for _, s := range EffectiveSources(prev.Kubeconfigs) {
+		if v, err := validSources([]string{s}); err == nil {
+			had = append(had, v...)
+		}
+	}
+	var d settingsChanges
+	for _, s := range sources {
+		if !slices.Contains(had, s) {
+			d.added = append(d.added, s)
+		}
+	}
+	if len(prev.Kubeconfigs) > 0 {
+		for _, s := range had {
+			if !slices.Contains(sources, s) {
+				d.removed = append(d.removed, s)
+			}
+		}
+	}
+	ids := slices.AppendSeq(slices.Collect(maps.Keys(prev.Clusters)), maps.Keys(clusters))
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
+		old, new := prev.Clusters[id], clusters[id]
+		if old == new {
+			continue
+		}
+		line := fmt.Sprintf("cluster %q: %s", id, tagChange(old, new))
+		d.tags = append(d.tags, line)
+		if clearsGuard(old, new) {
+			d.cleared = append(d.cleared, line)
+		}
+	}
+	return d
+}
+
+func (d settingsChanges) detail() string {
+	var parts []string
+	if len(d.added) > 0 {
+		parts = append(parts, fmt.Sprintf("sources added %q", d.added))
+	}
+	if len(d.removed) > 0 {
+		parts = append(parts, fmt.Sprintf("sources removed %q", d.removed))
+	}
+	return strings.Join(append(parts, d.tags...), "; ")
+}
+
+// confirmation is the dialog text, or "" when nothing needs approval.
+func (d settingsChanges) confirmation() string {
+	var parts []string
+	if len(d.added) > 0 {
+		parts = append(parts, "Add kubeconfig sources:\n"+strings.Join(d.added, "\n"))
+	}
+	if len(d.cleared) > 0 {
+		parts = append(parts, "Remove cluster protection:\n"+strings.Join(d.cleared, "\n"))
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // EffectiveSources is sources, or the defaults when none are configured.
@@ -180,9 +273,17 @@ func (c *Core) ReadKubeconfig(_ context.Context, path string) (string, error) {
 }
 
 // WriteKubeconfig validates and writes a configured kubeconfig file,
-// keeping a .bak copy. Every attempt is audited.
+// keeping a .bak copy. Adding or changing an exec or auth-provider user needs
+// the user's confirmation. Every attempt is audited.
+//
+// RenameContext, DeleteContext and SetContextNamespace never alter users.
 func (c *Core) WriteKubeconfig(_ context.Context, path, content string) error {
-	return c.kubeconfigWrite(path, "", func() error { return c.clusters.WriteKubeconfig(path, content) })
+	return c.kubeconfigWrite(path, "", func() error {
+		if err := c.confirmCredentialPlugins(path, content); err != nil {
+			return err
+		}
+		return c.clusters.WriteKubeconfig(path, content)
+	})
 }
 
 // RenameContext renames a context in a configured kubeconfig file.
@@ -211,5 +312,12 @@ func (c *Core) kubeconfigWrite(path, change string, write func() error) (err err
 	defer func() {
 		c.record("kubeconfig-write", stream.ObjectRef{GVR: resources.GVR{Resource: "kubeconfig"}, Name: name}, err)
 	}()
-	return wrap(write())
+	if err := write(); err != nil {
+		ae := apierr.As(err)
+		if ae.Code == apierr.Invalid && strings.HasPrefix(ae.Message, "invalid kubeconfig") {
+			return apierr.New(apierr.Invalid, "%s", firstLine(ae.Message))
+		}
+		return ae
+	}
+	return nil
 }

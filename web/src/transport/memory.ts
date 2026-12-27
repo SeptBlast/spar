@@ -6,6 +6,8 @@ export type MemoryHandlers = { [K in keyof ApiMethods]?: ApiMethods[K] }
 export interface MemoryTransport extends Transport {
   /** Every call made, as [method, ...args]. */
   calls: unknown[][]
+  /** Every URL passed to openURL; nothing is opened. */
+  opened: string[]
   /** Push an event to every onEvent handler. */
   emit(ev: SparEvent): void
 }
@@ -18,8 +20,13 @@ export interface MemoryTransport extends Transport {
 export function createMemoryTransport(handlers: MemoryHandlers = {}): MemoryTransport {
   const listeners = new Set<(e: SparEvent) => void>()
   const calls: unknown[][] = []
+  const opened: string[] = []
   return {
     calls,
+    opened,
+    openURL(url) {
+      opened.push(url)
+    },
     emit(ev) {
       for (const h of [...listeners]) h(ev)
     },
