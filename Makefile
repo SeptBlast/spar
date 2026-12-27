@@ -1,4 +1,4 @@
-.PHONY: test lint envtest-assets test-envtest test-e2e perf web dev build
+.PHONY: test lint envtest-assets test-envtest test-e2e perf web dev build notices release-dry
 
 test:
 	go test ./internal/...
@@ -35,3 +35,12 @@ dev:
 
 build:
 	cd cmd/spar && $(WAILS) build
+
+# THIRD_PARTY_NOTICES.txt for the Go modules and npm packages Spar ships.
+notices:
+	scripts/third-party-notices.sh
+
+# Unsigned universal build and DMG in dist/, as the release workflow does it
+# (VERSION=0.1.0 make release-dry). Signing and notarizing run only in CI.
+release-dry:
+	VERSION=$${VERSION:-0.0.0-dev} scripts/release/macos.sh

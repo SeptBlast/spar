@@ -10,5 +10,12 @@
   "wailsjsdir": "../../web/src/wailsjs",
   "author": {
     "name": "SeptBlast"
+  },
+  "info": {
+    "companyName": "SeptBlast",
+    "productName": "Spar",
+    "productVersion": "0.0.0-dev",
+    "copyright": "Copyright 2026 SeptBlast. Licensed under the Apache License 2.0.",
+    "comments": "Kubernetes IDE"
   }
 }

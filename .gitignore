@@ -24,3 +24,7 @@ cmd/spar/build/darwin/Info.dev.plist
 # Playwright
 web/test-results/
 web/playwright-report/
+
+# Release builds (scripts/release/macos.sh)
+/dist/
+/THIRD_PARTY_NOTICES.txt
