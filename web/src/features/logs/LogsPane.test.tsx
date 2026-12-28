@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { Dock } from '@/features/dock/Dock'
 import type { OpenTarget } from '@/features/dock/dockStore'
 import { fakeLayout, renderWithSpar } from '@/test/spar'
+import type { MemoryHandlers } from '@/transport/memory'
 
 const TARGET: OpenTarget = {
   cluster: 'c1',
@@ -19,11 +20,12 @@ const TARGET: OpenTarget = {
 
 fakeLayout()
 
-async function openLogs(lines: string[] = []) {
+async function openLogs(lines: string[] = [], handlers: MemoryHandlers = {}) {
   let n = 0
   const r = await renderWithSpar(<Dock />, {
     OpenLogs: async () => `s${++n}`,
     CloseSession: async () => {},
+    ...handlers,
   })
   await act(async () => {
     await r.dock.getState().openLogs(TARGET)
@@ -36,8 +38,6 @@ async function openLogs(lines: string[] = []) {
 const shown = () => screen.queryAllByTestId('log-line').map((el) => el.textContent)
 
 describe('LogsPane', () => {
-  afterEach(() => vi.restoreAllMocks())
-
   it('renders streamed lines', async () => {
     await openLogs(['alpha 1', 'beta 2', 'alpha 3'])
     expect(shown()).toEqual(['alpha 1', 'beta 2', 'alpha 3'])
@@ -132,21 +132,32 @@ describe('LogsPane', () => {
   })
 
   it('downloads the buffer as <pod>-<container>.log', async () => {
-    await openLogs(['one', 'two'])
-    let blob: Blob | undefined
-    const createObjectURL = vi.fn((b: Blob) => {
-      blob = b
-      return 'blob:x'
-    })
-    const revokeObjectURL = vi.fn()
-    Object.assign(URL, { createObjectURL, revokeObjectURL })
-    let downloadName = ''
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
-      downloadName = this.download
-    })
+    const { calls } = await openLogs(['one', 'two'], { SaveTextFile: async () => true })
     await userEvent.click(screen.getByRole('button', { name: 'Download' }))
-    expect(click).toHaveBeenCalled()
-    expect(downloadName).toBe('web-0-app.log')
-    expect(await blob!.text()).toBe('one\ntwo\n')
+    expect(calls('SaveTextFile')).toEqual([['SaveTextFile', 'web-0-app.log', 'one\ntwo\n']])
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('a cancelled download is silent', async () => {
+    const { calls } = await openLogs(['one'], { SaveTextFile: async () => false })
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }))
+    expect(calls('SaveTextFile')).toHaveLength(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a download failure and clears it on the next attempt', async () => {
+    let fail = true
+    await openLogs(['one'], {
+      SaveTextFile: async () => {
+        if (fail) throw '{"code":"internal","message":"save file: disk full"}'
+        return true
+      },
+    })
+    const button = screen.getByRole('button', { name: 'Download' })
+    await userEvent.click(button)
+    expect(screen.getByRole('alert')).toHaveTextContent('Download failed: save file: disk full')
+    fail = false
+    await userEvent.click(button)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

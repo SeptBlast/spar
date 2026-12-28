@@ -21,10 +21,32 @@
 
 ## Phase A: finish Phase 1
 
-1. Fix the flaky tests (`ClusterOverview` GPU inventory, `TestUnauthorizedWatchErrorMarksAuthExpiredAndStopsInformers`, `ops.TestLogsFlushOnInterval`) and the two test waits without a timeout.
-2. Log download through a Go `SaveFileDialog` binding (Blob download is unverified in WKWebView).
-3. Final whole-branch review, then the spec §11.1 acceptance walkthrough against real clusters, including the live checks never run for Tasks 18, 21, 22, 26, 29, 32 and 33.
-4. Docs drift: README method count (32), `cmd/spar-server` listed but absent, stale "not written yet" text in `phase-1.md`, xterm.js listed as a later phase.
+| # | Item | Status |
+|---|---|---|
+| A1 | Flaky tests and unbounded test waits | done: the core auth-expiry test raced the hub's drop order and a watch registered after `trip()` (fixed, 200/200 under stress); the ops and overview flakes were already fixed by `3b7d021` and `009ec60` (4000/4000 and 50/50 runs); waits in `cache/manager_test.go` and `core/authexpiry_test.go` are bounded |
+| A2 | Log download | done: native save dialog through the transport-only `SaveTextFile` binding (0600, atomic, 256 MiB cap) |
+| A3 | Final whole-codebase review | done: 1 Critical, 13 Important and 12 Minor findings. All Critical and Important ones are fixed, and so are M1-M11, plus Failed-pod status and sidecar restarts. M12 (YAML schema validation, warning events in Overview and in the pod ⚠ marker) moves to Phase 2. |
+| A4 | Acceptance gaps in automated tests | done: every mutating `core.API` method on a read-only cluster, 3 independent panes, the Deployment diff, System theme following the OS |
+| A5 | §11.1 acceptance walkthrough | ready for the owner: `docs/progress/phase-1-acceptance.md` lists the automated evidence and the live steps; run them on a built app launched from Finder |
+| A6 | Docs drift | done: README, `phase-1.md` and the HLD (`HLD.md`, `hld.html`) match the code |
+
+Review fixes that change behaviour:
+
+- **Credential plugins from Finder (C1):** the app merges the login shell's `PATH` (`internal/shellenv`), so `aws`, `kubelogin` and `gke-gcloud-auth-plugin` are found when Spar is not started from a terminal.
+- **Disconnect (I1):** Disconnect wins over a connect in flight; nothing reconnects after it.
+- **Guard tags on kubeconfig edits (I2):** renaming a guarded context in the editor, or adding a new route to a guarded server, asks in a native dialog and carries the guard to the new context before the file is written.
+- **Expired credentials (I3):** direct API calls that hit an expired credential mark the cluster `auth_expired`, and polling stops until you reconnect.
+- **Unreachable clusters (I4):** a cluster whose watches keep failing moves to Unreachable. Its panes and Overview keep the cached data under an "Unreachable since …" banner.
+- **Pod status (I5):** native sidecars no longer show `Init:x/y`. Container creation and image errors, unknown waiting reasons and Failed pods are no longer green.
+- **Merged compare (I6):** selection, metrics and bulk-delete guards work per cluster, and clusters that are not connected show a Connect card.
+- **Unsaved YAML (I7):** asks before discarding unsaved YAML edits, and saving or a reload never overwrites typing.
+- **Rate limits and details (I8, I9):** QPS 50 / burst 100; access reviews cached for 60 s; detail subscriptions debounced and reusing the cluster-wide informer; bulk delete 4 at a time.
+- **Terminal output (I10):** multi-byte characters are no longer split at chunk edges.
+- **Kubeconfig paths (I11):** relative certificate and token paths work, and `$KUBECONFIG` lists merge like kubectl.
+- **Secrets and context actions (I12, I13):** the Secret overview shows its type and key names; Settings has Rename, Namespace and Delete for each context.
+- **Minor fixes:** CRD columns come from the listed version; partial discovery expires; a changed kubeconfig user replaces the connection; the kubeconfig watcher restarts after errors; Overview reuses the pod informer; logs default to the last 1000 lines with a Since option.
+
+Known limits: closing the window with unsaved YAML edits does not ask; the Restarts column does not count ordinary init container restarts while a pod initializes (kubectl does).
 
 ## Phase B: production engineering (macOS)
 

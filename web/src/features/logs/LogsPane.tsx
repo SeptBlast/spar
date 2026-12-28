@@ -1,14 +1,23 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, Download, RotateCw } from 'lucide-react'
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
-import { useDockStore } from '@/app/spar'
+import { useDockStore, useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import type { DockState, DockTab } from '@/features/dock/dockStore'
 import { cn } from '@/lib/utils'
+import { toSparError } from '@/transport/transport'
 import { compileSearch, type LogMatcher } from './logSearch'
 import type { RingBuffer } from './ringBuffer'
 
 const LINE_HEIGHT = 18
+/** History choices (spec §5.1); 0 means no limit. */
+const TAIL_OPTIONS = [100, 1000, 10000, 0]
+const SINCE_OPTIONS = [
+  { seconds: 0, label: 'Any time' },
+  { seconds: 300, label: 'Last 5 minutes' },
+  { seconds: 3600, label: 'Last hour' },
+  { seconds: 86400, label: 'Last 24 hours' },
+]
 /** Pixels from the bottom that still count as "at the latest line". */
 const BOTTOM_SLACK = 24
 
@@ -73,6 +82,8 @@ function Highlighted({ text, matcher }: { text: string; matcher: LogMatcher | nu
  */
 export function LogsPane({ tab }: { tab: DockTab }) {
   const dock = useDockStore()
+  const transport = useTransport()
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [version, bump] = useReducer((n: number) => n + 1, 0)
   const [follow, setFollow] = useState(true)
   const [wrap, setWrap] = useState(false)
@@ -119,15 +130,15 @@ export function LogsPane({ tab }: { tab: DockTab }) {
     if (el) el.scrollTop = el.scrollHeight
   }
 
-  const download = () => {
+  const download = async () => {
+    setSaveError(null)
     const lines = buffer.toArray()
-    const blob = new Blob([lines.length ? `${lines.join('\n')}\n` : ''], { type: 'text/plain' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${tab.ref.name}-${tab.container}.log`
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 0)
+    try {
+      // Resolves false when the user cancels: nothing to report.
+      await transport.saveTextFile(`${tab.ref.name}-${tab.container}.log`, lines.length ? `${lines.join('\n')}\n` : '')
+    } catch (e) {
+      setSaveError(toSparError(e).message)
+    }
   }
 
   const restart = (p: Parameters<DockState['restartLogs']>[1]) => {
@@ -179,6 +190,33 @@ export function LogsPane({ tab }: { tab: DockTab }) {
             </option>
           ))}
         </select>
+        <label className="inline-flex items-center gap-1">
+          Tail
+          <select
+            aria-label="Tail lines"
+            className="rounded border bg-background px-1 py-0.5"
+            value={tab.tailLines}
+            onChange={(e) => restart({ tailLines: Number(e.target.value) })}
+          >
+            {TAIL_OPTIONS.map((n) => (
+              <option key={n} value={n}>
+                {n === 0 ? 'All' : n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <select
+          aria-label="Since"
+          className="rounded border bg-background px-1 py-0.5"
+          value={tab.sinceSeconds}
+          onChange={(e) => restart({ sinceSeconds: Number(e.target.value) })}
+        >
+          {SINCE_OPTIONS.map((o) => (
+            <option key={o.seconds} value={o.seconds}>
+              {o.label}
+            </option>
+          ))}
+        </select>
         <Toggle label="Follow" checked={follow} onChange={(v) => (v ? jump() : setFollow(false))} />
         <Toggle label="Previous" checked={tab.previous} onChange={(v) => restart({ previous: v })} />
         <Toggle label="Timestamps" checked={tab.timestamps} onChange={(v) => restart({ timestamps: v })} />
@@ -199,7 +237,12 @@ export function LogsPane({ tab }: { tab: DockTab }) {
             {searchError}
           </span>
         )}
-        <Button size="xs" variant="ghost" className="ml-auto" onClick={download}>
+        {saveError && (
+          <span role="alert" className="text-status-error">
+            Download failed: {saveError}
+          </span>
+        )}
+        <Button size="xs" variant="ghost" className="ml-auto" onClick={() => void download()}>
           <Download aria-hidden />
           Download
         </Button>

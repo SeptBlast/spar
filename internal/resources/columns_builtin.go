@@ -57,13 +57,7 @@ var builtinColumns = map[schema.GroupKind][]ColumnDef{
 		})),
 		col("Status", tString, PodPhaseText),
 		col("Restarts", tInt, func(u *unstructured.Unstructured) string {
-			statuses, _, _ := unstructured.NestedSlice(u.Object, "status", "containerStatuses")
-			var n int64
-			for _, raw := range statuses {
-				cs, _ := raw.(map[string]any)
-				n += toInt(cs["restartCount"])
-			}
-			return strconv.FormatInt(n, 10)
+			return strconv.FormatInt(podRestarts(u), 10)
 		}),
 		col("GPUs", tString, podGPUsText),
 		col("Node", tString, field("spec", "nodeName")),

@@ -14,6 +14,8 @@ import (
 	"k8s.io/client-go/tools/pager"
 
 	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/cache"
+	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/resources"
 	"github.com/SeptBlast/spar/internal/stream"
 )
@@ -223,12 +225,12 @@ func (c *Core) NodeResources(ctx context.Context, ref stream.ObjectRef) (Resourc
 	}
 	node, err := conn.Kube.CoreV1().Nodes().Get(ctx, ref.Name, metav1.GetOptions{})
 	if err != nil {
-		return ResourceSummary{}, apierr.FromK8s(err)
+		return ResourceSummary{}, c.apiError(ref.Cluster, conn, err)
 	}
 	sel := fields.OneTermEqualSelector("spec.nodeName", ref.Name).String()
 	pods, err := conn.Kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{FieldSelector: sel})
 	if err != nil {
-		return ResourceSummary{}, apierr.FromK8s(err)
+		return ResourceSummary{}, c.apiError(ref.Cluster, conn, err)
 	}
 	u := newUsage()
 	for i := range pods.Items {
@@ -259,7 +261,8 @@ func nodeReady(n *corev1.Node) bool {
 }
 
 // ClusterSummary reports cluster-wide totals and the GPU inventory grouped by
-// vendor, family and product. Pods are listed once across all nodes.
+// vendor, family and product. Pods come from a running cluster-wide pod
+// informer when there is one, else they are listed once across all nodes.
 func (c *Core) ClusterSummary(ctx context.Context, clusterID string) (ClusterSummary, error) {
 	conn, err := c.conn(ctx, clusterID)
 	if err != nil {
@@ -267,28 +270,18 @@ func (c *Core) ClusterSummary(ctx context.Context, clusterID string) (ClusterSum
 	}
 	nodes, err := conn.Kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return ClusterSummary{}, apierr.FromK8s(err)
+		return ClusterSummary{}, c.apiError(clusterID, conn, err)
 	}
 	perNode := map[string]*usage{}
 	for i := range nodes.Items {
 		perNode[nodes.Items[i].Name] = newUsage()
 	}
-	pg := pager.New(func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
-		return conn.Kube.CoreV1().Pods("").List(ctx, opts)
-	})
-	pg.PageSize = podPageSize
-	err = pg.EachListItem(ctx, metav1.ListOptions{}, func(o runtime.Object) error {
-		p, ok := o.(*corev1.Pod)
-		if !ok {
-			return nil
-		}
+	if err := c.eachPod(ctx, clusterID, conn, func(p *corev1.Pod) {
 		if u, ok := perNode[p.Spec.NodeName]; ok && !terminal(p) {
 			u.addPod(p)
 		}
-		return nil
-	})
-	if err != nil {
-		return ClusterSummary{}, apierr.FromK8s(err)
+	}); err != nil {
+		return ClusterSummary{}, err
 	}
 
 	capTotal, allocTotal, all := corev1.ResourceList{}, corev1.ResourceList{}, newUsage()
@@ -359,6 +352,40 @@ func (c *Core) ClusterSummary(ctx context.Context, clusterID string) (ClusterSum
 		return a.Product < b.Product
 	})
 	return sum, nil
+}
+
+// eachPod calls fn with every pod of the cluster: from the synced
+// cluster-wide pod informer if one is running (it is never started here),
+// else from a paged list.
+func (c *Core) eachPod(ctx context.Context, clusterID string, conn *cluster.Conn, fn func(*corev1.Pod)) error {
+	if items, ok := c.cache.PeekList(cache.Key{Cluster: clusterID, GVR: podsGVR}); ok {
+		for _, o := range items {
+			u, ok := o.(*unstructured.Unstructured)
+			if !ok {
+				continue
+			}
+			var p corev1.Pod
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &p); err != nil {
+				return apierr.New(apierr.Internal, "convert pod: %v", err)
+			}
+			fn(&p)
+		}
+		return nil
+	}
+	pg := pager.New(func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
+		return conn.Kube.CoreV1().Pods("").List(ctx, opts)
+	})
+	pg.PageSize = podPageSize
+	err := pg.EachListItem(ctx, metav1.ListOptions{}, func(o runtime.Object) error {
+		if p, ok := o.(*corev1.Pod); ok {
+			fn(p)
+		}
+		return nil
+	})
+	if err != nil {
+		return c.apiError(clusterID, conn, err)
+	}
+	return nil
 }
 
 // acceleratorRequested sums pod requests for the node's accelerator resource

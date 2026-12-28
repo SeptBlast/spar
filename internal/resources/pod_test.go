@@ -18,7 +18,7 @@ func pod(status map[string]any) *unstructured.Unstructured {
 }
 
 func TestQoSColumn(t *testing.T) {
-	defs := ColumnsFor(schema.GroupKind{Kind: "Pod"}, nil)
+	defs := ColumnsFor(schema.GroupKind{Kind: "Pod"}, "v1", nil)
 	var names []string
 	for _, h := range headers(defs) {
 		names = append(names, h.Name)

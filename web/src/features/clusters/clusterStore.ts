@@ -16,6 +16,13 @@ export interface ClusterStoreState {
   focusedCluster: string | null
   /** Last ConnectCluster error per cluster; cleared on the next attempt. */
   connectErrors: Record<string, SparError | undefined>
+  /**
+   * Clusters that dropped from a working connection to unreachable (and are
+   * perhaps reconnecting): their open tables keep the cached data.
+   */
+  stale: Record<string, true | undefined>
+  /** Counts recoveries from stale, so kept subscriptions subscribe again. */
+  recoveries: Record<string, number | undefined>
   loadError: SparError | null
   loaded: boolean
   /**
@@ -89,6 +96,32 @@ export function isUsable(s: Pick<ClusterStoreState, 'clusters' | 'liveClusters'>
   return st === 'ready' || st === 'degraded'
 }
 
+/**
+ * isViewable reports whether what is already shown for `id` may stay: it is
+ * usable, or live and stale. New calls need isUsable.
+ */
+export function isViewable(
+  s: Pick<ClusterStoreState, 'clusters' | 'liveClusters' | 'stale'>,
+  id: string | null | undefined,
+): boolean {
+  return isUsable(s, id) || (!!id && !!s.stale[id] && s.liveClusters.includes(id))
+}
+
+/** The stale and recovery bookkeeping for one cluster-state event. */
+function staleness(s: ClusterStoreState, info: ClusterInfo): Pick<ClusterStoreState, 'stale' | 'recoveries'> {
+  const prev = s.clusters.find((c) => c.id === info.id)?.state
+  const was = !!s.stale[info.id]
+  const is =
+    info.state === 'unreachable'
+      ? was || prev === 'ready' || prev === 'degraded'
+      : info.state === 'connecting' && was
+  const recovered = was && (info.state === 'ready' || info.state === 'degraded')
+  return {
+    stale: is === was ? s.stale : { ...s.stale, [info.id]: is || undefined },
+    recoveries: recovered ? { ...s.recoveries, [info.id]: (s.recoveries[info.id] ?? 0) + 1 } : s.recoveries,
+  }
+}
+
 function upsert(list: ClusterInfo[], info: ClusterInfo): ClusterInfo[] {
   const i = list.findIndex((c) => c.id === info.id)
   if (i < 0) return [...list, info]
@@ -136,6 +169,8 @@ export function createClusterStore(transport: Transport): ClusterStore {
       liveClusters: [],
       focusedCluster: null,
       connectErrors: {},
+      stale: {},
+      recoveries: {},
       loadError: null,
       loaded: false,
       hotbar: [],
@@ -151,9 +186,11 @@ export function createClusterStore(transport: Transport): ClusterStore {
           if (!get().loaded || inFlight > 0) seenFromEvents.set(info.id, info)
           set((s) => {
             const clusters = upsert(s.clusters, info)
-            if (info.state !== 'disconnected') return { clusters }
+            const kept = staleness(s, info)
+            if (info.state !== 'disconnected') return { clusters, ...kept }
             return {
               clusters,
+              ...kept,
               liveClusters: s.liveClusters.filter((id) => id !== info.id),
               focusedCluster: s.focusedCluster === info.id ? null : s.focusedCluster,
             }

@@ -318,7 +318,12 @@ func TestUnauthorizedStopsInformerAndReportsConn(t *testing.T) {
 	// from the map before we look.
 	hold := make(chan struct{})
 	f.dyn.PrependReactor("list", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
-		<-hold
+		select {
+		case <-hold:
+		case <-t.Context().Done():
+		case <-time.After(10 * time.Second):
+			t.Error("LIST reactor: hold was never closed")
+		}
 		return true, nil, apierrors.NewUnauthorized("expired")
 	})
 	type report struct {
@@ -348,7 +353,12 @@ func TestUnauthorizedStopsInformerAndReportsConn(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no auth report")
 	}
-	require.Error(t, <-acquired)
+	select {
+	case err := <-acquired:
+		require.Error(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Acquire did not return after the 401")
+	}
 	require.Eventually(t, e.inf.IsStopped, 5*time.Second, time.Millisecond, "informer still running")
 	require.Zero(t, m.ActiveCount())
 }

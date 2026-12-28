@@ -29,7 +29,7 @@ func load(t *testing.T, name string) *unstructured.Unstructured {
 func cells(t *testing.T, gk schema.GroupKind, crd, u *unstructured.Unstructured) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, c := range ColumnsFor(gk, crd) {
+	for _, c := range ColumnsFor(gk, "v1", crd) {
 		out[c.Header.Name] = c.Value(u)
 	}
 	return out
@@ -108,7 +108,7 @@ func TestOtherKindReadyFalseIsError(t *testing.T) {
 func TestCRDPrinterColumns(t *testing.T) {
 	crd := load(t, "crd_widget.yaml")
 	gk := schema.GroupKind{Group: "example.com", Kind: "Widget"}
-	defs := ColumnsFor(gk, crd)
+	defs := ColumnsFor(gk, "v1", crd)
 	want := []ColumnHeader{{"Size", "integer"}, {"Phase", "string"}, {"Bad", "string"}, {"Missing", "string"}}
 	got := headers(defs)
 	if len(got) != len(want) {
@@ -175,14 +175,14 @@ func TestServicePortsAndCronJob(t *testing.T) {
 }
 
 func TestSecretHasNoColumns(t *testing.T) {
-	if n := len(ColumnsFor(schema.GroupKind{Kind: "Secret"}, nil)); n != 0 {
+	if n := len(ColumnsFor(schema.GroupKind{Kind: "Secret"}, "v1", nil)); n != 0 {
 		t.Fatalf("%d", n)
 	}
 }
 
 func TestCRDColumnValueConcurrentSafe(t *testing.T) {
 	crd := load(t, "crd_widget.yaml")
-	defs := ColumnsFor(schema.GroupKind{Group: "example.com", Kind: "Widget"}, crd)
+	defs := ColumnsFor(schema.GroupKind{Group: "example.com", Kind: "Widget"}, "v1", crd)
 	var size ColumnDef
 	for _, d := range defs {
 		if d.Header.Name == "Size" {

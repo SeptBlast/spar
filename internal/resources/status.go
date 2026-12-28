@@ -18,6 +18,9 @@ const (
 var podErrorTexts = map[string]bool{
 	"CrashLoopBackOff": true, "Error": true, "ImagePullBackOff": true, "ErrImagePull": true,
 	"OOMKilled": true, "Failed": true, "Evicted": true, "CreateContainerConfigError": true,
+	"CreateContainerError": true, "InvalidImageName": true, "RunContainerError": true,
+	"ErrImageNeverPull": true, "ImageInspectError": true, "RegistryUnavailable": true,
+	"CreatePodSandboxError": true, "PostStartHookError": true, "StartError": true,
 }
 
 var podPendingTexts = map[string]bool{
@@ -33,9 +36,14 @@ func PodPhaseText(u *unstructured.Unstructured) string {
 
 	initList, _, _ := unstructured.NestedSlice(u.Object, "spec", "initContainers")
 	initStatuses, _, _ := unstructured.NestedSlice(u.Object, "status", "initContainerStatuses")
+	sidecars := sidecarNames(initList)
 	initializing := false
 	for i, raw := range initStatuses {
 		cs, _ := raw.(map[string]any)
+		// A started native sidecar no longer holds up initialization.
+		if name, _ := cs["name"].(string); sidecars[name] && cs["started"] == true {
+			continue
+		}
 		if term, ok, _ := unstructured.NestedMap(cs, "state", "terminated"); ok {
 			code, _, _ := unstructured.NestedInt64(term, "exitCode")
 			if code == 0 {
@@ -57,7 +65,7 @@ func PodPhaseText(u *unstructured.Unstructured) string {
 		break
 	}
 
-	if !initializing {
+	if !initializing || initialized(u) {
 		statuses, _, _ := unstructured.NestedSlice(u.Object, "status", "containerStatuses")
 		for i := len(statuses) - 1; i >= 0; i-- {
 			cs, _ := statuses[i].(map[string]any)
@@ -93,7 +101,33 @@ func terminatedText(term map[string]any) string {
 	return fmt.Sprintf("ExitCode:%d", code)
 }
 
-// podReady returns ready and total container counts.
+// sidecarNames returns the native sidecars among a pod spec's init
+// containers: those with restartPolicy Always.
+func sidecarNames(initList []any) map[string]bool {
+	var out map[string]bool
+	for _, raw := range initList {
+		c, _ := raw.(map[string]any)
+		if name, _ := c["name"].(string); c["restartPolicy"] == "Always" {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[name] = true
+		}
+	}
+	return out
+}
+
+func initialized(u *unstructured.Unstructured) bool {
+	for _, c := range conditions(u) {
+		if c["type"] == "Initialized" {
+			return c["status"] == "True"
+		}
+	}
+	return false
+}
+
+// podReady returns ready and total container counts, native sidecars
+// included.
 func podReady(u *unstructured.Unstructured) (ready, total int) {
 	spec, _, _ := unstructured.NestedSlice(u.Object, "spec", "containers")
 	total = len(spec)
@@ -107,7 +141,43 @@ func podReady(u *unstructured.Unstructured) (ready, total int) {
 	if total == 0 {
 		total = len(statuses)
 	}
+	initList, _, _ := unstructured.NestedSlice(u.Object, "spec", "initContainers")
+	sidecars := sidecarNames(initList)
+	if len(sidecars) == 0 {
+		return ready, total
+	}
+	total += len(sidecars)
+	initStatuses, _, _ := unstructured.NestedSlice(u.Object, "status", "initContainerStatuses")
+	for _, raw := range initStatuses {
+		cs, _ := raw.(map[string]any)
+		if name, _ := cs["name"].(string); sidecars[name] && cs["started"] == true && cs["ready"] == true {
+			ready++
+		}
+	}
 	return ready, total
+}
+
+// podRestarts counts the restarts of the containers and native sidecars.
+func podRestarts(u *unstructured.Unstructured) int64 {
+	var n int64
+	statuses, _, _ := unstructured.NestedSlice(u.Object, "status", "containerStatuses")
+	for _, raw := range statuses {
+		cs, _ := raw.(map[string]any)
+		n += toInt(cs["restartCount"])
+	}
+	initList, _, _ := unstructured.NestedSlice(u.Object, "spec", "initContainers")
+	sidecars := sidecarNames(initList)
+	if len(sidecars) == 0 {
+		return n
+	}
+	initStatuses, _, _ := unstructured.NestedSlice(u.Object, "status", "initContainerStatuses")
+	for _, raw := range initStatuses {
+		cs, _ := raw.(map[string]any)
+		if name, _ := cs["name"].(string); sidecars[name] {
+			n += toInt(cs["restartCount"])
+		}
+	}
+	return n
 }
 
 // nodeStatusText returns Ready/NotReady/Unknown, with ",SchedulingDisabled"
@@ -170,18 +240,25 @@ func Status(u *unstructured.Unstructured) string {
 	return StatusOK
 }
 
+// podStatus is the worse of what the STATUS text says and what any waiting
+// container says: the text shows one container and can hide a failing one.
 func podStatus(u *unstructured.Unstructured) string {
+	// Whatever status.reason says, a Failed pod has failed.
+	if phase, _, _ := unstructured.NestedString(u.Object, "status", "phase"); phase == "Failed" {
+		return StatusError
+	}
 	text := PodPhaseText(u)
-	if rest, ok := strings.CutPrefix(text, "Init:"); ok {
-		if podErrorTexts[rest] {
-			return StatusError
-		}
+	if text == "Terminating" {
 		return StatusPending
 	}
+	waiting := waitingStatus(u)
+	rest, isInit := strings.CutPrefix(text, "Init:")
 	switch {
-	case podErrorTexts[text]:
+	case waiting == StatusError || podErrorTexts[rest]:
 		return StatusError
-	case podPendingTexts[text]:
+	case waiting == StatusWarn:
+		return StatusWarn
+	case isInit || podPendingTexts[text]:
 		return StatusPending
 	case text == "Running":
 		if ready, total := podReady(u); ready < total {
@@ -189,6 +266,27 @@ func podStatus(u *unstructured.Unstructured) string {
 		}
 	}
 	return StatusOK
+}
+
+// waitingStatus classifies the waiting reasons of every container: error for
+// known failures, warn for reasons this code does not know, "" for none or
+// the ordinary start-up reasons.
+func waitingStatus(u *unstructured.Unstructured) string {
+	worst := ""
+	for _, field := range []string{"initContainerStatuses", "containerStatuses"} {
+		statuses, _, _ := unstructured.NestedSlice(u.Object, "status", field)
+		for _, raw := range statuses {
+			cs, _ := raw.(map[string]any)
+			r, _, _ := unstructured.NestedString(cs, "state", "waiting", "reason")
+			switch {
+			case podErrorTexts[r]:
+				return StatusError
+			case r != "" && !podPendingTexts[r]:
+				worst = StatusWarn
+			}
+		}
+	}
+	return worst
 }
 
 // workloadReady returns ready and desired counts for apps workloads.

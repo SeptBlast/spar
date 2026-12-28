@@ -10,6 +10,11 @@ export interface Transport {
   onEvent(h: (e: SparEvent) => void): () => void
   /** Open a URL in the user's browser. Callers filter the scheme first. */
   openURL(url: string): void
+  /**
+   * Ask the user where to save a text file and write it. `name` is the
+   * suggested file name. Resolves false when the user cancels.
+   */
+  saveTextFile(name: string, content: string): Promise<boolean>
 }
 
 /** An apierr.Error decoded on the UI side. */

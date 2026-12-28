@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"os"
 
@@ -11,11 +12,17 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 
 	"github.com/SeptBlast/spar/internal/buildinfo"
+	"github.com/SeptBlast/spar/internal/shellenv"
 	wailsapp "github.com/SeptBlast/spar/internal/transport/wails"
 	"github.com/SeptBlast/spar/web"
 )
 
 func main() {
+	// Before anything reads the environment: an app opened from Finder has a
+	// minimal PATH and would not find kubeconfig credential plugins.
+	if err := shellenv.Apply(context.Background()); err != nil {
+		slog.Warn("spar: login shell environment unavailable", "err", err)
+	}
 	app := wailsapp.New(wailsapp.CoreBootstrap)
 	// The asset server is served in-process by the webview's custom scheme
 	// handler; no TCP listener is opened in a production build.

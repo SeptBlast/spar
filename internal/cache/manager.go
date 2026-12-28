@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
 	toolscache "k8s.io/client-go/tools/cache"
 	"k8s.io/utils/clock"
 
@@ -61,6 +62,11 @@ type Options struct {
 	// callback marks it degraded (spec §4.7). Same calling rules as
 	// OnAuthError; it may run once per retry.
 	OnForbidden func(cluster string, conn *cluster.Conn, gvr resources.GVR, err error)
+	// OnUnreachable is called when an informer's LISTs and WATCHes keep
+	// failing without any answer from the API server. Same calling rules as
+	// OnAuthError, but the informers are left running; it repeats while the
+	// failures last.
+	OnUnreachable func(cluster string, conn *cluster.Conn, err error)
 }
 
 // Manager owns the shared informers.
@@ -71,6 +77,7 @@ type Manager struct {
 	watchList bool
 	onAuth    func(cluster string, conn *cluster.Conn, err error)
 	onDenied  func(cluster string, conn *cluster.Conn, gvr resources.GVR, err error)
+	onDown    func(cluster string, conn *cluster.Conn, err error)
 
 	mu      sync.Mutex
 	entries map[Key]*entry
@@ -136,6 +143,7 @@ func NewManager(conns func(id string) (*cluster.Conn, bool), opts Options) *Mana
 		watchList: opts.WatchList,
 		onAuth:    opts.OnAuthError,
 		onDenied:  opts.OnForbidden,
+		onDown:    opts.OnUnreachable,
 		entries:   map[Key]*entry{},
 	}
 }
@@ -152,19 +160,28 @@ func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 	}
 	conn, found := m.conns(k.Cluster)
 	e, ok := m.entries[k]
-	if ok && (!found || e.conn != conn) {
+	// An unreachable cluster's informers stay, to resume with its connection.
+	if ok && (found && e.conn != conn || !found && !e.conn.Retained()) {
 		m.stopLocked(k, e)
 		ok = false
 	}
+	if !found || conn == nil {
+		m.mu.Unlock()
+		return nil, apierr.New(apierr.Unreachable, "cluster %q is not connected", k.Cluster)
+	}
 	if !ok {
-		if !found || conn == nil {
-			m.mu.Unlock()
-			return nil, apierr.New(apierr.Unreachable, "cluster %q is not connected", k.Cluster)
-		}
-		e = newEntry(conn, k, ssarFrom(ctx), m.watchList, func(err error) { m.authFailed(k.Cluster, conn, err) }, func(err error) {
-			if m.onDenied != nil {
-				m.onDenied(k.Cluster, conn, k.GVR, err)
-			}
+		e = newEntry(conn, k, ssarFrom(ctx), m.watchList, m.clock, reports{
+			auth: func(err error) { m.authFailed(k.Cluster, conn, err) },
+			denied: func(err error) {
+				if m.onDenied != nil {
+					m.onDenied(k.Cluster, conn, k.GVR, err)
+				}
+			},
+			down: func(err error) {
+				if m.onDown != nil {
+					m.onDown(k.Cluster, conn, err)
+				}
+			},
 		})
 		m.entries[k] = e
 		e.run(k, &m.timings)
@@ -233,6 +250,21 @@ func (m *Manager) Peek(k Key, key string) (obj any, ok bool) {
 	return nil, false
 }
 
+// PeekList returns the objects of the informer for exactly k when it is
+// already running on the cluster's current connection and has synced. It never
+// starts an informer, takes no reference and never contacts the cluster. The
+// objects are the cache's own, not copies: callers must not modify them.
+func (m *Manager) PeekList(k Key) (items []any, ok bool) {
+	m.mu.Lock()
+	conn, found := m.conns(k.Cluster)
+	e := m.entries[k]
+	m.mu.Unlock()
+	if !found || e == nil || e.conn != conn || !e.inf.HasSynced() {
+		return nil, false
+	}
+	return e.inf.GetStore().List(), true
+}
+
 // waitSynced blocks until e has synced, ctx ends, e is stopped or its LIST is
 // forbidden.
 func waitSynced(ctx context.Context, e *entry) bool {
@@ -255,7 +287,12 @@ func waitSynced(ctx context.Context, e *entry) bool {
 	return toolscache.WaitForCacheSync(done, e.inf.HasSynced) || e.inf.HasSynced()
 }
 
-func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onAuth, onDenied func(error)) *entry {
+// reports are the failure callbacks of one informer.
+type reports struct {
+	auth, denied, down func(error)
+}
+
+func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, clk clock.PassiveClock, on reports) *entry {
 	gvr := k.GVR.ToSchema()
 	indexers := toolscache.Indexers{toolscache.NamespaceIndex: toolscache.MetaNamespaceIndexFunc}
 	probe := newSyncProbe(ssar)
@@ -265,6 +302,14 @@ func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onA
 			e.deny(err)
 		}
 		return o, err
+	}
+	// Network failures are seen here, not in the watch error handler: the
+	// reflector retries a refused WATCH without ever calling it.
+	streak := &outage{clock: clk}
+	observe := func(ctx context.Context, err error) {
+		if ctx.Err() == nil && streak.observe(err, conn.ExecAuth) {
+			on.down(err)
+		}
 	}
 	var (
 		lw      *toolscache.ListWatch
@@ -276,17 +321,29 @@ func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onA
 		ri := conn.Metadata.Resource(gvr).Namespace(k.Namespace)
 		lw = probe.listWatch(
 			func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
-				return checkDenied(ri.List(ctx, o))
+				l, err := ri.List(ctx, o)
+				observe(ctx, err)
+				return checkDenied(l, err)
 			},
-			ri.Watch, &e.synced)
+			func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+				w, err := ri.Watch(ctx, o)
+				observe(ctx, err)
+				return w, err
+			}, &e.synced)
 		client, example = conn.Metadata, &metav1.PartialObjectMetadata{}
 	} else {
 		ri := conn.Dynamic.Resource(gvr).Namespace(k.Namespace)
 		lw = probe.listWatch(
 			func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
-				return checkDenied(ri.List(ctx, o))
+				l, err := ri.List(ctx, o)
+				observe(ctx, err)
+				return checkDenied(l, err)
 			},
-			ri.Watch, &e.synced)
+			func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+				w, err := ri.Watch(ctx, o)
+				observe(ctx, err)
+				return w, err
+			}, &e.synced)
 		client, example = conn.Dynamic, &unstructured.Unstructured{}
 	}
 	if !watchList {
@@ -305,11 +362,11 @@ func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, onA
 			// Stop re-listing: with an exec user client-go would re-run
 			// the credential plugin on the next 401. (client-go has already
 			// refreshed once for this 401; that single run is unavoidable.)
-			onAuth(err)
+			on.auth(err)
 			return
 		}
 		if k8serrors.IsForbidden(err) {
-			onDenied(err)
+			on.denied(err)
 		}
 		toolscache.DefaultWatchErrorHandler(ctx, r, err)
 	})

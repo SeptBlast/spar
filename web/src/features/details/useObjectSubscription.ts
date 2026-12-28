@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTransport } from '@/app/spar'
-import { useClusterUsable } from '@/features/clusters/useClusterUsable'
-import { toSparError, type SparError } from '@/transport/transport'
+import { useSubscriptionClusters } from '@/features/clusters/useClusterUsable'
+import { toSparError, type SparError, type Transport } from '@/transport/transport'
 import type { ObjectDeletedEvent, ObjectEvent, ObjectRef, SparEvent } from '@/transport/types'
 
 type ObjEvent = ObjectEvent | ObjectDeletedEvent
@@ -12,6 +12,12 @@ function isObjEvent(e: SparEvent): e is ObjEvent {
 
 /** A buffer cap while SubscribeObject is in flight (other panels' events too). */
 const MAX_BUFFERED = 1_000
+
+/** Selections moving faster than this subscribe only where they settle. */
+export const DETAIL_DEBOUNCE_MS = 150
+
+/** When each app last asked for an object, to tell a click from a held key. */
+const lastRequest = new WeakMap<Transport, number>()
 
 export const LAST_APPLIED = 'kubectl.kubernetes.io/last-applied-configuration'
 
@@ -58,11 +64,14 @@ const IDLE: ObjectSubscription = { object: null, deleted: false, error: null, lo
  * it is set, following useSubscription: events are buffered until the id is
  * known (the hub emits the current object before SubscribeObject returns),
  * then filtered by subId; cleanup unsubscribes, including a late resolve.
+ * A request soon after the previous one waits DETAIL_DEBOUNCE_MS, so moving
+ * quickly through a table does not subscribe to every row passed.
  */
 export function useObjectSubscription(ref: ObjectRef | null): ObjectSubscription {
   const transport = useTransport()
-  const usable = useClusterUsable(ref?.cluster)
-  const key = ref && usable ? JSON.stringify(ref) : null
+  const json = ref ? JSON.stringify(ref) : null
+  const { ids, epoch } = useSubscriptionClusters(ref ? [ref.cluster] : [], json)
+  const key = ids.length > 0 ? json : null
   const [current, setCurrent] = useState<{ key: string | null } & ObjectSubscription>({ key: null, ...IDLE })
 
   useEffect(() => {
@@ -92,29 +101,37 @@ export function useObjectSubscription(ref: ObjectRef | null): ObjectSubscription
       setCurrent({ key, ...state })
     })
 
-    transport.call('SubscribeObject', target).then(
-      (subId) => {
-        if (cancelled) {
-          transport.call('Unsubscribe', subId).catch(() => {})
-          return
-        }
-        id = subId
-        for (const e of buffer) if (e.subId === subId) apply(e)
-        buffer = []
-        setCurrent({ key, ...state })
-      },
-      (err: unknown) => {
-        buffer = []
-        if (!cancelled) setCurrent({ key, ...IDLE, error: toSparError(err) })
-      },
-    )
+    const subscribe = () =>
+      transport.call('SubscribeObject', target).then(
+        (subId) => {
+          if (cancelled) {
+            transport.call('Unsubscribe', subId).catch(() => {})
+            return
+          }
+          id = subId
+          for (const e of buffer) if (e.subId === subId) apply(e)
+          buffer = []
+          setCurrent({ key, ...state })
+        },
+        (err: unknown) => {
+          buffer = []
+          if (!cancelled) setCurrent({ key, ...IDLE, error: toSparError(err) })
+        },
+      )
+    const now = Date.now()
+    const rapid = now - (lastRequest.get(transport) ?? -Infinity) < DETAIL_DEBOUNCE_MS
+    lastRequest.set(transport, now)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    if (rapid) timer = setTimeout(subscribe, DETAIL_DEBOUNCE_MS)
+    else void subscribe()
 
     return () => {
       cancelled = true
+      clearTimeout(timer)
       off()
       if (id !== null) transport.call('Unsubscribe', id).catch(() => {})
     }
-  }, [transport, key])
+  }, [transport, key, epoch])
 
   if (key === null) return IDLE
   if (current.key !== key) return { ...IDLE, loading: true }

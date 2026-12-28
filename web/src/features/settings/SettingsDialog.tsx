@@ -113,6 +113,19 @@ export function SettingsDialog({
     }
   }, [open, t])
 
+  // A kubeconfig edit moves cluster tags and hotbar slots on disk: take the
+  // new ones, so a later Save does not write back the old snapshot.
+  const refreshContexts = async () => {
+    try {
+      const fresh = await t.call('GetSettings')
+      setSettings((s) => (s ? { ...s, clusters: fresh.clusters, hotbar: fresh.hotbar } : s))
+      clusters.setState({ hotbar: fresh.hotbar })
+      await clusters.getState().refresh()
+    } catch (e) {
+      setError(toSparError(e).message)
+    }
+  }
+
   const patch = (p: Partial<Settings>) => setSettings((s) => (s ? { ...s, ...p } : s))
   const setTags = (id: string, p: Partial<ClusterTags>) =>
     setSettings((s) => (s ? { ...s, clusters: { ...s.clusters, [id]: { ...NO_TAGS, ...s.clusters[id], ...p } } } : s))
@@ -402,10 +415,15 @@ export function SettingsDialog({
                 ))}
               </ul>
               {file ? (
-                <KubeconfigEditor key={file} path={file} onDirtyChange={setFileDirty} />
+                <KubeconfigEditor
+                  key={file}
+                  path={file}
+                  onDirtyChange={setFileDirty}
+                  onChanged={() => void refreshContexts()}
+                />
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  Pick a file to edit. Saves are validated and keep a .bak copy.
+                  Pick a file to edit. Saves are validated and keep a timestamped .bak.&lt;time&gt; copy.
                 </p>
               )}
             </TabsContent>

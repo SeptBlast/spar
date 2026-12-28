@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { clusterInfo, fakeLayout, renderWithSpar } from '@/test/spar'
@@ -78,6 +78,82 @@ describe('SplitWorkspace', () => {
     expect(screen.getAllByRole('region', { name: /^Pane / })).toHaveLength(1)
     // The last pane has no close button.
     expect(screen.queryByRole('button', { name: 'Close pane' })).toBeNull()
+  })
+
+  it('three panes on three clusters keep their own filters and guards', async () => {
+    const CONFIGMAPS = { group: '', version: 'v1', resource: 'configmaps' }
+    const last = new Map<string, Query>()
+    let seq = 0
+    const r = await renderWithSpar(<SplitWorkspace />, {
+      ListClusters: async () => [
+        clusterInfo('c1', { name: 'dev' }),
+        clusterInfo('c2', { name: 'prod', tags: { production: true, readOnly: false } }),
+        clusterInfo('c3', { name: 'audit', tags: { production: false, readOnly: true } }),
+      ],
+      ListResourceTypes: async () => [
+        { gvr: CONFIGMAPS, kind: 'ConfigMap', namespaced: true, verbs: ['list'], category: 'Config', columns: [] },
+      ],
+      Subscribe: async (q) => {
+        const id = `sub-${++seq}`
+        let rows: Row[] = []
+        if (q.gvr.resource === CONFIGMAPS.resource) {
+          const [cluster] = q.clusters
+          last.set(cluster, q)
+          // Filter like the backend, so a leaked filter would hide or show rows.
+          rows = ['team-a', 'team-b']
+            .flatMap((ns) => ['api', 'worker'].map((n) => ({ ...node(cluster, `${cluster}-${ns}-${n}`), namespace: ns })))
+            .filter((row) => (q.namespaces.length === 0 || q.namespaces.includes(row.namespace)) && row.name.includes(q.search))
+        }
+        setTimeout(() => r.t.emit({ type: 'snapshot', subId: id, columns: [{ name: 'Name', type: 'string' }], rows }))
+        return id
+      },
+      Unsubscribe: async () => {},
+    })
+    await act(async () => {
+      for (const c of ['c2', 'c3']) await r.clusters.getState().connect(c, { focus: false })
+    })
+    act(() => {
+      const panes = usePanes.getState()
+      panes.update('pane-1', { cluster: 'c1', gvr: CONFIGMAPS })
+      panes.split('pane-1', 'h')
+      panes.split('pane-1', 'h')
+      const [, b, c] = usePanes.getState().panes
+      panes.update('pane-1', { namespaces: ['team-a'], search: 'api' })
+      panes.update(b.id, { cluster: 'c2', namespaces: ['team-b'] })
+      panes.update(c.id, { cluster: 'c3', search: 'worker' })
+    })
+
+    const dev = await screen.findByRole('region', { name: 'Pane dev' })
+    const prod = screen.getByRole('region', { name: 'Pane prod' })
+    const audit = screen.getByRole('region', { name: 'Pane audit' })
+    const shown = (pane: HTMLElement) =>
+      within(pane)
+        .queryAllByText(/^c\d-team-/)
+        .map((e) => e.textContent)
+        .sort()
+    await waitFor(() => expect(shown(dev)).toEqual(['c1-team-a-api']))
+    await waitFor(() => expect(shown(prod)).toEqual(['c2-team-b-api', 'c2-team-b-worker']))
+    await waitFor(() => expect(shown(audit)).toEqual(['c3-team-a-worker', 'c3-team-b-worker']))
+
+    // Typing into one pane's search leaves the other panes' filters alone.
+    await userEvent.type(within(prod).getByRole('searchbox', { name: 'Search' }), 'worker')
+    await waitFor(() => expect(shown(prod)).toEqual(['c2-team-b-worker']))
+    expect(shown(dev)).toEqual(['c1-team-a-api'])
+    expect(shown(audit)).toEqual(['c3-team-a-worker', 'c3-team-b-worker'])
+    expect(within(dev).getByRole('searchbox', { name: 'Search' })).toHaveValue('api')
+    expect(within(audit).getByRole('searchbox', { name: 'Search' })).toHaveValue('worker')
+    expect(last.get('c1')).toMatchObject({ namespaces: ['team-a'], search: 'api' })
+    expect(last.get('c2')).toMatchObject({ namespaces: ['team-b'], search: 'worker' })
+    expect(last.get('c3')).toMatchObject({ namespaces: [], search: 'worker' })
+
+    const guards = (pane: HTMLElement) => ({
+      production: within(pane).queryByText('production') !== null,
+      readOnly: within(pane).queryByText('read-only') !== null,
+      accent: pane.getAttribute('data-production') === 'true',
+    })
+    expect(guards(dev)).toEqual({ production: false, readOnly: false, accent: false })
+    expect(guards(prod)).toEqual({ production: true, readOnly: false, accent: true })
+    expect(guards(audit)).toEqual({ production: false, readOnly: true, accent: false })
   })
 
   it('a merged compare pane lists every cluster with a Cluster column', async () => {

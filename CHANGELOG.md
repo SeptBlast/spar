@@ -8,6 +8,21 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 - Apache License 2.0, `NOTICE`, `SECURITY.md`, and third-party licence notices bundled in the app.
 - Signed and notarized macOS releases (universal DMG) and a Homebrew cask.
 - The version is shown in About Spar and the Debug panel, and recorded in each audit entry.
+- Log Download opens a save dialog; logs load the last 1000 lines by default, with 100 / 10000 / All and a Since filter.
+- Settings → Kubeconfig files: Rename, Namespace and Delete actions for each context.
+- Unreachable clusters keep their cached tables and Overview under an "Unreachable since …" banner, with Reconnect.
+
+### Fixed
+- Credential plugins (`aws`, `kubelogin`, `gke-gcloud-auth-plugin`) are found when Spar is opened from Finder or the Dock.
+- Disconnect during a connect no longer reconnects; expired credentials found by any call stop polling instead of re-running the plugin.
+- Renaming a guarded context in the kubeconfig editor, or adding another context for a guarded server, keeps the read-only and production guards.
+- Relative certificate and token paths in kubeconfigs, and contexts split across `$KUBECONFIG` files, connect like kubectl.
+- Pod status: native sidecars no longer show `Init:x/y`; image, container-creation and unknown waiting errors and Failed pods are no longer shown as healthy; Restarts include sidecars.
+- Merged compare: rows from every cluster can be selected, CPU and Memory belong to the right cluster, and bulk delete asks per production cluster.
+- Unsaved YAML edits are not lost on selection changes, saves or reloads.
+- Secret overview shows the type and key names (values stay masked).
+- Terminal output no longer garbles multi-byte characters.
+- CRD columns follow the listed version; faster detail loading and fewer duplicate informers.
 
 ### Security
 - Phase 0 hardening: cluster guard tags bound to their kubeconfig file and context; reloads tear down stale connections; native confirmation for clearing guards, adding kubeconfig sources, adding credential plugins and production scale-to-zero; complete, sanitized and rotated audit log; output and session limits; call timeouts; tighter CSP and webview hardening; dependency updates (`golang.org/x/net` v0.64.0, `monaco-editor` 0.58, `dompurify` 3.5).

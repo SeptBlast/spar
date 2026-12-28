@@ -21,6 +21,7 @@ interface SummaryCacheState {
  * without fetching: only the Overview calls ClusterSummary. Entries are
  * dropped when the cluster leaves the live set or its connection ends (see
  * syncSummaryCache), so a tooltip never shows numbers from a lost session.
+ * A stale cluster (unreachable, data still on screen) keeps its entry.
  */
 export const useSummaryCache = create<SummaryCacheState>()((set) => ({
   byCluster: {},
@@ -41,15 +42,15 @@ const GONE = new Set(['auth_expired', 'disconnected', 'unreachable'])
 
 /**
  * syncSummaryCache drops a cluster's cached summary whenever it is not live
- * or its state is auth_expired, disconnected or unreachable. Returns an
- * unsubscribe.
+ * or its state is auth_expired, disconnected or unreachable without being
+ * stale. Returns an unsubscribe.
  */
 export function syncSummaryCache(store: ClusterStore): () => void {
   const prune = () => {
     const s = store.getState()
     for (const id of Object.keys(useSummaryCache.getState().byCluster)) {
       const st = s.clusters.find((c) => c.id === id)?.state
-      if (!s.liveClusters.includes(id) || !st || GONE.has(st)) useSummaryCache.getState().drop(id)
+      if (!s.liveClusters.includes(id) || !st || (GONE.has(st) && !s.stale[id])) useSummaryCache.getState().drop(id)
     }
   }
   prune()

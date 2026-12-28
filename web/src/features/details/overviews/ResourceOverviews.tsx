@@ -1,6 +1,13 @@
 import { ArrowRight, Globe, KeyRound, Lock, Server, ShieldCheck } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { parse as parseYaml } from 'yaml'
+import { useTransport } from '@/app/spar'
+import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { formatAge, useNow } from '@/lib/age'
 import { isAccelerator } from '@/lib/accelerators'
+import { toSparError } from '@/transport/transport'
+import type { ObjectRef } from '@/transport/types'
+import { resourceVersionOf } from '../useObjectSubscription'
 import { Overview } from '../Overview'
 import { list, record, str, strings, type Obj } from '../fields'
 import { Collapsible } from './Collapsible'
@@ -311,32 +318,93 @@ export function ConfigMapOverview(props: OverviewProps) {
   )
 }
 
+interface SecretShape {
+  type: string
+  keys: string[]
+  immutable: boolean
+}
+
+/** Type, key names and immutable of a Secret's masked YAML; values are dropped. */
+function secretShape(yaml: string): SecretShape {
+  const doc = record(parseYaml(yaml))
+  return {
+    type: str(doc.type) || 'Opaque',
+    keys: [...Object.keys(record(doc.data)), ...Object.keys(record(doc.stringData))],
+    immutable: doc.immutable === true,
+  }
+}
+
+/**
+ * useSecretShape loads the masked Secret through Get (never revealSecret):
+ * the live object is metadata only. Reloads when its resourceVersion moves.
+ */
+function useSecretShape(objRef: ObjectRef, object: Record<string, unknown> | null) {
+  const transport = useTransport()
+  const usable = useClusterUsable(objRef.cluster)
+  const id = JSON.stringify(objRef)
+  const rv = object ? resourceVersionOf(object) : null
+  const loaded = object !== null
+  const [state, setState] = useState<{ id: string; shape?: SecretShape; error?: string }>({ id: '' })
+
+  useEffect(() => {
+    if (!loaded || !usable) return
+    let live = true
+    transport.call('Get', JSON.parse(id) as ObjectRef, { revealSecret: false }).then(
+      (obj) => {
+        if (!live) return
+        if (!obj) return setState({ id, error: 'the object was not returned' })
+        try {
+          setState({ id, shape: secretShape(obj.yaml) })
+        } catch {
+          // A parser error quotes the document: don't show it.
+          setState({ id, error: 'its YAML could not be read' })
+        }
+      },
+      (e: unknown) => live && setState({ id, error: toSparError(e).message }),
+    )
+    return () => {
+      live = false
+    }
+  }, [transport, id, rv, loaded, usable])
+
+  return state.id === id ? state : { id }
+}
+
 /**
  * SecretOverview: type and key names only. Values never reach this view
  * (the backend masks them); revealing stays in the YAML tab's confirm step.
  */
 export function SecretOverview(props: OverviewProps) {
-  const { object } = props
+  const { objRef, object } = props
+  const { shape, error } = useSecretShape(objRef, object)
   if (!object) return <Overview {...props} />
-  const keys = [...Object.keys(record(object.data)), ...Object.keys(record(object.stringData))]
-  const type = str(object.type) || 'Opaque'
   return (
     <Overview
       {...props}
       summary={
-        <Summary>
-          <Badge tone="info" icon={KeyRound} label={type} title="Secret type" />
-          <Stat label="Keys" value={keys.length} />
-          {object.immutable === true && <Badge tone="idle" icon={Lock} label="Immutable" title="data cannot be changed" />}
-        </Summary>
+        shape && (
+          <Summary>
+            <Badge tone="info" icon={KeyRound} label={shape.type} title="Secret type" />
+            <Stat label="Keys" value={shape.keys.length} />
+            {shape.immutable && <Badge tone="idle" icon={Lock} label="Immutable" title="data cannot be changed" />}
+          </Summary>
+        )
       }
     >
       <Section title="Keys">
-        {keys.length === 0 ? (
+        {!shape ? (
+          error ? (
+            <p role="alert" className="text-status-error">
+              Could not load the keys: {error}
+            </p>
+          ) : (
+            <p className="text-muted-foreground">Loading keys…</p>
+          )
+        ) : shape.keys.length === 0 ? (
           <p className="text-muted-foreground">No keys</p>
         ) : (
           <ul className="flex flex-wrap gap-1" aria-label="Keys">
-            {keys.map((k) => (
+            {shape.keys.map((k) => (
               <Chip key={k} title="Value hidden. Reveal it from the YAML tab.">
                 {k}
               </Chip>

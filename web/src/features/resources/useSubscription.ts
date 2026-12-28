@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import { useClusterStore, useTransport } from '@/app/spar'
-import { useClustersUsable } from '@/features/clusters/useClusterUsable'
+import { useSubscriptionClusters } from '@/features/clusters/useClusterUsable'
 import { applyEvent, EMPTY_ROWS, type RowState } from '@/state/rows'
 import { usePane } from '@/state/panes'
 import { toSparError, type SparError } from '@/transport/transport'
@@ -57,8 +57,9 @@ export interface Subscription {
 const IDLE: Subscription = { state: EMPTY_ROWS, error: null, loading: false }
 
 /**
- * useSubscription keeps a live table subscription for `q` (null means none,
- * as does a query naming a cluster that is not live and ready).
+ * useSubscription keeps a live table subscription for `q` (null means none)
+ * over its clusters that are live and ready, plus the cached rows of ones
+ * that turned unreachable (useSubscriptionClusters).
  * It subscribes on mount and whenever the query's value changes, and
  * unsubscribes on cleanup, including a Subscribe that resolves after the
  * component went away (StrictMode double mount, fast query changes).
@@ -67,9 +68,9 @@ export function useSubscription(q: Query | null): Subscription {
   const transport = useTransport()
   // Never subscribe to a cluster that is not live and ready (spec: Spar
   // contacts a cluster only on a user action).
-  const usable = useClustersUsable(q?.clusters ?? [])
+  const { ids, epoch } = useSubscriptionClusters(q?.clusters ?? [], q ? JSON.stringify(q) : null)
   // Resubscribe on value changes only, not on every new query object.
-  const key = q && usable ? JSON.stringify(q) : null
+  const key = q && ids.length > 0 ? JSON.stringify({ ...q, clusters: ids }) : null
   const [current, setCurrent] = useState<{ key: string | null } & Subscription>({ key: null, ...IDLE })
 
   useEffect(() => {
@@ -119,7 +120,7 @@ export function useSubscription(q: Query | null): Subscription {
       off()
       if (id !== null) transport.call('Unsubscribe', id).catch(() => {})
     }
-  }, [transport, key])
+  }, [transport, key, epoch])
 
   // State from a previous query is never shown for the current one.
   if (key === null) return IDLE

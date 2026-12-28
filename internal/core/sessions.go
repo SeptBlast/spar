@@ -26,14 +26,26 @@ func (c *Core) OpenLogs(ctx context.Context, req ops.LogsRequest) (id string, er
 		return "", err
 	}
 	id, err = c.sessions.Start(c.ctx, req.Cluster, "logs", func(sctx context.Context, s *ops.Session) error {
-		return c.logsFn(sctx, conn.Kube, req, func(lines []string) {
+		err := c.logsFn(sctx, conn.Kube, req, func(lines []string) {
 			c.emit(event.Event{Type: "session-data", SessionID: s.ID, Lines: lines})
 		}, ops.LogOptions{})
+		return c.sessionError(sctx, req.Cluster, conn, err)
 	})
 	if err != nil {
 		return "", wrap(err)
 	}
 	return c.keepSession(id, req.Cluster, conn)
+}
+
+// sessionError is apiError for the end of a log or shell session. A session
+// that was cancelled reports err as it is. The broad "exec: " rule for exec
+// plugin users is not applied: a container runtime uses it for a command
+// that does not start.
+func (c *Core) sessionError(ctx context.Context, id string, conn *cluster.Conn, err error) error {
+	if err == nil || ctx.Err() != nil || !authFailure(err, false) {
+		return err
+	}
+	return c.apiError(id, conn, err)
 }
 
 // keepSession closes a just-started session whose cluster was disconnected
@@ -69,9 +81,10 @@ func (c *Core) OpenExec(ctx context.Context, req ops.ExecRequest) (id string, er
 		return "", apierr.New(apierr.Internal, "cluster %q has no REST config", req.Cluster)
 	}
 	id, err = c.sessions.Start(c.ctx, req.Cluster, "exec", func(sctx context.Context, s *ops.Session) error {
-		return c.execFn(sctx, conn.REST, conn.Kube, req, s, func(chunk []byte) {
+		err := c.execFn(sctx, conn.REST, conn.Kube, req, s, func(chunk []byte) {
 			c.emit(event.Event{Type: "session-data", SessionID: s.ID, Data: string(chunk)})
 		})
+		return c.sessionError(sctx, req.Cluster, conn, err)
 	})
 	if err != nil {
 		return "", wrap(err)

@@ -62,6 +62,8 @@ export interface ClusterInfo {
   message?: string
   tags: ClusterTags
   invalid?: boolean
+  /** RFC3339 time the cluster was last Ready; absent if it never was. */
+  lastReadyAt?: string
 }
 
 /** resources.GVR */

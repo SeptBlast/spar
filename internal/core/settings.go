@@ -274,7 +274,9 @@ func (c *Core) ReadKubeconfig(_ context.Context, path string) (string, error) {
 
 // WriteKubeconfig validates and writes a configured kubeconfig file,
 // keeping a .bak copy. Adding or changing an exec or auth-provider user needs
-// the user's confirmation. Every attempt is audited.
+// the user's confirmation, as does removing or renaming a guarded context or
+// adding a route to a guarded server (the guards are then copied; see
+// confirmGuardLoss). Every attempt is audited.
 //
 // RenameContext, DeleteContext and SetContextNamespace never alter users.
 func (c *Core) WriteKubeconfig(_ context.Context, path, content string) error {
@@ -282,7 +284,23 @@ func (c *Core) WriteKubeconfig(_ context.Context, path, content string) error {
 		if err := c.confirmCredentialPlugins(path, content); err != nil {
 			return err
 		}
-		return c.clusters.WriteKubeconfig(path, content)
+		// Tags must not change between comparing and copying them.
+		c.saveMu.Lock()
+		defer c.saveMu.Unlock()
+		carry, err := c.confirmGuardLoss(path, content)
+		if err != nil {
+			return err
+		}
+		if err := c.bindGuards(path, carry); err != nil {
+			return err
+		}
+		if err := c.clusters.WriteKubeconfig(path, content); err != nil {
+			return err
+		}
+		for _, info := range c.clusters.List() {
+			c.closeReadOnlyShells(info.ID)
+		}
+		return nil
 	})
 }
 

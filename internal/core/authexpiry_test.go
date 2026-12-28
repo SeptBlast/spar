@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,11 +27,14 @@ type authGate struct {
 	failing atomic.Bool
 	lists   atomic.Int64
 	err     error
-	watches chan *watch.FakeWatcher
+	// mu makes "check failing, hand out a watch" atomic with trip, so no
+	// watch can slip in after the drain and stay open for ever.
+	mu      sync.Mutex
+	watches []*watch.FakeWatcher
 }
 
 func gateConfigMaps(fc *fakeCluster, err error) *authGate {
-	g := &authGate{err: err, watches: make(chan *watch.FakeWatcher, 64)}
+	g := &authGate{err: err}
 	fc.dyn.PrependReactor("list", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
 		g.lists.Add(1)
 		if g.failing.Load() {
@@ -39,11 +43,13 @@ func gateConfigMaps(fc *fakeCluster, err error) *authGate {
 		return false, nil, nil
 	})
 	fc.dyn.PrependWatchReactor("configmaps", func(k8stesting.Action) (bool, watch.Interface, error) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
 		if g.failing.Load() {
 			return true, nil, g.err
 		}
 		w := watch.NewFake()
-		g.watches <- w
+		g.watches = append(g.watches, w)
 		return true, w, nil
 	})
 	return g
@@ -52,15 +58,22 @@ func gateConfigMaps(fc *fakeCluster, err error) *authGate {
 // trip makes the gate fail and ends every open watch so the reflector
 // re-lists, like an API server dropping the stream after the token expired.
 func (g *authGate) trip() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.failing.Store(true)
-	for {
-		select {
-		case w := <-g.watches:
-			w.Stop()
-		default:
-			return
-		}
+	for _, w := range g.watches {
+		w.Stop()
 	}
+	g.watches = nil
+}
+
+// boundedCtx bounds calls that wait for an informer sync, so a cache that
+// never syncs fails the test with that error instead of hanging it.
+func boundedCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }
 
 func (f *fixture) state(id string) cluster.State {
@@ -75,34 +88,41 @@ func (f *fixture) state(id string) cluster.State {
 func TestUnauthorizedWatchErrorMarksAuthExpiredAndStopsInformers(t *testing.T) {
 	f := newFixture(t, configMap("cm1", "default", "1"))
 	gate := gateConfigMaps(f.clusters["dev"], apierrors.NewUnauthorized("token expired"))
-	ctx := context.Background()
+	ctx := boundedCtx(t)
 
+	// A subscription on another cluster must be untouched.
+	other, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"ro"}, GVR: cmGVR})
+	require.NoError(t, err)
+	roInformers := f.core.cache.ActiveCount()
+	require.Positive(t, roInformers)
 	sub, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"dev"}, GVR: cmGVR})
 	require.NoError(t, err)
 	obj, err := f.core.SubscribeObject(ctx, stream.ObjectRef{Cluster: "dev", GVR: cmGVR, Namespace: "default", Name: "cm1"})
 	require.NoError(t, err)
-	// A subscription on another cluster must be untouched.
-	other, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"ro"}, GVR: cmGVR})
-	require.NoError(t, err)
-	require.Positive(t, f.core.cache.ActiveCount())
-	before := f.core.cache.ActiveCount()
+	require.Greater(t, f.core.cache.ActiveCount(), roInformers)
 
 	gate.trip()
 
-	require.Eventually(t, func() bool { return f.state("dev") == cluster.AuthExpired }, 5*time.Second, 5*time.Millisecond)
-	_, ok := f.core.clusters.Get("dev")
-	require.False(t, ok, "Conn must be dropped")
-	require.Eventually(t, func() bool {
-		d, _ := f.core.Debug(ctx)
-		// only ro's informers (CRD + configmaps) remain
-		return d.ActiveInformers < before && d.Subscriptions == 1
-	}, 5*time.Second, 5*time.Millisecond)
-
+	// The hub removes a subscription before it emits its terminal event, so
+	// wait for the events themselves, not for the subscription count.
 	for _, id := range []string{sub, obj} {
-		ev, found := f.events.find(func(e event.Event) bool { return e.Type == stream.EventError && e.SubID == id })
-		require.True(t, found, "sub %s needs a terminal error event", id)
+		var ev event.Event
+		require.Eventually(t, func() bool {
+			var found bool
+			ev, found = f.events.find(func(e event.Event) bool { return e.Type == stream.EventError && e.SubID == id })
+			return found
+		}, 5*time.Second, 5*time.Millisecond, "sub %s needs a terminal error event", id)
 		require.Equal(t, apierr.AuthExpired, ev.Error.Code)
 	}
+	require.Equal(t, cluster.AuthExpired, f.state("dev"))
+	_, ok := f.core.clusters.Get("dev")
+	require.False(t, ok, "Conn must be dropped")
+	// Only ro's informers remain. A stopped informer cannot list again (the
+	// cache package asserts the informers are stopped).
+	require.Eventually(t, func() bool {
+		d, _ := f.core.Debug(ctx)
+		return d.ActiveInformers == roInformers && d.Subscriptions == 1
+	}, 5*time.Second, 5*time.Millisecond)
 	_, found := f.events.find(func(e event.Event) bool { return e.Type == stream.EventError && e.SubID == other })
 	require.False(t, found)
 
@@ -112,13 +132,6 @@ func TestUnauthorizedWatchErrorMarksAuthExpiredAndStopsInformers(t *testing.T) {
 		return e.Type == "cluster-state" && ok && ci.ID == "dev" && ci.State == cluster.AuthExpired
 	})
 	require.True(t, found)
-
-	// No re-list after the mark. The window must outlast the reflector's
-	// first backoff, which is 0.8s to 1.6s (the stopped-informer assertion
-	// is in the cache package).
-	n := gate.lists.Load()
-	time.Sleep(1800 * time.Millisecond)
-	require.Equal(t, n, gate.lists.Load(), "informers must not list again after auth_expired")
 
 	// Nothing reconnects by itself, and a dropped sub is gone.
 	dials := f.dials.Load()
@@ -138,7 +151,7 @@ func TestUnauthorizedWatchErrorMarksAuthExpiredAndStopsInformers(t *testing.T) {
 func TestForbiddenDoesNotStopCluster(t *testing.T) {
 	f := newFixture(t, configMap("cm1", "default", "1"))
 	gate := gateConfigMaps(f.clusters["dev"], apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "", nil))
-	ctx := context.Background()
+	ctx := boundedCtx(t)
 
 	pods, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"dev"}, GVR: podGVR})
 	require.NoError(t, err)
@@ -167,7 +180,7 @@ func TestForbiddenDoesNotStopCluster(t *testing.T) {
 // reconnected, must not expire the new connection or stop its informers.
 func TestStaleConnAuthErrorLeavesReconnectedClusterAlone(t *testing.T) {
 	f := newFixture(t, configMap("cm1", "default", "1"))
-	ctx := context.Background()
+	ctx := boundedCtx(t)
 
 	_, err := f.core.Subscribe(ctx, stream.Query{Clusters: []string{"dev"}, GVR: cmGVR}) // informer on conn A
 	require.NoError(t, err)
@@ -194,7 +207,7 @@ func TestStaleConnAuthErrorLeavesReconnectedClusterAlone(t *testing.T) {
 // the handle must not be kept: a reconnect has to re-watch on a fresh one.
 func TestCRDHandleDoesNotSurviveDropDuringAcquire(t *testing.T) {
 	f := newFixture(t)
-	ctx := context.Background()
+	ctx := boundedCtx(t)
 	f.core.afterCRDAcquire = func() {
 		conn, _ := f.core.clusters.Get("dev")
 		f.core.dropCluster("dev", conn)

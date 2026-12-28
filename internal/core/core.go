@@ -89,8 +89,8 @@ type Core struct {
 	typesMu sync.Mutex
 	types   map[string]*clusterTypes
 
-	// saveMu serialises SaveSettings and SetClusterTags so the read of the
-	// previous config, the user's confirmation, the persisted write and
+	// saveMu serialises SaveSettings, SetClusterTags and WriteKubeconfig's
+	// guard carry-over so the read of the previous config, the user's confirmation, the persisted write and
 	// SetSources apply as one step. Held across dialogs, never taken by a
 	// disconnect hook.
 	saveMu sync.Mutex
@@ -148,8 +148,12 @@ func New(deps Deps) *Core {
 func (c *Core) dropCluster(id string, conn *cluster.Conn) {
 	reason := apierr.New(apierr.Unreachable, "the connection to cluster %q was replaced or removed", id)
 	for _, info := range c.clusters.List() {
-		if info.ID == id && info.State == cluster.AuthExpired {
+		switch {
+		case info.ID != id:
+		case info.State == cluster.AuthExpired:
 			reason = apierr.New(apierr.AuthExpired, "credentials for cluster %q expired; reconnect to continue", id)
+		case info.State == cluster.Unreachable:
+			reason = apierr.New(apierr.Unreachable, "cluster %q is unreachable; reconnect to continue", id)
 		}
 	}
 	c.sessions.CloseCluster(id)
@@ -312,16 +316,27 @@ func (c *Core) Subscribe(ctx context.Context, q stream.Query) (string, error) {
 		}
 	}
 	id, err := c.hub.Subscribe(ctx, q)
+	if err != nil && len(q.Clusters) == 1 {
+		// The hub's access reviews are direct calls; with several clusters
+		// the failing one is not known here.
+		if conn, ok := c.clusters.Get(q.Clusters[0]); ok {
+			return "", c.apiError(q.Clusters[0], conn, err)
+		}
+	}
 	return id, wrap(err)
 }
 
 // SubscribeObject starts a detail subscription on one object.
 func (c *Core) SubscribeObject(ctx context.Context, ref stream.ObjectRef) (string, error) {
-	if _, err := c.conn(ctx, ref.Cluster); err != nil {
+	conn, err := c.conn(ctx, ref.Cluster)
+	if err != nil {
 		return "", err
 	}
 	id, err := c.hub.SubscribeObject(ctx, ref)
-	return id, wrap(err)
+	if err != nil {
+		return "", c.apiError(ref.Cluster, conn, err)
+	}
+	return id, nil
 }
 
 // Unsubscribe ends a subscription.

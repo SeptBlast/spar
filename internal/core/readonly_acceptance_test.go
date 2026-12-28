@@ -1,0 +1,98 @@
+package core
+
+import (
+	"context"
+	"maps"
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/ops"
+	"github.com/SeptBlast/spar/internal/stream"
+)
+
+// nonMutatingAPI lists the API methods that never change cluster state: reads,
+// subscriptions, local settings and kubeconfig edits, and operations on
+// already open sessions (a read-only cluster has no shell session: OpenExec
+// refuses it and tagging a cluster read-only closes its shells).
+var nonMutatingAPI = []string{
+	"ListClusters", "ConnectCluster", "DisconnectCluster", "SetClusterTags",
+	"GetHotbar", "SetHotbar", "ListResourceTypes",
+	"Subscribe", "SubscribeObject", "Unsubscribe", "Get", "Events",
+	"OpenLogs", "SessionInput", "SessionResize", "CloseSession",
+	"NodeResources", "PodResources", "ClusterSummary", "PodMetrics", "Debug",
+	"GetSettings", "SaveSettings", "ListKubeconfigFiles", "ReadKubeconfig",
+	"WriteKubeconfig", "RenameContext", "DeleteContext", "SetContextNamespace",
+}
+
+// Spec §11.1 criterion 6: a read-only cluster refuses every mutation, nothing
+// reaches the API server, and the refused attempt is audited.
+func TestReadOnlyClusterRefusesEveryMutation(t *testing.T) {
+	ref := stream.ObjectRef{Cluster: "ro", GVR: cmGVR, Namespace: "default", Name: "cm1"}
+	mutating := map[string]struct {
+		verb string
+		call func(context.Context, API) error
+	}{
+		"Apply": {verb: "apply", call: func(ctx context.Context, api API) error {
+			_, err := api.Apply(ctx, ref, cmYAML, "5")
+			return err
+		}},
+		"Delete": {verb: "delete", call: func(ctx context.Context, api API) error {
+			return api.Delete(ctx, ref, DeleteOptions{Confirm: ref.Name})
+		}},
+		"OpenExec": {verb: "exec", call: func(ctx context.Context, api API) error {
+			_, err := api.OpenExec(ctx, ops.ExecRequest{Cluster: "ro", Namespace: "default", Pod: "p1", Command: []string{"sh"}})
+			return err
+		}},
+	}
+
+	// A new API method must be classified here before this test passes.
+	var declared []string
+	api := reflect.TypeOf((*API)(nil)).Elem()
+	for i := range api.NumMethod() {
+		declared = append(declared, api.Method(i).Name)
+	}
+	classified := slices.AppendSeq(slices.Clone(nonMutatingAPI), maps.Keys(mutating))
+	require.ElementsMatch(t, declared, classified,
+		"every core.API method is either refused on read-only clusters (mutating) or listed in nonMutatingAPI")
+
+	for name, tt := range mutating {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, configMap("cm1", "default", "5"))
+			// Exec bypasses the fake clients, so watch the dial itself.
+			f.core.execFn = func(context.Context, *rest.Config, kubernetes.Interface, ops.ExecRequest, *ops.Session, func([]byte)) error {
+				t.Error("a shell was opened on a read-only cluster")
+				return nil
+			}
+			ro := f.clusters["ro"]
+			ro.dyn.ClearActions()
+			ro.kube.ClearActions()
+
+			err := tt.call(context.Background(), f.core)
+
+			require.Error(t, err)
+			assert.Equal(t, apierr.Forbidden, codeOf(t, err))
+			info, derr := f.core.Debug(context.Background())
+			require.NoError(t, derr)
+			assert.Zero(t, info.Sessions)
+			for _, a := range append(ro.dyn.Actions(), ro.kube.Actions()...) {
+				assert.Contains(t, []string{"get", "list", "watch"}, a.GetVerb(), "request sent: %s", describeAction(a))
+			}
+			entries := f.audit.all()
+			require.Len(t, entries, 1)
+			assert.Equal(t, []string{tt.verb, "ro", "error", "forbidden: cluster is read-only"},
+				[]string{entries[0].Verb, entries[0].Cluster, entries[0].Result, entries[0].Error})
+		})
+	}
+}
+
+func describeAction(a k8stesting.Action) string {
+	return a.GetVerb() + " " + a.GetResource().Resource + "/" + a.GetSubresource()
+}

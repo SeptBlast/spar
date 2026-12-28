@@ -7,6 +7,8 @@ import type { ApiError, ObjectRef, SparEvent } from '@/transport/types'
 
 /** Lines a log tab keeps (spec §6.7, a setting): older lines are dropped. */
 const logCapacity = () => useAppSettings.getState().logBufferLines
+/** Lines of history a new log tab asks the API server for (spec §5.1). */
+export const DEFAULT_TAIL_LINES = 1000
 /** Characters of shell output kept for a terminal that mounts late. */
 const EXEC_BACKLOG = 1 << 20
 /** Sessions whose early events (before Open* resolved) are held. */
@@ -54,6 +56,10 @@ export interface DockTab {
   previous: boolean
   /** Logs only: ask the API server for timestamps. */
   timestamps: boolean
+  /** Logs only: history lines to start with; 0 means all. */
+  tailLines: number
+  /** Logs only: only lines this recent, in seconds; 0 means any age. */
+  sinceSeconds: number
   /** Shell only: a custom command; absent runs the default shell. */
   command?: string[]
   status: TabStatus
@@ -67,7 +73,9 @@ export interface DockSnapshot {
   open: boolean
   height: number
   active: string | null
-  tabs: Pick<DockTab, 'id' | 'kind' | 'title' | 'cluster' | 'ref' | 'container' | 'containers' | 'previous' | 'timestamps' | 'command'>[]
+  tabs: (Pick<DockTab, 'id' | 'kind' | 'title' | 'cluster' | 'ref' | 'container' | 'containers' | 'previous' | 'timestamps' | 'command'> &
+    // Saved only when not the default.
+    Partial<Pick<DockTab, 'tailLines' | 'sinceSeconds'>>)[]
 }
 
 /** A chunk delivered to a pane: new log lines or shell output; null = reset. */
@@ -86,7 +94,10 @@ export interface DockState {
   /** Re-open a tab's session with the same options (Reconnect). */
   reconnect(tabId: string): Promise<void>
   /** Re-open a log tab's stream with changed options; the buffer is cleared. */
-  restartLogs(tabId: string, patch: Partial<Pick<DockTab, 'container' | 'previous' | 'timestamps'>>): Promise<void>
+  restartLogs(
+    tabId: string,
+    patch: Partial<Pick<DockTab, 'container' | 'previous' | 'timestamps' | 'tailLines' | 'sinceSeconds'>>,
+  ): Promise<void>
   /** Remove a tab and close its session. */
   close(tabId: string): void
   setActive(tabId: string): void
@@ -198,6 +209,8 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
                 follow: true,
                 previous: x.previous,
                 timestamps: x.timestamps,
+                ...(x.tailLines > 0 && { tailLines: x.tailLines }),
+                ...(x.sinceSeconds > 0 && { sinceSeconds: x.sinceSeconds }),
               })
             : await t.call('OpenExec', { cluster: x.cluster, namespace: ref.namespace, pod: ref.name, container, command: x.command ?? [] })
       } catch (e) {
@@ -231,6 +244,8 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
         ...(target.command?.length && { command: target.command }),
         previous: false,
         timestamps: false,
+        tailLines: DEFAULT_TAIL_LINES,
+        sinceSeconds: 0,
         status: 'opening',
         error: null,
         epoch: 0,
@@ -316,7 +331,9 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
           open: s.open,
           height: s.height,
           active: s.active,
-          tabs: s.tabs.map(({ id, kind, title, cluster, ref, container, containers, previous, timestamps, command }) => ({
+          tabs: s.tabs.map(({ id, kind, title, cluster, ref, container, containers, previous, timestamps, command, tailLines, sinceSeconds }) => ({
+            ...(tailLines !== DEFAULT_TAIL_LINES && { tailLines }),
+            ...(sinceSeconds > 0 && { sinceSeconds }),
             id,
             kind,
             title,
@@ -333,7 +350,17 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
 
       hydrate(snap) {
         for (const x of get().tabs) retire(x.sessionId)
-        const tabs: DockTab[] = snap.tabs.map((x) => ({ ...x, sessionId: null, status: 'idle', error: null, epoch: 0 }))
+        // A saved layout may be old or hand-edited: fall back to the defaults.
+        const count = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : fallback)
+        const tabs: DockTab[] = snap.tabs.map((x) => ({
+          ...x,
+          tailLines: count(x.tailLines, DEFAULT_TAIL_LINES),
+          sinceSeconds: count(x.sinceSeconds, 0),
+          sessionId: null,
+          status: 'idle',
+          error: null,
+          epoch: 0,
+        }))
         set({
           tabs,
           open: snap.open,

@@ -13,6 +13,10 @@ import { Input } from '@/components/ui/input'
 import { toSparError } from '@/transport/transport'
 import type { ObjectRef } from '@/transport/types'
 import { GuardedButton } from './GuardedButton'
+import type { ClusterGuards } from './useClusterGuards'
+
+/** How many Delete calls run at once, so a large batch is not rate limited. */
+export const DELETE_CONCURRENCY = 4
 
 interface ConfirmDeleteDialogProps {
   open: boolean
@@ -20,6 +24,11 @@ interface ConfirmDeleteDialogProps {
   targets: ObjectRef[]
   production: boolean
   readOnly: boolean
+  /**
+   * Guards per cluster ID when the targets span clusters (merged compare),
+   * overriding `production` and `readOnly` for those clusters.
+   */
+  clusterGuards?: Record<string, ClusterGuards & { name: string }>
   onOpenChange(open: boolean): void
   /** The targets that were deleted, also on partial failure. */
   onDeleted?(deleted: ObjectRef[]): void
@@ -33,41 +42,79 @@ function confirmPhrase(targets: ObjectRef[]): string {
   return targets.length === 1 ? targets[0].name : `delete ${targets.length}`
 }
 
+/** forEachLimited runs `fn` over `items`, `limit` at a time, settling each. */
+async function forEachLimited<T>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<unknown>,
+): Promise<PromiseSettledResult<unknown>[]> {
+  const results: PromiseSettledResult<unknown>[] = new Array(items.length)
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++
+      ;[results[i]] = await Promise.allSettled([fn(items[i])])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
+}
+
 /**
  * ConfirmDeleteDialog guards Delete (spec §6.4). On a Production cluster the
  * Delete button stays disabled until the typed text equals the object's name
  * (or "delete <count>" for several objects); elsewhere it is a plain
- * confirmation. A read-only cluster can never delete. Each object's Delete
- * call passes `{ confirm }`: the typed name for one object, each object's
- * own name for a confirmed production bulk delete (the backend checks the
- * name per object). After a partial failure the button retries only the
- * objects that failed. Mount it per use (it keeps the typed text and the
- * remaining targets while mounted).
+ * confirmation. Guards apply per cluster: each production cluster has its
+ * own phrase (counting its objects), and objects on read-only clusters are
+ * left out with a notice; only read-only targets disable Delete. Each
+ * Delete call passes `{ confirm }`: the object's name on a confirmed
+ * production cluster (the backend checks it per object), else ''. At most
+ * DELETE_CONCURRENCY run at once. After a partial failure the button
+ * retries only the objects that failed. Mount it per use (it keeps the
+ * typed text and the remaining targets while mounted).
  */
-export function ConfirmDeleteDialog({ open, targets, production, readOnly, onOpenChange, onDeleted }: ConfirmDeleteDialogProps) {
+export function ConfirmDeleteDialog({
+  open,
+  targets,
+  production,
+  readOnly,
+  clusterGuards,
+  onOpenChange,
+  onDeleted,
+}: ConfirmDeleteDialogProps) {
   const transport = useTransport()
-  const [typed, setTyped] = useState('')
+  const [typed, setTyped] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [failures, setFailures] = useState<string[]>([])
   // What is still to delete: all targets at first, then only the ones
   // that failed, so a retry never resends an object already deleted.
   const [remaining, setRemaining] = useState<ObjectRef[]>(targets)
 
-  const bulk = targets.length > 1
-  const phrase = confirmPhrase(targets)
-  const confirmed = !production || typed === phrase
+  const guardsOf = (r: ObjectRef) => clusterGuards?.[r.cluster] ?? { production, readOnly }
+  const nameOf = (cluster: string) => clusterGuards?.[cluster]?.name ?? cluster
+  const writable = targets.filter((r) => !guardsOf(r).readOnly)
+  const blocked = writable.length === 0
+  const shown = blocked ? targets : writable
+  const excluded = targets.filter((r) => guardsOf(r).readOnly)
+  const pending = remaining.filter((r) => !guardsOf(r).readOnly)
+  const multiCluster = new Set(targets.map((r) => r.cluster)).size > 1
+  const confirmations = [...new Set(writable.filter((r) => guardsOf(r).production).map((r) => r.cluster))].map(
+    (cluster) => ({ cluster, phrase: confirmPhrase(writable.filter((r) => r.cluster === cluster)) }),
+  )
+  const confirmed = confirmations.every((c) => typed[c.cluster] === c.phrase)
+
+  const bulk = shown.length > 1
   const retrying = remaining.length < targets.length
-  const label = retrying ? `Retry ${remaining.length} failed` : bulk ? `Delete ${targets.length} objects` : 'Delete'
+  const label = retrying ? `Retry ${pending.length} failed` : bulk ? `Delete ${shown.length} objects` : 'Delete'
+  const describe = (r: ObjectRef) =>
+    `${multiCluster ? `${nameOf(r.cluster)}: ` : ''}${r.namespace ? `${r.namespace}/` : ''}${r.name}`
 
   const run = async () => {
-    const batch = remaining
+    const batch = pending
     setBusy(true)
     setFailures([])
-    const results = await Promise.allSettled(
-      batch.map((r) => {
-        const confirm = !production ? '' : bulk ? r.name : typed
-        return transport.call('Delete', r, { confirm })
-      }),
+    const results = await forEachLimited(batch, DELETE_CONCURRENCY, (r) =>
+      transport.call('Delete', r, { confirm: guardsOf(r).production ? r.name : '' }),
     )
     setBusy(false)
     const deleted: ObjectRef[] = []
@@ -77,7 +124,8 @@ export function ConfirmDeleteDialog({ open, targets, production, readOnly, onOpe
       if (res.status === 'fulfilled') deleted.push(batch[i])
       else {
         failedRefs.push(batch[i])
-        failed.push(`${batch[i].name}: ${toSparError(res.reason).message}`)
+        const where = multiCluster ? `${nameOf(batch[i].cluster)}: ` : ''
+        failed.push(`${where}${batch[i].name}: ${toSparError(res.reason).message}`)
       }
     })
     if (deleted.length > 0) onDeleted?.(deleted)
@@ -90,31 +138,36 @@ export function ConfirmDeleteDialog({ open, targets, production, readOnly, onOpe
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{bulk ? `Delete ${targets.length} objects?` : `Delete ${targets[0]?.name ?? ''}?`}</DialogTitle>
+          <DialogTitle>{bulk ? `Delete ${shown.length} objects?` : `Delete ${shown[0]?.name ?? ''}?`}</DialogTitle>
           <DialogDescription>
             {bulk
-              ? targets.map((t) => (t.namespace ? `${t.namespace}/${t.name}` : t.name)).join(', ')
-              : targets[0]?.namespace
-                ? `In namespace ${targets[0].namespace}.`
+              ? shown.map(describe).join(', ')
+              : shown[0]?.namespace
+                ? `In namespace ${shown[0].namespace}.`
                 : 'Cluster-scoped object.'}{' '}
             This cannot be undone.
           </DialogDescription>
         </DialogHeader>
-        {production && !readOnly && (
-          <label className="grid gap-1.5 text-sm">
+        {!blocked && excluded.length > 0 && (
+          <p role="note" className="text-sm text-status-warn">
+            Read-only, not deleted: {excluded.map(describe).join(', ')}
+          </p>
+        )}
+        {confirmations.map(({ cluster, phrase }) => (
+          <label key={cluster} className="grid gap-1.5 text-sm">
             <span>
-              This is a production cluster. Type <code className="rounded bg-muted px-1 font-mono">{phrase}</code> to
-              confirm.
+              {multiCluster ? `${nameOf(cluster)} is` : 'This is'} a production cluster. Type{' '}
+              <code className="rounded bg-muted px-1 font-mono">{phrase}</code> to confirm.
             </span>
             <Input
-              aria-label={`Type ${phrase} to confirm`}
+              aria-label={`Type ${phrase} to confirm${multiCluster ? ` on ${nameOf(cluster)}` : ''}`}
               autoComplete="off"
               spellCheck={false}
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
+              value={typed[cluster] ?? ''}
+              onChange={(e) => setTyped((t) => ({ ...t, [cluster]: e.target.value }))}
             />
           </label>
-        )}
+        ))}
         {failures.length > 0 && (
           <ul role="alert" className="grid gap-1 text-sm text-status-error">
             {failures.map((f) => (
@@ -128,8 +181,8 @@ export function ConfirmDeleteDialog({ open, targets, production, readOnly, onOpe
           </Button>
           <GuardedButton
             variant="destructive"
-            readOnly={readOnly}
-            disabled={!confirmed || busy || remaining.length === 0}
+            readOnly={blocked}
+            disabled={!confirmed || busy || pending.length === 0}
             onClick={() => void run()}
           >
             {label}
