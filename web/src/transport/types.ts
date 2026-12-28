@@ -293,6 +293,24 @@ export interface Settings {
   metricsPollSeconds: number
   /** Read-only: why config.yaml was not loaded and defaults are in use. */
   configError?: string
+  /** Read-only: what was odd about config.yaml; empty after a save. */
+  configWarnings?: string[]
+}
+
+/** Desktop-only: where the local logs are and whether Spar crashed. */
+export interface DiagnosticsInfo {
+  logDir: string
+  /** time is RFC 3339, UTC. */
+  lastCrash?: { path: string; time: string; seen: boolean }
+}
+
+/** The latest release on GitHub. `latest` is empty when none is visible. */
+export interface UpdateInfo {
+  current: string
+  latest: string
+  newer: boolean
+  url: string
+  publishedAt: string
 }
 
 /** core.DebugInfo */

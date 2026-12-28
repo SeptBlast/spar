@@ -1,12 +1,15 @@
 // Package config loads and saves Spar's user configuration (~/.spar/config.yaml).
+//
+// The file carries a schema version (see Version): older files are migrated on
+// Load, and a file from a newer Spar is read but never rewritten. Save
+// regenerates the file, so comments are lost. Unknown top-level keys are kept;
+// unknown keys inside a cluster entry are dropped. Load warns about both.
 package config
 
 import (
 	"errors"
 	"os"
 	"path/filepath"
-
-	"sigs.k8s.io/yaml"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 )
@@ -37,6 +40,8 @@ func (t ClusterTags) Unbound() ClusterTags {
 
 // Config is the on-disk user configuration.
 type Config struct {
+	// Version is the schema version; Save always writes the current one.
+	Version     int                    `json:"version"`
 	Kubeconfigs []string               `json:"kubeconfigs"`
 	Clusters    map[string]ClusterTags `json:"clusters"`
 	// Hotbar is the pinned cluster IDs in display order. Entries for
@@ -52,6 +57,12 @@ type Config struct {
 
 	// dir is where Load read the config from; see Persist.
 	dir string
+	// newer is the file's version when this build does not support it.
+	newer int
+	// warnings is what Load found odd about the file.
+	warnings []string
+	// unknown holds the top-level keys Spar does not know, for Save.
+	unknown map[string]any
 }
 
 // Clone returns a copy that shares no slices or maps with c.
@@ -93,21 +104,26 @@ func Dir() (string, error) {
 func Load(dir string) (*Config, error) {
 	b, err := os.ReadFile(filepath.Join(dir, fileName))
 	if errors.Is(err, os.ErrNotExist) {
-		return &Config{dir: dir}, nil
+		return &Config{Version: Version, dir: dir}, nil
 	}
 	if err != nil {
 		return nil, apierr.New(apierr.Internal, "read config: %v", err)
 	}
 	c := &Config{dir: dir}
-	if err := yaml.Unmarshal(b, c); err != nil {
-		return nil, apierr.New(apierr.Invalid, "malformed config: %v", err)
+	if err := c.decode(b); err != nil {
+		return nil, err
 	}
 	return c, nil
 }
 
-// Save writes config.yaml into dir atomically with mode 0600.
+// Save writes config.yaml into dir atomically with mode 0600. It refuses when
+// the loaded file came from a newer Spar (see Writable); every write of
+// config.yaml goes through here.
 func (c *Config) Save(dir string) error {
-	b, err := yaml.Marshal(c)
+	if err := c.Writable(); err != nil {
+		return err
+	}
+	b, err := c.encode()
 	if err != nil {
 		return apierr.New(apierr.Internal, "encode config: %v", err)
 	}

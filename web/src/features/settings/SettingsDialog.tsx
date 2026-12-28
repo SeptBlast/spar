@@ -14,6 +14,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FONT_SCALE_MAX, FONT_SCALE_MIN, THEMES, useTheme } from '@/features/theme/theme'
 import { useClusterListPrefs, type ClusterSort } from '@/features/catalog/listPrefs'
+import { DiagnosticsSettings } from '@/features/diagnostics/DiagnosticsSettings'
+import { UpdateSettings } from '@/features/updates/UpdateSettings'
 import { isCancelled, toSparError } from '@/transport/transport'
 import type { ClusterTags, Settings } from '@/transport/types'
 import { useAppSettings } from './appSettings'
@@ -159,8 +161,8 @@ export function SettingsDialog({
     }
     // Saved: refreshing the views is best effort and must not read as a failed save.
     setError(null)
-    // The save rewrote config.yaml, so a load error no longer holds.
-    useAppSettings.getState().apply({ ...next, configError: undefined })
+    // The save rewrote config.yaml, so a load error or warnings no longer hold.
+    useAppSettings.getState().apply({ ...next, configError: undefined, configWarnings: undefined })
     clusters.setState({ hotbar: next.hotbar })
     await clusters.getState().refresh().catch(() => {})
     setFiles((await t.call('ListKubeconfigFiles').catch(() => [] as string[])) ?? [])
@@ -192,6 +194,18 @@ export function SettingsDialog({
             <TabsContent value="general">
               <Section>
                 {settings.configError && <ConfigErrorNotice message={settings.configError} className="rounded border" />}
+                {!!settings.configWarnings?.length && (
+                  <div className="grid gap-1 rounded border bg-status-warn/10 p-2">
+                    <span className="font-medium">config.yaml warnings</span>
+                    <ul aria-label="config.yaml warnings" className="list-disc pl-4">
+                      {settings.configWarnings.map((w, i) => (
+                        <li key={i} className="break-all">
+                          {w}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <fieldset className="grid gap-1">
                   <legend className="mb-1 font-medium">Theme</legend>
                   <div className="flex gap-3">
@@ -285,6 +299,8 @@ export function SettingsDialog({
                   value={settings.metricsPollSeconds}
                   onChange={(v) => patch({ metricsPollSeconds: v })}
                 />
+                <UpdateSettings />
+                <DiagnosticsSettings onError={setError} />
               </Section>
             </TabsContent>
 

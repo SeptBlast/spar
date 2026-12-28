@@ -11,7 +11,9 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 
+	"github.com/SeptBlast/spar/internal/applog"
 	"github.com/SeptBlast/spar/internal/buildinfo"
+	"github.com/SeptBlast/spar/internal/config"
 	"github.com/SeptBlast/spar/internal/shellenv"
 	wailsapp "github.com/SeptBlast/spar/internal/transport/wails"
 	"github.com/SeptBlast/spar/web"
@@ -20,8 +22,10 @@ import (
 func main() {
 	// Before anything reads the environment: an app opened from Finder has a
 	// minimal PATH and would not find kubeconfig credential plugins.
-	if err := shellenv.Apply(context.Background()); err != nil {
-		slog.Warn("spar: login shell environment unavailable", "err", err)
+	envErr := shellenv.Apply(context.Background())
+	closeLog := setupLog()
+	if envErr != nil {
+		slog.Warn("spar: login shell environment unavailable", "err", envErr)
 	}
 	app := wailsapp.New(wailsapp.CoreBootstrap)
 	// The asset server is served in-process by the webview's custom scheme
@@ -52,6 +56,24 @@ func main() {
 	})
 	if err != nil {
 		slog.Error("spar: run", "err", err)
+		closeLog()
 		os.Exit(1)
 	}
+	closeLog()
+}
+
+// setupLog starts the local log and crash capture under the config directory.
+// Spar runs without them: a failure is reported on stderr.
+func setupLog() func() {
+	dir, err := config.Dir()
+	if err != nil {
+		slog.Warn("spar: local log unavailable", "err", err)
+		return func() {}
+	}
+	closeLog, err := applog.Setup(dir)
+	if err != nil {
+		slog.Warn("spar: local log or crash capture unavailable", "err", err)
+	}
+	slog.Info("spar: starting", "version", buildinfo.Version)
+	return closeLog
 }

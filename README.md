@@ -18,6 +18,12 @@ brew install --cask septblast/tap/spar
 
 Or download `Spar-<version>-universal.dmg` from [Releases](https://github.com/SeptBlast/spar/releases). Every release is signed with a Developer ID and notarized by Apple, and lists its SHA-256 in `SHA256SUMS`. Update with `brew upgrade --cask spar`.
 
+## Documentation
+
+- [User guide](docs/user-guide.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Security model](docs/security-model.md)
+
 ## Why Spar
 
 | | Lens | k9s | **Spar** |

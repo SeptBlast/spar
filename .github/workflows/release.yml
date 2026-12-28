@@ -134,6 +134,20 @@ jobs:
           path: dist/
           retention-days: 7
 
+      # Keyless signature of SHA256SUMS: verify with
+      #   cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+      #     --certificate-identity-regexp '^https://github.com/<owner>/spar/\.github/workflows/release\.yml@' \
+      #     --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+      # The transparency log is public, so this runs only for a public repository.
+      - name: Install cosign
+        if: github.event_name == 'push' && !github.event.repository.private
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        with:
+          cosign-release: v3.1.7
+      - name: Sign checksums
+        if: github.event_name == 'push' && !github.event.repository.private
+        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+
       # Attestations need a public repository (or GitHub Enterprise Cloud).
       - name: Build provenance
         if: github.event_name == 'push' && !github.event.repository.private
@@ -150,8 +164,9 @@ jobs:
         run: |
           flags=(--verify-tag --title "Spar $VERSION" --generate-notes)
           [[ "$PRERELEASE" == true ]] && flags+=(--prerelease)
-          gh release create "v$VERSION" "${flags[@]}" \
-            dist/Spar-"$VERSION"-universal.dmg dist/SHA256SUMS dist/spar-"$VERSION".spdx.json dist/THIRD_PARTY_NOTICES.txt
+          assets=(dist/Spar-"$VERSION"-universal.dmg dist/SHA256SUMS dist/spar-"$VERSION".spdx.json dist/THIRD_PARTY_NOTICES.txt)
+          [[ -f dist/SHA256SUMS.sigstore.json ]] && assets+=(dist/SHA256SUMS.sigstore.json)
+          gh release create "v$VERSION" "${flags[@]}" "${assets[@]}"
 
       - name: Remove signing material
         if: always()

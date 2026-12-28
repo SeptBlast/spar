@@ -1,5 +1,5 @@
 import { toSparError, SparError, type Transport } from './transport'
-import type { ApiMethods, SparEvent } from './types'
+import type { ApiMethods, DiagnosticsInfo, SparEvent, UpdateInfo } from './types'
 
 /** The Wails v2 event channel every backend event is pushed on. */
 export const EVENT_CHANNEL = 'spar:event'
@@ -40,6 +40,18 @@ export function createWailsTransport(win: WailsWindow = globalThis as unknown as
     },
     saveTextFile(name, content) {
       return invoke('SaveTextFile', [name, content]) as Promise<boolean>
+    },
+    diagnosticsInfo() {
+      return invoke('DiagnosticsInfo', []) as Promise<DiagnosticsInfo>
+    },
+    openLogsFolder() {
+      return invoke('OpenLogsFolder', []) as Promise<void>
+    },
+    acknowledgeCrash() {
+      return invoke('AcknowledgeCrash', []) as Promise<void>
+    },
+    checkForUpdates() {
+      return invoke('CheckForUpdates', []) as Promise<UpdateInfo>
     },
     onEvent(h) {
       const on = win.runtime?.EventsOn

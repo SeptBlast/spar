@@ -35,7 +35,8 @@ type Options struct {
 // $SPAR_HOME) and starts the kubeconfig watcher. The returned func shuts
 // everything down and is safe to call more than once. A config.yaml that does
 // not parse is copied aside and defaults are used; a "config-error" event and
-// Settings.ConfigError say so.
+// Settings.ConfigError say so. Lesser problems are logged and reported in
+// Settings.ConfigWarnings.
 func Bootstrap(ctx context.Context, emit event.Emitter, opts Options) (*Core, func(), error) {
 	// Must precede any client construction: client-go reads it once. The
 	// informer cache still syncs with LIST unless cache.Options.WatchList
@@ -55,6 +56,9 @@ func Bootstrap(ctx context.Context, emit event.Emitter, opts Options) (*Core, fu
 	cfg, configError, err := loadConfig(dir)
 	if err != nil {
 		return nil, nil, apierr.As(err)
+	}
+	for _, w := range cfg.Warnings() {
+		slog.Warn("core: config.yaml", "warning", w)
 	}
 	logger, err := audit.NewFileLogger(filepath.Join(dir, "audit.jsonl"))
 	if err != nil {

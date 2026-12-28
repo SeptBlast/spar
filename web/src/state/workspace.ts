@@ -1,6 +1,7 @@
 import { useClusterListPrefs, type ClusterSort } from '@/features/catalog/listPrefs'
 import type { DockSnapshot, DockStore } from '@/features/dock/dockStore'
 import { THEMES, useTheme, type Theme } from '@/features/theme/theme'
+import { useUpdates } from '@/features/updates/updateStore'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, MAX_PANES, newPane, usePanes, type Pane, type PanesState } from './panes'
 
 export const WORKSPACE_KEY = 'spar.workspace.v1'
@@ -30,6 +31,11 @@ export interface Workspace {
   /** Cluster list preferences (absent in older saves). */
   clusterSort?: ClusterSort
   hideUnreachable?: boolean
+  /** Update check opt-in and its bookkeeping (absent in older saves: off). */
+  checkForUpdates?: boolean
+  /** When the last check started, in epoch milliseconds. */
+  lastCheckedAt?: number
+  dismissedVersion?: string
 }
 
 export function snapshotWorkspace(dock: DockStore): Workspace {
@@ -49,6 +55,9 @@ export function snapshotWorkspace(dock: DockStore): Workspace {
     fontScale: useTheme.getState().fontScale,
     clusterSort: useClusterListPrefs.getState().sort,
     hideUnreachable: useClusterListPrefs.getState().hideUnreachable,
+    checkForUpdates: useUpdates.getState().checkForUpdates,
+    lastCheckedAt: useUpdates.getState().lastCheckedAt,
+    dismissedVersion: useUpdates.getState().dismissedVersion,
   }
 }
 
@@ -147,6 +156,9 @@ export function loadWorkspace(storage: Storage): Workspace | null {
     fontScale: isFiniteNum(raw.fontScale) ? raw.fontScale : 1,
     clusterSort: raw.clusterSort === 'name' ? 'name' : 'source',
     hideUnreachable: raw.hideUnreachable === true,
+    checkForUpdates: raw.checkForUpdates === true,
+    lastCheckedAt: isFiniteNum(raw.lastCheckedAt) ? raw.lastCheckedAt : undefined,
+    dismissedVersion: typeof raw.dismissedVersion === 'string' ? raw.dismissedVersion : undefined,
   }
 }
 
@@ -179,6 +191,11 @@ export function restoreWorkspace(ws: Workspace, dock: DockStore) {
   useTheme.getState().setFontScale(ws.fontScale ?? 1)
   useClusterListPrefs.getState().setSort(ws.clusterSort ?? 'source')
   useClusterListPrefs.getState().setHideUnreachable(ws.hideUnreachable ?? false)
+  useUpdates.setState({
+    checkForUpdates: ws.checkForUpdates ?? false,
+    lastCheckedAt: ws.lastCheckedAt,
+    dismissedVersion: ws.dismissedVersion,
+  })
 }
 
 /**
@@ -204,6 +221,7 @@ export function startWorkspacePersistence(dock: DockStore, storage: Storage = lo
     dock.subscribe(schedule),
     useTheme.subscribe(schedule),
     useClusterListPrefs.subscribe(schedule),
+    useUpdates.subscribe(schedule),
   ]
   const flush = () => {
     if (timer !== undefined) save()

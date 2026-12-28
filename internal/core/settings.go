@@ -47,6 +47,9 @@ type Settings struct {
 	// ConfigError is read-only: set when config.yaml could not be parsed and
 	// defaults are in use.
 	ConfigError string `json:"configError,omitempty"`
+	// ConfigWarnings is read-only: what was odd about config.yaml when it was
+	// loaded (a newer version, migrations applied, unknown keys).
+	ConfigWarnings []string `json:"configWarnings,omitempty"`
 }
 
 func orDefault(v, d int) int {
@@ -76,6 +79,7 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 	}
 	return Settings{
 		ConfigError:          configError,
+		ConfigWarnings:       cfg.Warnings(),
 		KubeconfigSources:    nonNil(cfg.Kubeconfigs),
 		DefaultSources:       nonNil(cluster.DefaultSources()),
 		Clusters:             clusters,
@@ -119,8 +123,13 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	}
 
 	prev := c.clusters.Config()
+	// Save would refuse too; do not ask the user to confirm first.
+	if err := prev.Writable(); err != nil {
+		return err
+	}
 	next := prev.Clone()
-	next.Kubeconfigs = sources
+	next.DiscardWarnings()
+	next.Kubeconfigs = asWritten(sources, prev.Kubeconfigs)
 	next.Clusters = s.Clusters
 	next.Hotbar = dedupe(s.Hotbar)
 	next.InformerGraceSeconds = s.InformerGraceSeconds
@@ -139,8 +148,8 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	c.configError.Store(nil)
 
 	c.cache.SetGrace(time.Duration(s.InformerGraceSeconds) * time.Second)
-	if !slices.Equal(prev.Kubeconfigs, sources) {
-		c.clusters.SetSources(EffectiveSources(sources))
+	if !slices.Equal(prev.Kubeconfigs, next.Kubeconfigs) {
+		c.clusters.SetSources(EffectiveSources(next.Kubeconfigs))
 	}
 	// Tags may have changed: refresh every cluster in the UI.
 	for _, info := range c.clusters.List() {
@@ -216,15 +225,49 @@ func (d settingsChanges) confirmation() string {
 	return strings.Join(parts, "\n\n")
 }
 
-// EffectiveSources is sources, or the defaults when none are configured.
+// EffectiveSources is sources with a leading "~" expanded, or the defaults
+// when none are configured. config.yaml keeps the text as written; environment
+// variables are not expanded.
 func EffectiveSources(sources []string) []string {
 	if len(sources) == 0 {
 		return cluster.DefaultSources()
 	}
-	return sources
+	out := make([]string, len(sources))
+	for i, s := range sources {
+		out[i] = expandHome(s)
+	}
+	return out
 }
 
-// validSources trims, expands a leading "~/" and requires absolute paths.
+// expandHome replaces a leading "~" or "~/" with the user's home directory.
+// s is returned unchanged if it has neither or the home directory is unknown.
+func expandHome(s string) string {
+	rest, ok := strings.CutPrefix(s, "~")
+	if !ok || rest != "" && rest[0] != '/' {
+		return s
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return s
+	}
+	return filepath.Join(home, rest)
+}
+
+// asWritten replaces each of the validated sources that prev already names
+// with prev's spelling, so saving does not rewrite an unchanged entry.
+func asWritten(sources, prev []string) []string {
+	out := slices.Clone(sources)
+	for i, s := range out {
+		if j := slices.IndexFunc(prev, func(p string) bool {
+			return filepath.Clean(expandHome(strings.TrimSpace(p))) == s
+		}); j >= 0 {
+			out[i] = prev[j]
+		}
+	}
+	return out
+}
+
+// validSources trims, expands a leading "~" and requires absolute paths.
 func validSources(in []string) ([]string, error) {
 	out := []string{}
 	for _, s := range in {
@@ -232,13 +275,7 @@ func validSources(in []string) ([]string, error) {
 		if s == "" {
 			return nil, apierr.New(apierr.Invalid, "kubeconfig source must not be empty")
 		}
-		if rest, ok := strings.CutPrefix(s, "~/"); ok {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return nil, apierr.New(apierr.Internal, "resolve home directory: %v", err)
-			}
-			s = filepath.Join(home, rest)
-		}
+		s = expandHome(s)
 		if !filepath.IsAbs(s) {
 			return nil, apierr.New(apierr.Invalid, "kubeconfig source %q must be an absolute path", s)
 		}
@@ -306,7 +343,13 @@ func (c *Core) WriteKubeconfig(_ context.Context, path, content string) error {
 
 // RenameContext renames a context in a configured kubeconfig file.
 func (c *Core) RenameContext(_ context.Context, path, oldName, newName string) error {
-	return c.kubeconfigWrite(path, "rename:"+oldName+"->"+newName, func() error { return c.clusters.RenameContext(path, oldName, newName) })
+	return c.kubeconfigWrite(path, "rename:"+oldName+"->"+newName, func() error {
+		// The context's tags move with it and could not be saved.
+		if err := c.clusters.Config().Writable(); err != nil {
+			return err
+		}
+		return c.clusters.RenameContext(path, oldName, newName)
+	})
 }
 
 // DeleteContext removes a context from a configured kubeconfig file.

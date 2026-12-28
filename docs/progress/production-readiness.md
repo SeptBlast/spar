@@ -50,16 +50,16 @@ Known limits: closing the window with unsaved YAML edits does not ask; the Resta
 
 ## Phase B: production engineering (macOS)
 
-| Area | Plan |
+| Area | Status |
 |---|---|
-| Release | Tag-triggered workflow: `wails build -platform darwin/universal`, codesign with hardened runtime and entitlements, notarize and staple, SBOM (syft), checksums signed with cosign, GitHub Release. Needs an Apple Developer ID. |
-| Versioning | Semver tags; version injected with `-ldflags` and `wails.json` `info.productVersion`; shown in About, `Debug()` and audit entries; CHANGELOG. |
-| Diagnostics | Rotating local log in `~/.spar/logs` (0600), "Open logs folder" action, local crash dump. No telemetry. |
-| Config | `version:` key with migrations; warn on unknown keys. |
-| CI security | govulncheck, `npm audit --omit=dev --audit-level=high`, CodeQL (Go, JS), Dependabot (gomod, npm, actions), actions pinned by SHA, `npm run lint` (oxlint). |
-| Updates | Opt-in update check against signed release metadata; full auto-update in Phase 6. |
-| Legal | Decide spec Q4 (licence, name check); LICENSE, generated third-party NOTICE, SECURITY.md. |
-| Docs | User guide, troubleshooting, security model and trust boundaries. |
+| Release | done (PR #16): `release.yml` builds the universal app, signs it with the Developer ID and hardened runtime, notarizes and staples, publishes the DMG, `SHA256SUMS`, SPDX SBOM and notices, and bumps the cask. Phase B adds a keyless cosign signature of `SHA256SUMS` (`SHA256SUMS.sigstore.json`); it and build provenance run only while the repository is public. |
+| Versioning | done (PR #16): semver tags, version via `-ldflags` (also `buildinfo.Repo` for the update check), About, Debug, audit entries, CHANGELOG. |
+| Diagnostics | done: `internal/applog` writes JSON `~/.spar/logs/spar.log` (0700/0600, 10 MiB × 5, secret redaction, klog routed in) and `crash-*.log` via `debug.SetCrashOutput` (newest 10). The app shows a banner after a crash, and Settings > General has Open logs folder. No telemetry. |
+| Config | done: `version: 1` with a migration registry on the raw YAML map; a newer file is never rewritten and settings changes are refused; unknown keys warn with suggestions (shown in Settings); `~/` in `kubeconfigs:` works when hand-written. |
+| CI security | done: `security.yml` runs govulncheck and `npm audit --omit=dev --audit-level=high` on PRs, main and weekly, plus CodeQL (Go, JS/TS, security-extended) when the repository is public. Dependabot, SHA pinning, oxlint and codespell come from the owner's CI work. |
+| Updates | done: opt-in (off by default) GitHub latest-release check at launch and daily, at most hourly, with a per-version dismissible notice. It makes one GET with no auth or cookies, and opens only `https://github.com/` links. Auto-update stays in Phase 6. |
+| Legal | done (PR #16): Apache-2.0, NOTICE, third-party notices with a licence allowlist, SECURITY.md. |
+| Docs | done: `docs/user-guide.md`, `docs/troubleshooting.md`, `docs/security-model.md`, linked from the README. |
 
 ## Phase C: product scope (spec phases 2-6)
 

@@ -1,0 +1,288 @@
+# Spar user guide
+
+Spar is a Kubernetes IDE for macOS. It uses your kubeconfig files and your own credentials, so what you can do in Spar is what your Kubernetes RBAC allows.
+
+See also: [Troubleshooting](troubleshooting.md) and [Security model](security-model.md).
+
+## Install
+
+Spar needs macOS 13 (Ventura) or later, on Apple silicon or Intel.
+
+With Homebrew:
+
+```sh
+brew install --cask septblast/tap/spar
+```
+
+Update with `brew upgrade --cask spar`.
+
+Without Homebrew, download `Spar-<version>-universal.dmg` from [Releases](https://github.com/SeptBlast/spar/releases), open it and drag Spar to Applications. Releases are signed with a Developer ID and notarized by Apple. Each release lists the DMG's SHA-256 in `SHA256SUMS`:
+
+```sh
+shasum -a 256 Spar-<version>-universal.dmg
+```
+
+## First run
+
+### Where clusters come from
+
+Spar lists every context of its kubeconfig sources. With no sources configured, it uses the files in `$KUBECONFIG`, or `~/.kube/config` if that is unset. You can add files or folders in **Settings > Kubeconfig sources**. A folder loads every regular file in it, except hidden files and backups (`*.bak`, `*.bak.*`).
+
+If two sources have a context with the same name, the later one is listed as `name@file`.
+
+Spar watches the sources and reloads the list when files change.
+
+### Nothing connects until you ask
+
+Opening Spar does not contact any cluster. A cluster connects when you:
+
+- click or expand it in the catalog tree,
+- click it in the hotbar or press ⌥⌘1 to ⌥⌘9,
+- press **Connect**, or choose **Connect** in its right-click menu.
+
+After a restart, your panes come back with a **Connect** button. See [ADR 0008](adr/0008-no-implicit-cluster-contact.md).
+
+The connection attempt has a 5 second limit.
+
+### Credential plugins (aws, kubelogin, gke-gcloud-auth-plugin)
+
+An app opened from Finder or the Dock gets a very short `PATH`. At startup Spar therefore runs your login shell (`$SHELL`, or `/bin/zsh`) once, as an interactive login shell, and takes its `PATH`. It also takes these variables if Spar does not already have them: `KUBECONFIG`, `AWS_PROFILE`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_CONFIG`, `AZURE_CONFIG_DIR`. It adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `~/bin` if they exist. This step is skipped when Spar was evidently started from a terminal.
+
+Plugins run without a terminal. A plugin that needs you to type something cannot prompt you; sign in from a terminal first (for example `aws sso login`), then connect.
+
+## Catalog and hotbar
+
+The catalog on the left lists clusters grouped by kubeconfig source. Connected clusters move to a **Connected** group. A box at the top filters by name or provider.
+
+Each cluster shows a colour, a provider mark (EKS, GKE, AKS and others), its state, and its production and read-only marks. The states are Connecting, Ready, Degraded, Unreachable, Auth expired and Disconnected.
+
+- **Click** a cluster to connect and show it.
+- **⌘-click** a cluster to connect it without changing what the panes show, or to disconnect it if it is connected. Several clusters can be connected at once.
+- **Right-click** for Connect or Disconnect, Open in new pane, Pin to hotbar, Production, Read-only, Copy context name, Copy server URL and Edit kubeconfig.
+
+With the keyboard, on a focused row: arrows move and expand, Enter or Space opens, **R** refreshes resource types, **P** pins or unpins, **D** disconnects.
+
+The **hotbar** above the tree holds pinned clusters. Drag to reorder, or focus a slot and press Alt+← or Alt+→. The first nine slots answer to ⌥⌘1 to ⌥⌘9.
+
+Sort order and **Hide unreachable clusters** are in **Settings > General**.
+
+## Navigation
+
+Expanding a connected cluster shows its navigation tree, built from what the API server serves: Overview, Applications (workloads grouped by their `part-of` or `name` labels), Nodes, Workloads, Config, Network (including Gateway API), Storage, Device Resources (DRA), Namespaces, Events, Access Control and Custom Resources. Entries the cluster does not serve are hidden.
+
+Links in tables and details (for example Controlled By, Node, Namespace) open the target in the same pane. Go back and forward with ⌘[ and ⌘].
+
+**⌘K** opens the command palette: switch cluster, go to a resource type, jump to an object in the current table, act on the selected object, and change view settings.
+
+## Tables and filters
+
+Tables update live.
+
+- **Namespaces:** pick one or more, or All namespaces.
+- **Label selector:** for example `app=web,tier!=db`. Applied on Enter or when you leave the field.
+- **Search:** filters the listed rows as you type. Press `/` to focus it.
+- **Columns:** show or hide columns with the **Columns** button. Click a header to sort. Drag a column edge to resize it; double-click the edge to fit.
+- **Selection:** click a row to show it in the detail panel. Tick checkboxes and press **Delete selected** to delete several objects.
+
+The Pods table shows a circle per container, and CPU and memory from metrics-server if the cluster has it.
+
+## Detail panel
+
+Selecting an object opens the detail panel with three tabs: **Overview**, **YAML** and **Events**. The action bar has Logs and Shell (pods), Edit, Delete, Copy name and Copy kubectl command.
+
+**Delete** asks for confirmation. On a production cluster you must type the object's name (or `delete <count>` for several objects). Delete is refused on a read-only cluster.
+
+## Editing YAML
+
+Open the **YAML** tab, edit, and press **Save**. Spar replaces the object using the `resourceVersion` you loaded.
+
+- If the object changes on the server while you have no edits, the editor reloads it.
+- If it changes while you have edits, you see **Changed on server**. **Discard mine** loads the new version.
+- If Save hits a conflict, a diff shows your text on the left and the server's on the right. Choose **Re-apply mine on latest**, **Discard mine** or **Cancel**.
+- Leaving an edited YAML tab, or selecting another object, asks first. **Closing the window does not ask.**
+- Scaling to zero replicas on a production cluster asks in a macOS dialog.
+
+Secrets load with values shown as `***` and cannot be edited until you press **Reveal** and confirm. Revealing is written to the audit log.
+
+## Logs
+
+Press **L** on a pod, or use **Logs** in the detail panel. Logs open as a tab in the dock at the bottom (⌘J shows and hides the dock).
+
+- **Container:** main, init and sidecar containers.
+- **Tail:** 100, 1000 (default), 10000 lines, or All.
+- **Since:** any time, last 5 minutes, last hour, last 24 hours.
+- **Follow**, **Previous** (the previous instance of the container), **Timestamps**, **Wrap**.
+- **Search**, with optional **Regex**, showing only matching lines or highlighting them.
+- **Download** saves the lines the tab currently holds through a macOS save dialog. The file is readable only by you.
+
+A tab keeps at most the log buffer size (100,000 lines by default); older lines drop off. Lines longer than 64 KiB are truncated. Scrolling up pauses Follow; **Jump to latest** resumes it.
+
+## Shell
+
+Press **S** on a pod, or use **Shell** in the detail panel. Spar runs `/bin/bash`, and `/bin/sh` if bash is missing, in a dock tab. Links printed by the pod open only after you confirm, and only `http` and `https`.
+
+Shell is refused on read-only clusters, and marking a cluster read-only closes its open shells. ⌘W does not close a live shell tab; use its close button. After a restart, dock tabs come back disconnected with a **Reconnect** button. Spar allows 64 log and shell sessions at once.
+
+## Split panes, compare and diff
+
+- **Split:** ⌘\ side by side, ⌘⇧\ stacked, up to four panes. ⌘1 to ⌘4 focus a pane, ⌘W closes it. Each pane has its own cluster, resource and filters.
+- **Compare a type across clusters:** connect at least two clusters, then run **Compare <Kind> across clusters…** from ⌘K. If the columns match you get one merged table with a Cluster column; otherwise you get linked panes side by side.
+- **Diff one object:** select it, run **Compare with…** from ⌘K, and pick the other cluster (and namespace or name if they differ). Status and server-managed metadata are left out, and Secrets are compared masked.
+
+## GPU views
+
+- The Nodes table shows the accelerator family and product, and chips to show all nodes, GPU nodes, or one family.
+- A cluster's **Overview** has GPU totals (allocatable, requested, free) and an inventory by family and product, with a separate table for MIG slices.
+- Node details show the node's accelerator and resource use.
+- Hotbar tooltips show GPU totals from the last time you viewed that cluster's Overview or summary.
+
+Spar recognises the NVIDIA (including MIG), AMD, Intel, Habana Gaudi, Google TPU and AWS Neuron resource names. Family and product come from node labels, such as those set by GPU Feature Discovery.
+
+## Settings
+
+Open with **⌘,**. Theme, text size and cluster list options apply at once and are saved with the window layout. Everything else applies when you press **Save**, with no restart.
+
+| Tab | What it has |
+|---|---|
+| General | Theme (System, Light, Dark), text size, cluster list sort and hiding, informer grace, log buffer, metrics poll, logs folder |
+| Kubeconfig sources | One absolute file or folder per line. `~/` is expanded. Empty means the defaults |
+| Clusters | Production, Read-only and colour for each cluster |
+| Hotbar | Order and unpin |
+| Kubeconfig files | Edit a kubeconfig; rename, delete or set the namespace of a context |
+
+### Cluster tags
+
+- **Production:** red accent, typed confirmation before delete, and a dialog before scaling to zero.
+- **Read-only:** Spar refuses Apply, Delete and Shell for the cluster.
+- **Colour:** any CSS colour, instead of the automatic one.
+
+Tags are a safety net in Spar only. They do not change what your credentials can do with other tools. Removing a tag asks for confirmation in a macOS dialog.
+
+A tag belongs to one context in one file. A context with the same name in another file does not inherit it.
+
+### Kubeconfig editor
+
+Spar only reads and writes files under your configured sources. Saving checks that the file is a valid kubeconfig with at least one context, keeps the previous version as `<name>.bak.<UTC time>` (the newest five), and writes the file with mode `0600`.
+
+Spar asks in a macOS dialog before a save that adds or changes a credential plugin, or that would drop or move cluster protection. When you rename a tagged context, its tags and hotbar slot follow it. Deleting a context keeps its cluster and user entries.
+
+### Intervals
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| Informer grace (seconds) | 60 | 10 to 3600 | How long a watch keeps running after nothing shows it |
+| Log buffer (lines) | 100,000 | 1,000 to 1,000,000 | Lines a log tab keeps; applies to tabs opened afterwards |
+| Metrics poll (seconds) | 30 | 5 to 600 | How often the Pods table asks metrics-server |
+
+## Keyboard shortcuts
+
+Single-key shortcuts are ignored while you type in a field, the YAML editor or a terminal, and while a dialog is open.
+
+| Keys | Action |
+|---|---|
+| ⌘K | Command palette |
+| ⌘, | Settings |
+| ⌘J | Show or hide the dock |
+| ⌘⇧D | Debug panel (informers, subscriptions, sessions, version) |
+| ⌘= (or ⌘+), ⌘-, ⌘0 | Text larger, smaller, reset |
+| ⌥⌘1 to ⌥⌘9 | Hotbar slot |
+| Alt+← / Alt+→ | Reorder the focused hotbar slot |
+| ⌘\ / ⌘⇧\ | Split pane right / down |
+| ⌘1 to ⌘4 | Focus pane |
+| ⌘W | Close pane (or the dock tab when the dock has focus) |
+| ⌘[ / ⌘] | Back / forward in the pane |
+| J / K | Next / previous row |
+| Enter | Open details |
+| Esc | Close details |
+| / | Focus search |
+| E | Edit YAML |
+| L | Logs |
+| S | Shell |
+| ⌃D | Delete (asks first) |
+
+## Audit log
+
+Spar records changes and sensitive actions in `~/.spar/audit.jsonl`, one JSON object per line, mode `0600`. The file rotates at 10 MiB; `audit.jsonl.1` to `.5` are kept.
+
+Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`. Failed and refused attempts are recorded too.
+
+Fields: `ts` (UTC), `user` (your macOS user name), `cluster`, `verb`, `group`, `version`, `resource`, `namespace`, `name`, `container`, `command`, `detail`, `result` (`ok` or `error`), `error`, `appVersion`. Empty `container`, `command`, `detail`, `error` and `appVersion` are omitted.
+
+The log does not contain object contents, Secret values, log lines or what you type in a shell. It is a local record, not tamper-proof. If writing it fails, the action still runs.
+
+```sh
+jq -c 'select(.verb=="delete")' ~/.spar/audit.jsonl
+```
+
+## Logs folder and crash reports
+
+Spar keeps its own diagnostic log and local crash reports in `~/.spar/logs`. Open it with **Settings > General > Open logs folder**. Nothing is sent anywhere. These are Spar's logs, not your pods' logs.
+
+- `spar.log`: JSON lines. It rotates at 10 MiB; `spar.log.1` to `.5` are kept. Set `SPAR_LOG_LEVEL=debug` in Spar's environment for more detail.
+- `crash-<UTC time>.log`: the Go runtime's report of a crash, with stack traces. The newest 10 are kept. An empty one is normal while Spar is running.
+
+## Update check
+
+Spar can check GitHub for a newer release. The check is opt-in: unless you turn on **Settings > General > Check for updates**, or press **Check now** there, Spar does not contact GitHub. When it is on, Spar checks at launch and once a day, never more than once an hour. It only tells you that a newer version exists; you install it with Homebrew or from the DMG. See [Security model](security-model.md#update-check).
+
+## config.yaml reference
+
+Spar reads `~/.spar/config.yaml` at startup. Set `SPAR_HOME` to use another directory. You do not need to edit it: Settings writes it. If you do edit it by hand, quit Spar first, because it does not watch the file and overwrites it on the next save (comments are not kept).
+
+```yaml
+version: 1
+kubeconfigs:
+  - /Users/me/.kube/config
+  - /Users/me/.kube/configs/
+clusters:
+  prod-eu:
+    production: true
+    readOnly: false
+    color: "#0f766e"
+    file: /Users/me/.kube/config
+    context: prod-eu
+hotbar:
+  - prod-eu
+informerGraceSeconds: 60
+logBufferLines: 100000
+metricsPollSeconds: 30
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `version` | number | Format version of the file, currently 1. Spar maintains it |
+| `kubeconfigs` | list of paths | Files or folders: absolute paths, or starting with `~/`. Variables such as `$HOME` are not expanded. Empty: `$KUBECONFIG`, else `~/.kube/config` |
+| `clusters` | map | Tags, keyed by cluster ID: the context name, or `name@file` when repeated |
+| `clusters.<id>.production` | bool | Production guard |
+| `clusters.<id>.readOnly` | bool | Read-only guard |
+| `clusters.<id>.color` | string | CSS colour |
+| `clusters.<id>.file` | path | Kubeconfig file the entry is bound to. Spar maintains it |
+| `clusters.<id>.context` | string | Context name the entry is bound to. Spar maintains it |
+| `hotbar` | list of IDs | Pinned clusters in order |
+| `informerGraceSeconds` | number | See [Intervals](#intervals); omitted or 0 means the default |
+| `logBufferLines` | number | Same |
+| `metricsPollSeconds` | number | Same |
+
+**Versions and unknown keys.** A file without `version` is from an older Spar and is migrated on load. If the file has a newer version than this Spar knows, Spar reads what it understands, never rewrites the file, and refuses to change settings, tags, the hotbar or context names until you update Spar.
+
+Unknown keys are reported as warnings in Settings and in `spar.log`, with a suggestion where one looks like a typo. Unknown top-level keys are kept when Spar saves the file; unknown keys inside a `clusters` entry are dropped. A key that differs only in letter case, such as `readonly`, is applied and rewritten with the correct spelling.
+
+An entry without `file` and `context` (hand written) is bound to whichever context has that ID when Spar loads it. An entry whose context is not currently found may be renamed to a key starting `unbound/`; it applies again when the context returns.
+
+If the file cannot be parsed, see [Troubleshooting](troubleshooting.md#configyaml-is-malformed).
+
+## Where this lives
+
+For maintainers:
+
+- Install, release: `packaging/homebrew/spar.rb.tmpl`, `scripts/release/`, `.github/workflows/release.yml`
+- Kubeconfig loading, watch, edits: `internal/cluster/kubeconfig.go`, `watch.go`, `kubeconfig_edit.go`
+- Connect rules and states: `internal/cluster/manager.go`, `health.go`, `docs/adr/0008-no-implicit-cluster-contact.md`
+- Login shell environment: `internal/shellenv/shellenv.go`
+- Settings, tags, confirmations: `internal/core/settings.go`, `guard.go`, `guardcarry.go`, `core.go`, `objects.go`
+- Config file: `internal/config/`; audit log: `internal/audit/audit.go`, `internal/core/core.go`
+- Logs folder, crash reports, update check: the `DiagnosticsInfo`, `OpenLogsFolder` and `CheckForUpdates` bindings in `internal/transport/wails/` and the packages they call
+- Catalog, hotbar, keys: `web/src/features/catalog/`, `features/keyboard/useKeymap.ts`, `features/palette/commands.ts`, `app/usePaneHistoryKeys.ts`, `features/dock/Dock.tsx`
+- Tables, details, editor: `web/src/features/resources/`, `features/details/`, `features/editor/`, `features/actions/`
+- Logs and shell: `internal/ops/`, `web/src/features/logs/`, `features/terminal/`, `features/dock/dockStore.ts`
+- Compare: `web/src/features/compare/`; GPU: `internal/resources/accelerator.go`, `web/src/features/gpu/`, `features/overview/`

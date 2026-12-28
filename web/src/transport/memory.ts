@@ -1,12 +1,16 @@
 import { SparError, toSparError, type Transport } from './transport'
-import type { ApiMethods, SparEvent } from './types'
+import type { ApiMethods, DiagnosticsInfo, SparEvent, UpdateInfo } from './types'
 
 export type MemoryHandlers = { [K in keyof ApiMethods]?: ApiMethods[K] } & {
   SaveTextFile?: Transport['saveTextFile']
+  DiagnosticsInfo?: Transport['diagnosticsInfo']
+  OpenLogsFolder?: Transport['openLogsFolder']
+  AcknowledgeCrash?: Transport['acknowledgeCrash']
+  CheckForUpdates?: Transport['checkForUpdates']
 }
 
 export interface MemoryTransport extends Transport {
-  /** Every call made, as [method, ...args]; saveTextFile is 'SaveTextFile'. */
+  /** Every call made, as [method, ...args], under the Go method name. */
   calls: unknown[][]
   /** Every URL passed to openURL; nothing is opened. */
   opened: string[]
@@ -48,6 +52,18 @@ export function createMemoryTransport(handlers: MemoryHandlers = {}): MemoryTran
     },
     saveTextFile(name, content) {
       return invoke('SaveTextFile', [name, content]) as Promise<boolean>
+    },
+    diagnosticsInfo() {
+      return invoke('DiagnosticsInfo', []) as Promise<DiagnosticsInfo>
+    },
+    openLogsFolder() {
+      return invoke('OpenLogsFolder', []) as Promise<void>
+    },
+    acknowledgeCrash() {
+      return invoke('AcknowledgeCrash', []) as Promise<void>
+    },
+    checkForUpdates() {
+      return invoke('CheckForUpdates', []) as Promise<UpdateInfo>
     },
     onEvent(h) {
       listeners.add(h)
