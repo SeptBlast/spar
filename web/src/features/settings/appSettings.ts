@@ -4,7 +4,7 @@ import type { Settings } from '@/transport/types'
 /**
  * useAppSettings holds the backend settings the UI itself applies: the
  * log tab buffer size, the metrics-server poll interval and the config.yaml
- * load error. Loaded from GetSettings at startup and replaced after each
+ * load error and warnings. Loaded from GetSettings at startup and replaced after each
  * save; defaults until then.
  */
 export const useAppSettings = create<{
@@ -13,13 +13,21 @@ export const useAppSettings = create<{
   configError: string | undefined
   /** The configError banner was closed; not persisted, so it returns on restart. */
   configErrorDismissed: boolean
-  apply(s: Pick<Settings, 'logBufferLines' | 'metricsPollSeconds' | 'configError'>): void
+  configWarnings: string[] | undefined
+  /** The warnings notice was closed; not persisted, like configErrorDismissed. */
+  configWarningsDismissed: boolean
+  apply(s: Pick<Settings, 'logBufferLines' | 'metricsPollSeconds' | 'configError' | 'configWarnings'>): void
   dismissConfigError(): void
+  dismissConfigWarnings(): void
 }>()((set) => ({
   logBufferLines: 100_000,
   metricsPollSeconds: 30,
   configError: undefined,
   configErrorDismissed: false,
-  apply: ({ logBufferLines, metricsPollSeconds, configError }) => set({ logBufferLines, metricsPollSeconds, configError }),
+  configWarnings: undefined,
+  configWarningsDismissed: false,
+  apply: ({ logBufferLines, metricsPollSeconds, configError, configWarnings }) =>
+    set({ logBufferLines, metricsPollSeconds, configError, configWarnings }),
   dismissConfigError: () => set({ configErrorDismissed: true }),
+  dismissConfigWarnings: () => set({ configWarningsDismissed: true }),
 }))

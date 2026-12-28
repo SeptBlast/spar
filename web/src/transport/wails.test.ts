@@ -59,6 +59,21 @@ describe('wails transport', () => {
     expect(resize).toHaveBeenCalledWith('s1', 80, 24)
   })
 
+  it('binds the desktop-only diagnostics and update methods', async () => {
+    const bound = {
+      DiagnosticsInfo: vi.fn(() => Promise.resolve({ logDir: '/l' })),
+      OpenLogsFolder: vi.fn(() => Promise.resolve(undefined)),
+      AcknowledgeCrash: vi.fn(() => Promise.resolve(undefined)),
+      CheckForUpdates: vi.fn(() => Promise.reject('{"code":"unreachable","message":"rate limited"}')),
+    }
+    const t = createWailsTransport(fakeWindow(bound).win)
+    await expect(t.diagnosticsInfo()).resolves.toEqual({ logDir: '/l' })
+    await t.openLogsFolder()
+    await t.acknowledgeCrash()
+    await expect(t.checkForUpdates()).rejects.toMatchObject({ code: 'unreachable' })
+    for (const fn of Object.values(bound)) expect(fn).toHaveBeenCalledOnce()
+  })
+
   it('rejects with internal when the binding is missing', async () => {
     const { win } = fakeWindow({})
     const err = await createWailsTransport(win).call('Debug').catch((e: unknown) => e)

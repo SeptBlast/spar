@@ -91,6 +91,32 @@ describe('SettingsDialog', () => {
     await waitFor(() => expect(useAppSettings.getState().configError).toBeUndefined())
   })
 
+  it('lists config.yaml warnings until a save succeeds', async () => {
+    useAppSettings.getState().apply({ ...SETTINGS, configWarnings: ['unknown key logBuffer'] })
+    await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
+      GetSettings: async () => ({ ...SETTINGS, configWarnings: ['unknown key logBuffer'] }),
+      SaveSettings: async () => {},
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    const list = await within(dialog).findByRole('list', { name: 'config.yaml warnings' })
+    expect(within(list).getByRole('listitem')).toHaveTextContent('unknown key logBuffer')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(useAppSettings.getState().configWarnings).toBeUndefined())
+  })
+
+  it('opens the logs folder and names it', async () => {
+    const { t } = await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
+      GetSettings: async () => SETTINGS,
+      DiagnosticsInfo: async () => ({ logDir: '/home/u/.spar/logs' }),
+      OpenLogsFolder: async () => {},
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    expect(await within(dialog).findByText('/home/u/.spar/logs')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Open logs folder' }))
+    expect(t.calls.map((c) => c[0])).toContain('OpenLogsFolder')
+  })
+
   it('keeps the edits and shows no error when the user cancels the confirmation', async () => {
     const onOpenChange = vi.fn()
     let asked = 0

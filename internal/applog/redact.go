@@ -1,0 +1,92 @@
+package applog
+
+import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const masked = "[REDACTED]"
+
+var (
+	// secretKeys are matched against keys lower-cased with '-' and '_'
+	// removed.
+	secretKeys = []string{"token", "password", "secret", "authorization", "bearer", "clientkey", "clientcertificatedata"}
+
+	keySeparators = strings.NewReplacer("-", "", "_", "")
+
+	// secretValue finds bearer credentials and JWTs anywhere in a string.
+	secretValue = regexp.MustCompile(`Bearer [A-Za-z0-9._~+/=-]+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`)
+)
+
+func secretKey(key string) bool {
+	k := keySeparators.Replace(strings.ToLower(key))
+	return slices.ContainsFunc(secretKeys, func(s string) bool { return strings.Contains(k, s) })
+}
+
+// scrub masks the secret-looking parts of s.
+func scrub(s string) string {
+	if !strings.Contains(s, "Bearer ") && !strings.Contains(s, "eyJ") {
+		return s
+	}
+	return secretValue.ReplaceAllString(s, masked)
+}
+
+// redact is the ReplaceAttr of the log: defence in depth, so that a secret
+// passed to a log call by mistake does not reach the disk. It is not a licence
+// to log credentials.
+func redact(groups []string, a slog.Attr) slog.Attr {
+	if secretKey(a.Key) || slices.ContainsFunc(groups, secretKey) {
+		return slog.String(a.Key, masked)
+	}
+	switch a.Value.Kind() {
+	case slog.KindString:
+		a.Value = slog.StringValue(scrub(a.Value.String()))
+	case slog.KindAny:
+		switch v := a.Value.Any().(type) {
+		case slog.Level, *slog.Source:
+		case error:
+			a.Value = slog.StringValue(scrub(v.Error()))
+		default:
+			a.Value = slog.AnyValue(redactAny(v))
+		}
+	}
+	return a
+}
+
+// redactAny applies the same rules inside maps, structs and slices, as they
+// would be encoded.
+func redactAny(v any) any {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return scrub(fmt.Sprintf("%+v", v))
+	}
+	var tree any
+	if err := json.Unmarshal(b, &tree); err != nil {
+		return scrub(string(b))
+	}
+	return redactTree(tree)
+}
+
+func redactTree(v any) any {
+	switch v := v.(type) {
+	case string:
+		return scrub(v)
+	case []any:
+		for i := range v {
+			v[i] = redactTree(v[i])
+		}
+	case map[string]any:
+		for k := range v {
+			if secretKey(k) {
+				v[k] = masked
+			} else {
+				v[k] = redactTree(v[k])
+			}
+		}
+	}
+	return v
+}

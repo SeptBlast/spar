@@ -11,6 +11,10 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 - Log Download opens a save dialog; logs load the last 1000 lines by default, with 100 / 10000 / All and a Since filter.
 - Settings → Kubeconfig files: Rename, Namespace and Delete actions for each context.
 - Unreachable clusters keep their cached tables and Overview under an "Unreachable since …" banner, with Reconnect.
+- Diagnostic log and local crash reports in `~/.spar/logs` (Settings > General > Open logs folder); a banner after a crash.
+- Opt-in update check (Settings > General > Check for updates), off by default.
+- `config.yaml` has a `version`; unknown or misspelt keys are listed in Settings; `~/` works in `kubeconfigs:`.
+- User guide, troubleshooting and security model documentation.
 
 ### Fixed
 - Credential plugins (`aws`, `kubelogin`, `gke-gcloud-auth-plugin`) are found when Spar is opened from Finder or the Dock.

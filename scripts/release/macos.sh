@@ -43,8 +43,11 @@ jq --arg v "$bundle_version" '.info.productVersion = $v' "$dist/wails.json.orig"
 echo "==> Building Spar $VERSION (darwin/universal)"
 # Go 1.27 needs macOS 13; keep the cgo (WebKit) objects on the same floor.
 export MACOSX_DEPLOYMENT_TARGET=13.0
+module="$(go list -m)"
+# Update checks look at this repository's releases (a fork's CI sets it).
+REPO="${GITHUB_REPOSITORY:-$(cut -d/ -f2,3 <<<"$module")}"
 (cd cmd/spar && "$WAILS" build -clean -trimpath -platform darwin/universal \
-  -ldflags "-s -w -X $(go list -m)/internal/buildinfo.Version=$VERSION")
+  -ldflags "-s -w -X $module/internal/buildinfo.Version=$VERSION -X $module/internal/buildinfo.Repo=$REPO")
 
 echo "==> Bundling licences"
 res="$app/Contents/Resources"

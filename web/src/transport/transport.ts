@@ -1,4 +1,11 @@
-import { ERROR_CODES, type ApiMethods, type ErrorCode, type SparEvent } from './types'
+import {
+  ERROR_CODES,
+  type ApiMethods,
+  type DiagnosticsInfo,
+  type ErrorCode,
+  type SparEvent,
+  type UpdateInfo,
+} from './types'
 
 /**
  * Transport is how the UI reaches the backend. Desktop mode uses the Wails
@@ -15,6 +22,13 @@ export interface Transport {
    * suggested file name. Resolves false when the user cancels.
    */
   saveTextFile(name: string, content: string): Promise<boolean>
+  diagnosticsInfo(): Promise<DiagnosticsInfo>
+  /** Show the log folder in the file manager. */
+  openLogsFolder(): Promise<void>
+  /** Mark the last crash as seen. */
+  acknowledgeCrash(): Promise<void>
+  /** One request to GitHub; rejects `unreachable` on network or rate limit. */
+  checkForUpdates(): Promise<UpdateInfo>
 }
 
 /** An apierr.Error decoded on the UI side. */

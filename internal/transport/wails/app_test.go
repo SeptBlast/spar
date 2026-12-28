@@ -293,7 +293,10 @@ func startedWithSaveDialog(t *testing.T, dialog func(runtime.SaveDialogOptions) 
 // transportOnly lists the exported App methods that are deliberately not
 // core.API methods: the Wails lifecycle hooks and desktop-only features.
 // Everything bound is reachable from the webview, so additions need review.
-var transportOnly = []string{"SaveTextFile", "Shutdown", "Startup"}
+var transportOnly = []string{
+	"AcknowledgeCrash", "CheckForUpdates", "DiagnosticsInfo", "OpenLogsFolder",
+	"SaveTextFile", "Shutdown", "Startup",
+}
 
 func TestAppBindsNothingBeyondAPIAndAllowlist(t *testing.T) {
 	apiT := reflect.TypeFor[core.API]()

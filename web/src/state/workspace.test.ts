@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createClusterStore } from '@/features/clusters/clusterStore'
 import { createDockStore } from '@/features/dock/dockStore'
 import { useTheme } from '@/features/theme/theme'
+import { useUpdates } from '@/features/updates/updateStore'
 import { createMemoryTransport } from '@/transport/memory'
 import { initialPanesState, usePanes } from './panes'
 import { loadWorkspace, restoreWorkspace, saveWorkspace, snapshotWorkspace, WORKSPACE_KEY } from './workspace'
@@ -30,6 +31,7 @@ function dockStore() {
 beforeEach(() => {
   usePanes.setState(initialPanesState())
   useTheme.getState().setTheme('system')
+  useUpdates.setState(useUpdates.getInitialState(), true)
 })
 
 describe('workspace', () => {
@@ -130,6 +132,26 @@ describe('workspace', () => {
     expect(ws.paneSizes).toEqual({ 'pane-2': 400 })
     expect(ws.navExpanded).toEqual({ c1: ['a'] })
     expect(ws.fontScale).toBe(1)
+  })
+
+  it('keeps the update preferences and drops bad values', () => {
+    const storage = memoryStorage()
+    const { dock } = dockStore()
+    saveWorkspace(storage, snapshotWorkspace(dock))
+    expect(loadWorkspace(storage)).toMatchObject({ checkForUpdates: false })
+
+    useUpdates.setState({ checkForUpdates: true, lastCheckedAt: 1000, dismissedVersion: '0.2.0' })
+    saveWorkspace(storage, snapshotWorkspace(dock))
+    useUpdates.setState(useUpdates.getInitialState(), true)
+    restoreWorkspace(loadWorkspace(storage)!, dock)
+    expect(useUpdates.getState()).toMatchObject({ checkForUpdates: true, lastCheckedAt: 1000, dismissedVersion: '0.2.0' })
+
+    const good = JSON.parse(storage.getItem(WORKSPACE_KEY) ?? 'null')
+    storage.setItem(WORKSPACE_KEY, JSON.stringify({ ...good, checkForUpdates: 'yes', lastCheckedAt: '1000', dismissedVersion: 2 }))
+    const ws = loadWorkspace(storage)!
+    expect(ws.checkForUpdates).toBe(false)
+    expect(ws.lastCheckedAt).toBeUndefined()
+    expect(ws.dismissedVersion).toBeUndefined()
   })
 
   it('a missing storage entry loads nothing', () => {

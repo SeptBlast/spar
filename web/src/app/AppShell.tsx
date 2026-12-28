@@ -9,6 +9,7 @@ import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { ClusterTree } from '@/features/catalog/ClusterTree'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { DebugPanel } from '@/features/debug/DebugPanel'
+import { CrashBanner } from '@/features/diagnostics/CrashBanner'
 import { DetailPanel } from '@/features/details/DetailPanel'
 import { Dock } from '@/features/dock/Dock'
 import { useKeymap } from '@/features/keyboard/useKeymap'
@@ -18,12 +19,15 @@ import { NavTree } from '@/features/nav/NavTree'
 import { usePanesFollowCatalog, usePanesReleaseDisconnected } from '@/features/nav/usePanesFollowCatalog'
 import { CommandPalette } from '@/features/palette/CommandPalette'
 import { ConfigErrorBanner } from '@/features/settings/ConfigErrorNotice'
+import { ConfigWarningsNotice } from '@/features/settings/ConfigWarningsNotice'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
 import { CompareDialog } from '@/features/compare/CompareDialog'
 import { ObjectDiff } from '@/features/compare/ObjectDiff'
 import type { GVR, ObjectRef } from '@/transport/types'
 import { usePaneCluster } from '@/features/resources/useSubscription'
 import { useApplyTheme } from '@/features/theme/theme'
+import { UpdateNotice } from '@/features/updates/UpdateNotice'
+import { useUpdateChecks } from '@/features/updates/useUpdateChecks'
 import { cn } from '@/lib/utils'
 import { DETAIL_MAX_WIDTH, DETAIL_MIN_WIDTH, usePanes } from '@/state/panes'
 
@@ -91,6 +95,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   usePanesFollowCatalog(clusters)
   usePanesReleaseDisconnected(clusters)
   usePaneHistoryKeys()
+  useUpdateChecks()
   const refreshNav = useRefreshNav()
 
   return (
@@ -146,6 +151,9 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
         </div>
       </header>
       <ConfigErrorBanner />
+      <CrashBanner />
+      <ConfigWarningsNotice />
+      <UpdateNotice />
 
       <div className="flex min-h-0 flex-1">
         <ClusterTree store={clusters} renderNav={renderNav} onRefreshNav={refreshNav} onOpenSettings={openSettings} />
