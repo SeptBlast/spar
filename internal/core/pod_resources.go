@@ -9,7 +9,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/cache"
 	"github.com/SeptBlast/spar/internal/resources"
 	"github.com/SeptBlast/spar/internal/stream"
@@ -34,7 +33,7 @@ func (c *Core) PodResources(ctx context.Context, ref stream.ObjectRef) (Resource
 	if pod == nil {
 		pod, err = conn.Kube.CoreV1().Pods(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
 		if err != nil {
-			return ResourceSummary{}, apierr.FromK8s(err)
+			return ResourceSummary{}, c.apiError(ref.Cluster, conn, err)
 		}
 	}
 	return podSummary(pod), nil

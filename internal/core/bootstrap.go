@@ -70,6 +70,8 @@ func Bootstrap(ctx context.Context, emit event.Emitter, opts Options) (*Core, fu
 		// and Core's disconnect hook stops its informers. Never retried
 		// unattended: the user reconnects explicitly.
 		OnAuthError: func(id string, conn *cluster.Conn, err error) { clusters.MarkAuthExpired(id, conn, err.Error()) },
+		// Sustained network failures: the cached rows stay, marked stale.
+		OnUnreachable: func(id string, conn *cluster.Conn, err error) { clusters.MarkUnreachable(id, conn, err.Error()) },
 		// RBAC denies one resource: the cluster stays connected but is
 		// degraded (spec §4.7), only while that connection is current.
 		OnForbidden: func(id string, conn *cluster.Conn, gvr resources.GVR, _ error) {

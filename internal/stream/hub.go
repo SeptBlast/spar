@@ -254,11 +254,13 @@ func (h *Hub) SubscribeObject(ctx context.Context, ref ObjectRef) (string, error
 		namespaces = []string{ref.Namespace}
 	}
 	// Checked before Acquire: an informer refused by RBAC never syncs.
-	_, ssar, err := h.scopes(ctx, ref.Cluster, ref.GVR, rt.Namespaced, namespaces)
+	sc, ssar, err := h.scopes(ctx, ref.Cluster, ref.GVR, rt.Namespaced, namespaces)
 	if err != nil {
 		return "", err
 	}
-	hd, err := h.cache.Acquire(cache.WithSSAR(ctx, ssar), cache.Key{Cluster: ref.Cluster, GVR: ref.GVR, Namespace: ref.Namespace})
+	// One namespace gives one scope: cluster-wide ("") when allowed, so the
+	// informer a table already runs is shared.
+	hd, err := h.cache.Acquire(cache.WithSSAR(ctx, ssar), cache.Key{Cluster: ref.Cluster, GVR: ref.GVR, Namespace: sc[0]})
 	if err != nil {
 		return "", err
 	}

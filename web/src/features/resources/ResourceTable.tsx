@@ -48,7 +48,7 @@ import { ContainerDots, containerSeverity } from './cells/ContainerDots'
 import { LinkCell } from './cells/LinkCell'
 import { rowWarning, WarningCell } from './cells/WarningCell'
 import { kindTarget, openNamespace, openObject } from './links'
-import { isPodsGVR, type PodMetrics } from './usePodMetrics'
+import { isPodsGVR, metricsKey, type PodMetrics } from './usePodMetrics'
 
 const features = tableFeatures({ rowSortingFeature, columnVisibilityFeature, rowSelectionFeature })
 const helper = createColumnHelper<typeof features, Row>()
@@ -101,8 +101,8 @@ function isNodesGVR(gvr: { group: string; resource: string } | null): boolean {
   return !!gvr && gvr.group === '' && gvr.resource === 'nodes'
 }
 
-function metricsKey(r: Row): string {
-  return `${r.namespace}/${r.name}`
+function usageKey(r: Row): string {
+  return metricsKey(r.cluster, r.namespace, r.name)
 }
 
 /** Status stripe colours (spec §6: colour-coded, readable in both themes). */
@@ -212,8 +212,8 @@ export function ResourceTable({
   // Client-side columns sort numerically (quantities parsed, not compared as text).
   const extraSort = useMemo<ExtraSortKeys>(
     () => ({
-      [CPU_COLUMN]: (r) => parseQuantity(usage?.[metricsKey(r)]?.cpu ?? ''),
-      [MEMORY_COLUMN]: (r) => parseQuantity(usage?.[metricsKey(r)]?.memory ?? ''),
+      [CPU_COLUMN]: (r) => parseQuantity(usage?.[usageKey(r)]?.cpu ?? ''),
+      [MEMORY_COLUMN]: (r) => parseQuantity(usage?.[usageKey(r)]?.memory ?? ''),
       // Judged at sort time; the cells tick on the shared clock.
       [WARNING_COLUMN]: (r) => (rowWarning(r, Date.now()) ? 1 : 0),
       // Worst state first when descending, then by count.
@@ -346,11 +346,11 @@ export function ResourceTable({
           header: () => <span aria-label="Warning">⚠</span>,
           cell: ({ row }) => <WarningCell row={row.original} />,
         }) as ColumnDef<typeof features, Row, unknown>,
-        helper.accessor((r: Row) => usage?.[metricsKey(r)]?.cpu ?? '', {
+        helper.accessor((r: Row) => usage?.[usageKey(r)]?.cpu ?? '', {
           id: CPU_COLUMN,
           header: CPU_COLUMN,
         }) as ColumnDef<typeof features, Row, unknown>,
-        helper.accessor((r: Row) => usage?.[metricsKey(r)]?.memory ?? '', {
+        helper.accessor((r: Row) => usage?.[usageKey(r)]?.memory ?? '', {
           id: MEMORY_COLUMN,
           header: MEMORY_COLUMN,
         }) as ColumnDef<typeof features, Row, unknown>,
@@ -470,6 +470,7 @@ export function ResourceTable({
         )}
         {pods && metrics?.error && (
           <span data-testid="metrics-notice" className="truncate text-status-warn" title={metrics.error.message}>
+            {merged && metrics.errorCluster && `${shortName(metrics.errorCluster)}: `}
             {metrics.error.code === 'not_found'
               ? 'metrics-server is not installed: CPU and Memory are empty'
               : metrics.error.code === 'forbidden'

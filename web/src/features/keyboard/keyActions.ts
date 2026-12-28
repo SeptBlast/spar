@@ -32,6 +32,9 @@ export function runNav(action: NavAction) {
       s.update(paneId, { selection: null })
       return
     case 'search':
-      document.querySelector<HTMLInputElement>('[data-region="workspace"] input[aria-label="Search"]')?.focus()
+      ;[...document.querySelectorAll<HTMLElement>('[data-region="workspace"] [data-pane-id]')]
+        .find((el) => el.dataset.paneId === paneId)
+        ?.querySelector<HTMLInputElement>('input[aria-label="Search"]')
+        ?.focus()
   }
 }

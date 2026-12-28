@@ -2,12 +2,15 @@ package core
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	toolscache "k8s.io/client-go/tools/cache"
 
 	"github.com/SeptBlast/spar/internal/apierr"
@@ -24,6 +27,9 @@ const (
 	crdWatchTimeout = 10 * time.Second
 	// unwatchedTTL is how long types stay cached when CRDs cannot be watched.
 	unwatchedTTL = 30 * time.Second
+	// partialTTL is how long a discovery result missing some API groups is
+	// served to table lookups.
+	partialTTL = time.Minute
 	// columnLookupTimeout bounds a hub column lookup that misses the cache.
 	columnLookupTimeout = 30 * time.Second
 )
@@ -34,6 +40,7 @@ type typeSet struct {
 	byGVR   map[resources.GVR]resources.ResourceType
 	crds    map[schema.GroupKind]*unstructured.Unstructured
 	expires time.Time // zero: valid until invalidated
+	partial bool      // some API groups failed discovery
 }
 
 // clusterTypes caches a cluster's resource types and compiled columns. The
@@ -82,9 +89,10 @@ func (c *Core) invalidate(id string) {
 }
 
 // ListResourceTypes returns the cluster's resource types, cached until a CRD
-// is added, updated or deleted.
+// is added, updated or deleted. The UI calls it to load and to refresh, so a
+// cached result with failed API groups is discovered again.
 func (c *Core) ListResourceTypes(ctx context.Context, clusterID string) ([]resources.ResourceType, error) {
-	ts, err := c.typesFor(ctx, clusterID)
+	ts, err := c.loadTypes(ctx, clusterID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -93,26 +101,45 @@ func (c *Core) ListResourceTypes(ctx context.Context, clusterID string) ([]resou
 
 // typesFor returns the cached type set of id, discovering it on a miss.
 func (c *Core) typesFor(ctx context.Context, id string) (*typeSet, error) {
+	return c.loadTypes(ctx, id, true)
+}
+
+// loadTypes is typesFor; usePartial false treats a cached partial set as a
+// miss.
+func (c *Core) loadTypes(ctx context.Context, id string, usePartial bool) (*typeSet, error) {
 	ct := c.clusterTypesFor(id)
-	c.typesMu.Lock()
-	if ts := ct.cachedLocked(); ts != nil {
-		c.typesMu.Unlock()
+	cached := func() *typeSet {
+		c.typesMu.Lock()
+		defer c.typesMu.Unlock()
+		if ts := ct.cachedLocked(); ts != nil && (usePartial || !ts.partial) {
+			return ts
+		}
+		return nil
+	}
+	if ts := cached(); ts != nil {
 		return ts, nil
 	}
-	c.typesMu.Unlock()
-
 	conn, err := c.conn(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	ts, err := c.discoverTypes(ctx, id, conn, ct, cached)
+	if err != nil {
+		// Outside loadMu: an expired credential drops the cluster.
+		return nil, c.apiError(id, conn, err)
+	}
+	return ts, nil
+}
 
+// discoverTypes discovers and caches the types of id on conn, one caller at
+// a time; cached is asked again once it is this caller's turn.
+func (c *Core) discoverTypes(ctx context.Context, id string, conn *cluster.Conn, ct *clusterTypes, cached func() *typeSet) (*typeSet, error) {
 	ct.loadMu.Lock()
 	defer ct.loadMu.Unlock()
-	c.typesMu.Lock()
-	if ts := ct.cachedLocked(); ts != nil {
-		c.typesMu.Unlock()
+	if ts := cached(); ts != nil {
 		return ts, nil
 	}
+	c.typesMu.Lock()
 	watched := ct.handle != nil
 	c.typesMu.Unlock()
 
@@ -134,9 +161,17 @@ func (c *Core) typesFor(ctx context.Context, id string) (*typeSet, error) {
 			}
 		}
 	}
-	types, err := resources.Discover(c.discoveryFor(id, conn, crds, h != nil), crds)
+	disc := &groupFailures{DiscoveryInterface: c.discoveryFor(id, conn, crds, h != nil)}
+	types, err := resources.Discover(disc, crds)
 	if err != nil {
 		return nil, apierr.As(err)
+	}
+	// Discover tolerates failed groups; a rejected credential is not one to
+	// tolerate.
+	for _, gerr := range disc.failed {
+		if authFailure(gerr, conn.ExecAuth) {
+			return nil, gerr
+		}
 	}
 	ts := &typeSet{
 		types: types,
@@ -151,8 +186,11 @@ func (c *Core) typesFor(ctx context.Context, id string) (*typeSet, error) {
 		k, _, _ := unstructured.NestedString(u.Object, "spec", "names", "kind")
 		ts.crds[schema.GroupKind{Group: g, Kind: k}] = u
 	}
-	if !watched {
+	switch ts.partial = len(disc.failed) > 0; {
+	case !watched:
 		ts.expires = time.Now().Add(unwatchedTTL)
+	case ts.partial:
+		ts.expires = time.Now().Add(partialTTL)
 	}
 	c.typesMu.Lock()
 	if ct.gen == gen {
@@ -160,6 +198,22 @@ func (c *Core) typesFor(ctx context.Context, id string) (*typeSet, error) {
 	}
 	c.typesMu.Unlock()
 	return ts, nil
+}
+
+// groupFailures records the API groups a discovery could not read, which
+// resources.Discover drops silently.
+type groupFailures struct {
+	discovery.DiscoveryInterface
+	failed map[schema.GroupVersion]error
+}
+
+func (g *groupFailures) ServerPreferredResources() ([]*metav1.APIResourceList, error) {
+	lists, err := g.DiscoveryInterface.ServerPreferredResources()
+	var failed *discovery.ErrGroupDiscoveryFailed
+	if errors.As(err, &failed) {
+		g.failed = failed.Groups
+	}
+	return lists, err
 }
 
 // watchCRDs acquires the CRD informer of id and invalidates the type cache
@@ -270,7 +324,7 @@ func (c *Core) columnsFromSet(cluster string, ts *typeSet, gvr resources.GVR) (r
 	c.typesMu.Unlock()
 
 	gk := schema.GroupKind{Group: gvr.Group, Kind: rt.Kind}
-	cols := resources.ColumnsFor(gk, ts.crds[gk])
+	cols := resources.ColumnsFor(gk, gvr.Version, ts.crds[gk])
 
 	c.typesMu.Lock()
 	if ct != nil && ct.set == ts {

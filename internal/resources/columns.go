@@ -18,12 +18,13 @@ type ColumnDef struct {
 	Value  func(*unstructured.Unstructured) string
 }
 
-// ColumnsFor returns the extra columns for a kind. Name, Namespace and Age are
-// fixed row fields and never appear here. For custom resources pass the CRD to
-// get its printer columns; the result is never nil.
-func ColumnsFor(gk schema.GroupKind, crd *unstructured.Unstructured) []ColumnDef {
+// ColumnsFor returns the extra columns for a kind listed at version. Name,
+// Namespace and Age are fixed row fields and never appear here. For custom
+// resources pass the CRD to get that version's printer columns; the result is
+// never nil.
+func ColumnsFor(gk schema.GroupKind, version string, crd *unstructured.Unstructured) []ColumnDef {
 	if crd != nil {
-		return crdColumns(crd)
+		return crdColumns(crd, version)
 	}
 	if defs, ok := builtinColumns[gk]; ok {
 		return defs
@@ -31,16 +32,18 @@ func ColumnsFor(gk schema.GroupKind, crd *unstructured.Unstructured) []ColumnDef
 	return []ColumnDef{}
 }
 
-// crdColumns builds columns from additionalPrinterColumns of the served
+// crdColumns builds columns from additionalPrinterColumns of the named
 // version, skipping Age and columns with priority > 0.
-func crdColumns(crd *unstructured.Unstructured) []ColumnDef {
+func crdColumns(crd *unstructured.Unstructured, version string) []ColumnDef {
 	defs := []ColumnDef{}
 	versions, _, _ := unstructured.NestedSlice(crd.Object, "spec", "versions")
-	ver := pickVersion(versions)
-	if ver == nil {
-		return defs
+	var cols []any
+	for _, raw := range versions {
+		if v, _ := raw.(map[string]any); v["name"] == version {
+			cols, _, _ = unstructured.NestedSlice(v, "additionalPrinterColumns")
+			break
+		}
 	}
-	cols, _, _ := unstructured.NestedSlice(ver, "additionalPrinterColumns")
 	for _, raw := range cols {
 		c, _ := raw.(map[string]any)
 		name, _ := c["name"].(string)
@@ -55,24 +58,6 @@ func crdColumns(crd *unstructured.Unstructured) []ColumnDef {
 		defs = append(defs, ColumnDef{Header: ColumnHeader{Name: name, Type: typ}, Value: jsonPathValue(path)})
 	}
 	return defs
-}
-
-// pickVersion prefers a served+storage version, else the first served one.
-func pickVersion(versions []any) map[string]any {
-	var first map[string]any
-	for _, raw := range versions {
-		v, _ := raw.(map[string]any)
-		if served, _ := v["served"].(bool); !served {
-			continue
-		}
-		if storage, _ := v["storage"].(bool); storage {
-			return v
-		}
-		if first == nil {
-			first = v
-		}
-	}
-	return first
 }
 
 func toInt(v any) int64 {

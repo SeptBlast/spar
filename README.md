@@ -84,9 +84,10 @@ Details: [HLD](docs/architecture/HLD.md) ([interactive version](docs/architectur
 
 ```
 cmd/spar/                 desktop app (Wails v2)
-cmd/spar-server/          server (Phase 5)
-internal/                 apierr, audit, cache, cluster, config, core, event, ops, resources, stream, transport/wails
-                          (helm, metrics, ai, transport/ws arrive in later phases)
+internal/                 apierr, audit, buildinfo, cache, cluster, config, core, event, ops, resources, stream, transport/wails
+                          (cmd/spar-server, helm, metrics, ai, transport/ws arrive in later phases)
+packaging/homebrew/       Homebrew cask template (rendered by the release workflow)
+scripts/                  release build, signing and notarization, secrets wizard, third-party notices
 web/                      React + TypeScript UI (embedded into the desktop binary from web/dist)
 test/envtest/             integration tests and the 10k-pod benchmark against a real kube-apiserver
 test/live/                read-only measurements against a real cluster (build tag "live")
@@ -95,7 +96,7 @@ docs/                     spec, plan, HLD, ADRs, build log
 
 ## Tech stack
 
-Go · client-go (dynamic informers, remotecommand) · Wails v2 · React 19 · TypeScript · Vite · TanStack Table/Virtual · Monaco · zustand · Tailwind + shadcn/ui. Later phases: Helm v3 SDK, client-go portforward, xterm.js, uPlot.
+Go · client-go (dynamic informers, remotecommand) · Wails v2 · React 19 · TypeScript · Vite · TanStack Table/Virtual · Monaco · xterm.js · zustand · Tailwind + shadcn/ui. Later phases: Helm v3 SDK, client-go portforward, uPlot.
 
 ## Configuration
 

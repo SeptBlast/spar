@@ -6,6 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { podTarget } from '@/features/dock/podTarget'
+import { confirmLeave } from '@/features/editor/leaveGuard'
 import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
 import { useIntents } from '@/state/intents'
 import { usePane, usePanes } from '@/state/panes'
@@ -54,7 +55,9 @@ function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }
   const [deleting, setDeleting] = useState(false)
   const setTab = (t: string) => {
     if (t === 'yaml') setYamlOpened(true)
-    setTabState(t)
+    // Leaving a dirty YAML editor asks first.
+    if (tab === 'yaml' && t !== 'yaml') confirmLeave(() => setTabState(t))
+    else setTabState(t)
   }
   const select = (ref: ObjectRef | null) => update(paneId, { selection: ref })
   const pod = objRef.gvr.group === '' && objRef.gvr.resource === 'pods'

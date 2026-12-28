@@ -46,7 +46,7 @@ func (c *Core) metricsServed(id string, conn *cluster.Conn) (bool, error) {
 	if ok && p.conn == conn && (p.served || time.Since(p.at) < metricsAbsentTTL) {
 		return p.served, nil
 	}
-	served, err := servesPodMetrics(conn.Kube.Discovery())
+	served, err := servesPodMetrics(conn.Kube.Discovery(), conn.ExecAuth)
 	if err != nil {
 		return false, err
 	}
@@ -88,7 +88,7 @@ func (c *Core) PodMetrics(ctx context.Context, clusterID string, namespaces []st
 	}
 	served, err := c.metricsServed(clusterID, conn)
 	if err != nil {
-		return nil, err
+		return nil, c.apiError(clusterID, conn, err)
 	}
 	if !served {
 		return nil, errMetricsMissing()
@@ -107,7 +107,7 @@ func (c *Core) PodMetrics(ctx context.Context, clusterID string, namespaces []st
 			case apierrors.IsServiceUnavailable(err):
 				return nil, errMetricsUnavailable()
 			}
-			return nil, apierr.FromK8s(err)
+			return nil, c.apiError(clusterID, conn, err)
 		}
 		for i := range list.Items {
 			pm := &list.Items[i]
@@ -124,11 +124,15 @@ type groupVersionLister interface {
 
 // servesPodMetrics reports whether discovery lists metrics.k8s.io/v1beta1
 // pods. A 503 (APIService registered but its backend down) is the
-// "unavailable" error; any other discovery failure counts as not served.
-func servesPodMetrics(d groupVersionLister) (bool, error) {
+// "unavailable" error and a rejected credential is returned as it is; any
+// other discovery failure counts as not served.
+func servesPodMetrics(d groupVersionLister, execAuth bool) (bool, error) {
 	l, err := d.ServerResourcesForGroupVersion(podMetricsGVR.GroupVersion().String())
 	if apierrors.IsServiceUnavailable(err) {
 		return false, errMetricsUnavailable()
+	}
+	if authFailure(err, execAuth) {
+		return false, err
 	}
 	if err != nil || l == nil {
 		return false, nil

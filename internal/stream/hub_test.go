@@ -117,7 +117,7 @@ func newHubFixture(t *testing.T, limit int, clusters map[string][]runtime.Object
 	}, cache.Options{Grace: f.grace, Clock: f.clk})
 	cols := func(string, resources.GVR) (resources.ResourceType, []resources.ColumnDef, error) {
 		return resources.ResourceType{GVR: podGVR, Kind: "Pod", Namespaced: true},
-			resources.ColumnsFor(schema.GroupKind{Kind: "Pod"}, nil), nil
+			resources.ColumnsFor(schema.GroupKind{Kind: "Pod"}, "v1", nil), nil
 	}
 	kube := func(id string) (kubernetes.Interface, bool) {
 		k, ok := f.kube[id]

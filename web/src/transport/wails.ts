@@ -26,16 +26,20 @@ export function hasWails(win: unknown = globalThis): boolean {
 
 /** createWailsTransport binds the Transport to the injected Wails runtime. */
 export function createWailsTransport(win: WailsWindow = globalThis as unknown as WailsWindow): Transport {
+  const invoke = (m: string, args: unknown[]): Promise<unknown> => {
+    const fn = win.go?.wails?.App?.[m]
+    return typeof fn === 'function'
+      ? fn(...args).catch((reason: unknown) => {
+          throw toSparError(reason)
+        })
+      : Promise.reject(new SparError('internal', `backend method ${m} is not bound`))
+  }
   return {
     call(m, ...args) {
-      const fn = win.go?.wails?.App?.[m]
-      const p: Promise<unknown> =
-        typeof fn === 'function'
-          ? fn(...args).catch((reason: unknown) => {
-              throw toSparError(reason)
-            })
-          : Promise.reject(new SparError('internal', `backend method ${m} is not bound`))
-      return p as ReturnType<ApiMethods[typeof m]>
+      return invoke(m, args) as ReturnType<ApiMethods[typeof m]>
+    },
+    saveTextFile(name, content) {
+      return invoke('SaveTextFile', [name, content]) as Promise<boolean>
     },
     onEvent(h) {
       const on = win.runtime?.EventsOn

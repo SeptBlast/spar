@@ -1,14 +1,14 @@
 # Spar Phase 1 build log
 
-- Branch: `feat/phase-1-core` (GitHub: https://github.com/SeptBlast/spar/tree/feat/phase-1-core)
+- Branch: merged into `main` (PRs #1-#12); Phase 0 security hardening and the release pipeline followed in PR #16.
 - Plan: `docs/superpowers/plans/2026-10-20-phase-1-core-desktop.md`
-- Last updated: 2026-12-06 (Task 23 done; PRs #1-#5 merged)
+- Last updated: 2026-12-28. Work after Phase 1 is tracked in `docs/progress/production-readiness.md`.
 
 Each task in the plan goes to one builder agent, which writes the tests first and then the code. When the builder finishes, an independent reviewer checks the commit range against the spec and for code quality. If the reviewer finds a Critical or Important problem, the builder gets a fix round and a second review follows. Minor findings are written into the ledger as deferred, and some are carried into a later task's brief. Only one agent writes to git at a time, so a fix round is held until the other agent's task has committed. The branch is pushed to origin after each completed task.
 
-Progress: all 33 plan tasks and 28b are done. PRs #1 (up to Task 21), #2 (Task 32), #3 (Task 22), #4 (Task 33, logo) and #5 (Task 26) are merged into `main`; Task 23 is on `feat/phase-1-e2e`. Remaining: the final whole-branch review and the Phase 1 acceptance walkthrough. Task 21 still needs its independent review and live check. Draft PR: https://github.com/SeptBlast/spar/pull/1
+Progress: all 33 plan tasks and 28b are done and merged into `main` (PRs #1-#12; Task 23 is PR #6). Tasks 21, 22, 23, 26, 32 and 33 had post-merge reviews (section 7). The final whole-codebase review and the §11.1 acceptance walkthrough are Phase A in `docs/progress/production-readiness.md`.
 
-> **RESUMED 2026-12-05.** Development was paused on 2026-10-21 at 11:23 IST and resumed on 2026-12-05 in a new session.
+> **Historical note, RESUMED 2026-12-05.** Development was paused on 2026-10-21 at 11:23 IST and resumed on 2026-12-05 in a new session.
 >
 > - The original Task 21 implementer agent could not be resumed, so the main agent finished Task 21 from `task-21-report.md` and committed `e7bc50e` (`feat(ui): dock with log viewer and terminal`). 273 web tests pass, the web build succeeds, `make lint` reports 0 issues and `go test ./internal/...` passes.
 > - **Task 21 still needs:** the independent review (no reviewer agent was available in that session), the live check (follow a busy pod's logs; open a shell, run `top`, resize the window), and a manual check that the Blob download works in the Wails WKWebView.
@@ -113,7 +113,7 @@ Dependencies are the in-repo imports in non-test files at `ecc529d`.
 
 Other web folders: `web/src/app` (AppShell, Workspace, context), `web/src/state` (pane model and row state), `web/src/transport` (Wails and in-memory transports, `types.ts`), `web/src/lib` (Monaco loader, quantity/age/time helpers, `accelerators.ts`, collation), `web/src/components/ui` (shadcn/Radix primitives).
 
-Not written yet: command palette and persistence (Task 22), resizing (Task 32), settings (Task 33), split panes and compare (Task 26), `test/e2e` (Task 23), `internal/transport/ws` and `cmd/spar-server` (Phase 5).
+Not written yet: `internal/transport/ws` and `cmd/spar-server` (Phase 5).
 
 ## 3. Bugs caught by review
 
@@ -494,6 +494,8 @@ Deferred minors (open):
 - `TestUnauthorizedWatchErrorMarksAuthExpiredAndStopsInformers` failed once in a full run and passed 3/3 alone with and without these changes. **Open (flaky).**
 
 
+**Closed in Phase A** (`docs/progress/production-readiness.md`): the three flaky tests, the unbounded test waits in `cache/manager_test.go` and `core/authexpiry_test.go`, the Blob log download, and the final review's findings (C1, I1-I13, M1-M11).
+
 ## 8. Incidents and process notes
 
 - **Usage-limit pauses and resumes.**
@@ -523,12 +525,8 @@ make dev             # Wails dev app with hot reload (use a scratch kubeconfig; 
 make build           # cmd/spar/build/bin/Spar.app
 ```
 
-`make test-e2e` exists but there is no e2e suite yet (Task 23). The `test/live` measurements need `SPAR_LIVE_CONTEXT=<context> go test -tags live -count=1 -v ./test/live/` against a reachable cluster; they are read-only.
+`make test-e2e` runs the kind e2e suite in `test/e2e` (see the README for creating the kind cluster). The `test/live` measurements need `SPAR_LIVE_CONTEXT=<context> go test -tags live -count=1 -v ./test/live/` against a reachable cluster; they are read-only.
 
 ### Resuming development
 
-1. `cd ~/open-source-project/spar && git status`. Expect branch `feat/phase-1-core` with Task 21 committed (`e7bc50e`) and its docs commit on top.
-2. Read the ledger `.superpowers/sdd/2026-10-20-phase-1-core-desktop/progress.md` (the last entry is the Task 21 DONE line).
-3. Review Task 21 (`ecc529d..e7bc50e`) and do its live check before starting Task 32. Carry the Task 25 deferred items (see section 7) into Task 22.
-4. The loop for each task: implementer writes tests first, then code; an independent reviewer checks the commit range; Critical and Important findings go to a fix round with a re-review; minors go into the ledger. Then update the build log, HLD and README, push, and refresh the preview.
-5. Remaining: then the final whole-branch review. Merge draft PR #1 only after that review and the owner's approval.
+Phase 1 is complete. Continue from `docs/progress/production-readiness.md`: its phases (0, A, B, C) list what is done and what is next. The working loop is unchanged: tests first, an independent review of each change, Critical and Important findings fixed before merge, minors recorded.

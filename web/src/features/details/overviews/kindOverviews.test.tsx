@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { renderWithSpar } from '@/test/spar'
+import type { MemoryHandlers } from '@/transport/memory'
 import type { ObjectRef, Query, Row } from '@/transport/types'
 import { overviewFor } from './registry'
 
@@ -29,7 +30,7 @@ function podRow(name: string, status = 'ok'): Row {
 }
 
 /** Renders the registered overview for `objRef` with a live pods subscription. */
-async function show(objRef: ObjectRef, object: Record<string, unknown>, pods: Row[] = []) {
+async function show(objRef: ObjectRef, object: Record<string, unknown>, pods: Row[] = [], handlers: MemoryHandlers = {}) {
   const onSelect = vi.fn()
   const subs: Query[] = []
   const Comp = overviewFor(objRef)
@@ -41,8 +42,9 @@ async function show(objRef: ObjectRef, object: Record<string, unknown>, pods: Ro
       return 'sub-pods'
     },
     Unsubscribe: async () => {},
+    ...handlers,
   })
-  return { onSelect, subs }
+  return { onSelect, subs, t: r.t }
 }
 
 describe('workload overviews', () => {
@@ -180,11 +182,35 @@ describe('config, storage and cluster overviews', () => {
     expect(screen.getByText('debug')).toBeInTheDocument()
   })
 
-  it('a Secret shows key names, never values', async () => {
-    await show(ref('', 'secrets', 'db'), { kind: 'Secret', type: 'kubernetes.io/basic-auth', metadata: { name: 'db' }, data: { password: '***' } })
-    expect(screen.getByText('kubernetes.io/basic-auth')).toBeInTheDocument()
-    expect(screen.getByText('password')).toBeInTheDocument()
+  it('a Secret shows type, key names and immutable from a masked Get, never values', async () => {
+    // The live object is metadata only, as the informer sends it.
+    const objRef = ref('', 'secrets', 'db')
+    const { t } = await show(objRef, { kind: 'Secret', metadata: { name: 'db', resourceVersion: '3' } }, [], {
+      Get: async () => ({
+        ref: objRef,
+        yaml: 'kind: Secret\ntype: kubernetes.io/tls\nimmutable: true\ndata:\n  tls.crt: "***"\n  tls.key: "***"\n',
+        resourceVersion: '3',
+        kind: 'Secret',
+      }),
+    })
+    expect(await screen.findByText('kubernetes.io/tls')).toBeInTheDocument()
+    expect(screen.getByText('tls.crt')).toBeInTheDocument()
+    expect(screen.getByText('tls.key')).toBeInTheDocument()
+    expect(screen.getByText('Immutable')).toBeInTheDocument()
     expect(screen.queryByText('***')).toBeNull()
+    expect(screen.queryByText('No keys')).toBeNull()
+    expect(t.calls.filter((c) => c[0] === 'Get')).toEqual([['Get', objRef, { revealSecret: false }]])
+  })
+
+  it('a Secret whose Get fails says so instead of claiming it is empty', async () => {
+    await show(ref('', 'secrets', 'db'), { kind: 'Secret', metadata: { name: 'db' } }, [], {
+      Get: async () => {
+        throw JSON.stringify({ code: 'forbidden', message: 'secrets "db" is forbidden' })
+      },
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('secrets "db" is forbidden')
+    expect(screen.queryByText('No keys')).toBeNull()
+    expect(screen.queryByText('Opaque')).toBeNull()
   })
 
   it('a PVC shows phase, capacity and links its volume', async () => {

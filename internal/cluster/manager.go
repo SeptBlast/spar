@@ -51,6 +51,9 @@ type Info struct {
 	Message  string             `json:"message,omitempty"`
 	Tags     config.ClusterTags `json:"tags"`
 	Invalid  bool               `json:"invalid,omitempty"`
+	// LastReadyAt is when the cluster was last Ready in this process
+	// (RFC 3339); empty if it never was.
+	LastReadyAt string `json:"lastReadyAt,omitempty"`
 }
 
 // Conn holds the clients for one connected cluster.
@@ -63,6 +66,23 @@ type Conn struct {
 	// ExecAuth is true when the context's user runs an exec/auth-provider
 	// credential plugin; see IsAuthError.
 	ExecAuth bool
+
+	// retained is 0 or 1, accessed atomically (a plain integer keeps Conn
+	// copyable).
+	retained uint32
+}
+
+// Retained reports that the cluster is unreachable but keeps this connection:
+// Get hides it, yet informers built on it stay valid and a successful
+// reconnect resumes on it.
+func (c *Conn) Retained() bool { return atomic.LoadUint32(&c.retained) != 0 }
+
+func (c *Conn) setRetained(on bool) {
+	var v uint32
+	if on {
+		v = 1
+	}
+	atomic.StoreUint32(&c.retained, v)
 }
 
 // ManagerOptions tunes a Manager. Zero values select defaults.
@@ -80,9 +100,13 @@ type ManagerOptions struct {
 }
 
 type flight struct {
-	done chan struct{}
-	conn *Conn
-	err  error
+	done   chan struct{}
+	conn   *Conn
+	err    error
+	cancel context.CancelFunc // ends the dial
+	// superseded is why the attempt's result no longer counts. Guarded by
+	// Manager.mu.
+	superseded *apierr.Error
 }
 
 type entry struct {
@@ -99,6 +123,20 @@ type entry struct {
 	// Only such a cluster (a dropped live connection) is retried in the
 	// background; a first connect that fails waits for the user.
 	everReady bool
+	lastReady time.Time
+}
+
+// retainedLocked reports whether conn is kept from before an outage (see
+// Conn.Retained). Callers hold the manager mutex.
+func (e *entry) retainedLocked() bool { return e.conn != nil && e.conn.Retained() }
+
+// setConnLocked replaces the connection, ending any retention of the current
+// one. Callers hold the manager mutex.
+func (e *entry) setConnLocked(c *Conn) {
+	if e.conn != nil {
+		e.conn.setRetained(false)
+	}
+	e.conn = c
 }
 
 // autoRetryLocked reports whether a failed connect of e may be retried in
@@ -133,8 +171,9 @@ type Manager struct {
 	// Spar ran; they stay editable if they break, so they can be repaired.
 	// Guarded by mu.
 	known map[string]bool
-	// onDisconnect hooks run, outside mu, after a live connection is
-	// dropped by MarkAuthExpired or by a reload. Guarded by mu.
+	// onDisconnect hooks run, outside mu, after a connection is dropped by
+	// MarkAuthExpired, MarkUnreachable (exec contexts), Connect or a reload.
+	// Guarded by mu.
 	onDisconnect []func(id string, conn *Conn)
 
 	// rewatch asks a running Watch to restart on the current sources.
@@ -142,6 +181,8 @@ type Manager struct {
 
 	debounce    time.Duration // watcher debounce; zero means watchDebounce
 	reloadCount atomic.Int64  // watcher-triggered reloads, for tests
+	// newWatcher creates the kubeconfig watcher; tests replace it.
+	newWatcher func() (fileWatcher, error)
 }
 
 // NewManager loads contexts from sources and returns a Manager with every
@@ -165,7 +206,7 @@ func NewManager(cfg *config.Config, sources []string, emit event.Emitter, opts M
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	m := &Manager{cfg: cfg, sources: sources, emit: emit, opts: opts, entries: map[string]*entry{}, known: map[string]bool{}, rewatch: make(chan struct{}, 1)}
+	m := &Manager{cfg: cfg, sources: sources, emit: emit, opts: opts, entries: map[string]*entry{}, known: map[string]bool{}, rewatch: make(chan struct{}, 1), newWatcher: newFSWatcher}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.reload(false)
 	return m
@@ -173,13 +214,17 @@ func NewManager(cfg *config.Config, sources []string, emit event.Emitter, opts M
 
 // infoLocked snapshots e. Callers hold m.mu.
 func (m *Manager) infoLocked(e *entry) Info {
-	return Info{
+	info := Info{
 		ID: e.ctx.ID, Name: e.ctx.Name, Server: e.ctx.Server,
 		DefaultNamespace: e.ctx.Namespace, File: e.ctx.File, Source: e.ctx.Source,
 		Provider: DetectProviderFor(e.ctx),
 		State:    e.state, Message: e.message,
 		Tags: m.tagsLocked(e), Invalid: e.invalid,
 	}
+	if !e.lastReady.IsZero() {
+		info.LastReadyAt = e.lastReady.UTC().Format(time.RFC3339)
+	}
+	return info
 }
 
 // tagsLocked returns e's guard tags: the entry stored under its ID, only if
@@ -275,6 +320,76 @@ func (m *Manager) SetTags(id string, t config.ClusterTags, persist func(*config.
 		}
 	}
 	return m.infoLocked(e), true, nil
+}
+
+// BindTags adds the guards of tags to the entry bound to the context named
+// contextName in the kubeconfig file (as in Info.File), whether or not that
+// context is loaded yet: called before a write that introduces it, the reload
+// that loads it already applies them. Guards are only ever added; a colour is
+// taken only where the entry has none. When nothing changes, persist is not
+// called. Otherwise persist (when non-nil) runs under the manager lock and a
+// failure rolls the change back. A loaded context whose tags changed gets a
+// cluster-state event.
+func (m *Manager) BindTags(file, contextName string, tags config.ClusterTags, persist func(*config.Config) error) error {
+	ref := contextRef{file: absPath(file), name: contextName}
+	m.mu.Lock()
+	var loaded *entry
+	for _, e := range m.entries {
+		if refOf(e.ctx) == ref {
+			loaded = e
+			break
+		}
+	}
+	key := ""
+	if loaded != nil {
+		key = loaded.ctx.ID
+	}
+	for k, t := range m.cfg.Clusters {
+		if (contextRef{t.File, t.Context}) == ref {
+			key = k
+			break
+		}
+	}
+	if key == "" {
+		// Not loaded: keep it under a key no cluster has; the reload that
+		// loads the context re-keys it.
+		for i := 1; ; i++ {
+			key = fmt.Sprintf("unbound/%d/%s", i, contextName)
+			if _, taken := m.cfg.Clusters[key]; !taken && m.entries[key] == nil {
+				break
+			}
+		}
+	}
+	old := m.cfg.Clusters[key]
+	if (contextRef{old.File, old.Context}) != ref {
+		old = config.ClusterTags{File: ref.file, Context: ref.name}
+	}
+	next := old
+	next.Production = old.Production || tags.Production
+	next.ReadOnly = old.ReadOnly || tags.ReadOnly
+	if next.Color == "" {
+		next.Color = tags.Color
+	}
+	if next == old {
+		m.mu.Unlock()
+		return nil
+	}
+	prev := maps.Clone(m.cfg.Clusters)
+	m.cfg.SetTags(key, next)
+	if persist != nil {
+		if err := persist(m.cfg); err != nil {
+			m.cfg.Clusters = prev
+			m.mu.Unlock()
+			return err
+		}
+	}
+	var out []Info
+	if loaded != nil {
+		out = append(out, m.infoLocked(loaded))
+	}
+	m.mu.Unlock()
+	m.send(out...)
+	return nil
 }
 
 // Hotbar returns a copy of the pinned cluster IDs, read under the manager
@@ -419,10 +534,10 @@ func (m *Manager) OnDisconnect(fn func(id string, conn *Conn)) {
 	m.mu.Unlock()
 }
 
-// MarkAuthExpired moves a live (Ready or Degraded) cluster to AuthExpired
-// with msg: it cancels any retry timer, drops the cached Conn so Get reports
-// false, emits cluster-state and then runs the OnDisconnect hooks. It does
-// nothing for a cluster that is unknown, mid-connect or not live, so
+// MarkAuthExpired moves a live (Ready or Degraded) or unreachable cluster to
+// AuthExpired with msg: it cancels any retry timer, drops the cached Conn so
+// Get reports false, emits cluster-state and then runs the OnDisconnect hooks.
+// It does nothing for a cluster that is unknown or has no connection, so
 // repeated reports of one expiry are harmless. conn is the connection the
 // failure was observed on: the call is a no-op unless it is still the
 // cluster's current one (compared under the manager lock), so a late report
@@ -431,14 +546,56 @@ func (m *Manager) OnDisconnect(fn func(id string, conn *Conn)) {
 func (m *Manager) MarkAuthExpired(id string, conn *Conn, msg string) {
 	m.mu.Lock()
 	e := m.entries[id]
+	if m.closed || e == nil || conn == nil || e.conn != conn || (e.state != Ready && e.state != Degraded && !e.retainedLocked()) {
+		m.mu.Unlock()
+		return
+	}
+	e.setConnLocked(nil)
+	var out []Info
+	// While a reconnect is dialling, its result decides the state.
+	if e.state != Connecting {
+		if e.state != Unreachable {
+			e.lastReady = m.opts.Clock.Now()
+		}
+		e.stopRetryLocked()
+		e.state, e.message = AuthExpired, msg
+		out = append(out, m.infoLocked(e))
+	}
+	hooks := append([]func(string, *Conn){}, m.onDisconnect...)
+	m.mu.Unlock()
+	m.send(out...)
+	for _, h := range hooks {
+		h(id, conn)
+	}
+}
+
+// MarkUnreachable moves a live (Ready or Degraded) cluster to Unreachable with
+// msg after sustained network failures on conn; like MarkAuthExpired it is a
+// no-op unless conn is still current. Get then reports false and the usual
+// retry rules apply. conn and its informers are kept, so cached rows stay and
+// a successful reconnect resumes on them. For an exec/auth-provider context
+// the connection is dropped and the OnDisconnect hooks run instead: an
+// informer retrying on its own could re-run the credential plugin.
+func (m *Manager) MarkUnreachable(id string, conn *Conn, msg string) {
+	m.mu.Lock()
+	e := m.entries[id]
 	if m.closed || e == nil || conn == nil || e.conn != conn || (e.state != Ready && e.state != Degraded) {
 		m.mu.Unlock()
 		return
 	}
-	e.stopRetryLocked()
-	e.state, e.message, e.conn = AuthExpired, msg, nil
+	e.state, e.message = Unreachable, msg
+	e.lastReady = m.opts.Clock.Now()
+	var hooks []func(string, *Conn)
+	if e.ctx.ExecAuth {
+		e.setConnLocked(nil)
+		hooks = append(hooks, m.onDisconnect...)
+	} else {
+		conn.setRetained(true)
+	}
+	if e.autoRetryLocked(Unreachable) {
+		m.scheduleRetryLocked(e)
+	}
 	info := m.infoLocked(e)
-	hooks := append([]func(string, *Conn){}, m.onDisconnect...)
 	m.mu.Unlock()
 	m.send(info)
 	for _, h := range hooks {
@@ -446,13 +603,13 @@ func (m *Manager) MarkAuthExpired(id string, conn *Conn, msg string) {
 	}
 }
 
-// Disconnect is the user ending a cluster's connection: it cancels any retry,
-// drops the cached Conn, sets Disconnected and emits cluster-state. It
-// returns the dropped connection (nil when there was none) and false when id
-// is unknown. Unlike MarkAuthExpired it runs no OnDisconnect hooks: the
-// caller (Core) releases the cluster's informers and subscriptions itself,
-// with a "disconnected" reason. A connect in flight is not cancelled; its
-// result is discarded on the next state change. Never dials.
+// Disconnect is the user ending a cluster's connection: it cancels any retry
+// and any connect in flight (whose Connect calls fail), drops the cached Conn,
+// sets Disconnected and emits cluster-state. It returns the dropped connection
+// (nil when there was none) and false when id is unknown. Unlike
+// MarkAuthExpired it runs no OnDisconnect hooks: the caller (Core) releases
+// the cluster's informers and subscriptions itself, with a "disconnected"
+// reason. Never dials.
 func (m *Manager) Disconnect(id string) (*Conn, bool) {
 	m.mu.Lock()
 	e := m.entries[id]
@@ -462,8 +619,10 @@ func (m *Manager) Disconnect(id string) (*Conn, bool) {
 	}
 	conn := e.conn
 	e.stopRetryLocked()
+	e.abortFlightLocked(apierr.New(apierr.Unreachable, "cluster %q was disconnected", id))
 	changed := e.state != Disconnected
-	e.state, e.message, e.conn = Disconnected, "", nil
+	e.setConnLocked(nil)
+	e.state, e.message = Disconnected, ""
 	info := m.infoLocked(e)
 	m.mu.Unlock()
 	if changed {
@@ -472,13 +631,37 @@ func (m *Manager) Disconnect(id string) (*Conn, bool) {
 	return conn, true
 }
 
+// abortFlightLocked cancels a connect in flight; its callers get err (nil
+// selects a default). Callers hold the manager mutex.
+func (e *entry) abortFlightLocked(err *apierr.Error) {
+	if f := e.flight; f != nil {
+		f.superseded = err
+		f.cancel()
+		e.flight = nil
+	}
+}
+
 // Connect establishes (or returns) the connection for id. Concurrent calls
 // for one cluster share a single attempt. A new attempt on a still-connected
 // cluster runs the OnDisconnect hooks for the connection it replaces or, on
-// failure, loses. Failures are *apierr.Error whose
-// code is "unreachable" or "auth_expired".
+// failure, loses; an unreachable cluster instead resumes on the connection it
+// kept. Failures are *apierr.Error whose code is "unreachable" or
+// "auth_expired"; an attempt overtaken by Disconnect or a reload fails with
+// "unreachable".
 func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
+	return m.connect(ctx, id, nil)
+}
+
+// connect is Connect; a background retry passes its stop channel, which is
+// closed (under mu) when the retry has been cancelled.
+func (m *Manager) connect(ctx context.Context, id string, retry <-chan struct{}) (*Conn, error) {
 	m.mu.Lock()
+	select {
+	case <-retry:
+		m.mu.Unlock()
+		return nil, apierr.New(apierr.Unreachable, "retry of cluster %q cancelled", id)
+	default:
+	}
 	e := m.entries[id]
 	switch {
 	case e == nil:
@@ -501,7 +684,9 @@ func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
 			return nil, apierr.New(apierr.Unreachable, "%v", ctx.Err())
 		}
 	}
-	f := &flight{done: make(chan struct{})}
+	dialCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	f := &flight{done: make(chan struct{}), cancel: cancel}
 	e.flight = f
 	e.stopRetryLocked()
 	e.state, e.message = Connecting, ""
@@ -510,38 +695,53 @@ func (m *Manager) Connect(ctx context.Context, id string) (*Conn, error) {
 	m.mu.Unlock()
 	m.send(info)
 
-	conn, err := m.dialBounded(ctx, target)
+	conn, err := m.dialBounded(dialCtx, target)
 
 	m.mu.Lock()
 	var out []Info
 	var replaced *Conn
 	var hooks []func(string, *Conn)
-	if m.closed {
-		f.err = apierr.New(apierr.Internal, "manager closed")
-	} else if m.entries[id] == e && e.flight == f {
-		e.flight = nil
-		if e.conn != nil && e.conn != conn {
+	drop := func() {
+		if e.conn != nil {
 			replaced = e.conn
 			hooks = append(hooks, m.onDisconnect...)
 		}
-		if err == nil {
-			e.state, e.message, e.conn = Ready, "", conn
-			e.backoff, e.delays, e.everReady = 0, nil, true
+		e.setConnLocked(nil)
+	}
+	switch {
+	case m.closed:
+		f.err = apierr.New(apierr.Internal, "manager closed")
+	case m.entries[id] != e || e.flight != f:
+		if f.superseded == nil {
+			f.superseded = apierr.New(apierr.Unreachable, "cluster %q was disconnected or changed while connecting", id)
+		}
+		f.err = f.superseded
+	case err == nil:
+		e.flight = nil
+		if e.retainedLocked() {
+			// Resume on the connection the informers were built on.
+			e.conn.setRetained(false)
 		} else {
-			st, msg := classifyFor(target, err)
-			e.state, e.message, e.conn = st, msg, nil
-			f.err = apierr.New(apierr.Code(st), "%s", msg)
-			if e.autoRetryLocked(st) && !m.closed {
-				m.scheduleRetryLocked(e)
-			}
+			drop()
+			e.conn = conn
+		}
+		f.conn = e.conn
+		e.state, e.message = Ready, ""
+		e.backoff, e.delays, e.everReady = 0, nil, true
+		e.lastReady = m.opts.Clock.Now()
+		out = append(out, m.infoLocked(e))
+	default:
+		e.flight = nil
+		st, msg := classifyFor(target, err)
+		if !e.retainedLocked() || st != Unreachable {
+			drop()
+		}
+		e.state, e.message = st, msg
+		f.err = apierr.New(apierr.Code(st), "%s", msg)
+		if e.autoRetryLocked(st) {
+			m.scheduleRetryLocked(e)
 		}
 		out = append(out, m.infoLocked(e))
-	} else if err != nil {
-		st, msg := classifyFor(target, err)
-		f.err = apierr.New(apierr.Code(st), "%s", msg)
-	}
-	if err == nil && f.err == nil {
-		f.conn = conn
 	}
 	m.mu.Unlock()
 	close(f.done)
@@ -645,7 +845,7 @@ func (m *Manager) scheduleRetryLocked(e *entry) {
 	go func() {
 		select {
 		case <-t.C():
-			_, _ = m.Connect(m.ctx, id)
+			_, _ = m.connect(m.ctx, id, stop)
 		case <-stop:
 		}
 	}()
@@ -806,7 +1006,8 @@ func (m *Manager) reload(notify bool) {
 // dropLocked releases e's timer and connection. Callers hold m.mu.
 func (m *Manager) dropLocked(e *entry) {
 	e.stopRetryLocked()
-	e.conn = nil
+	e.abortFlightLocked(nil)
+	e.setConnLocked(nil)
 }
 
 // Close stops all retries and drops every connection.

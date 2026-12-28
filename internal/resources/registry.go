@@ -138,7 +138,7 @@ func Discover(d discovery.DiscoveryInterface, crds []*unstructured.Unstructured)
 			gk := schema.GroupKind{Group: gv.Group, Kind: r.Kind}
 			crd := crdByKind[gk]
 			headers := []ColumnHeader{}
-			for _, d := range ColumnsFor(gk, crd) {
+			for _, d := range ColumnsFor(gk, gv.Version, crd) {
 				headers = append(headers, d.Header)
 			}
 			verbs := r.Verbs

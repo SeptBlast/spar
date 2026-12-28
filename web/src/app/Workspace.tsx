@@ -6,8 +6,10 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { ClusterPicker } from '@/features/catalog/ClusterPicker'
 import { HEALTH_DOT_CLASS, shortName, STATE_LABEL } from '@/features/clusters/health'
-import { useClusterUsable } from '@/features/clusters/useClusterUsable'
+import { isViewable } from '@/features/clusters/clusterStore'
+import { useClusterUsable, useClusterViewable } from '@/features/clusters/useClusterUsable'
 import { useDiscovery } from '@/features/nav/discovery'
+import { usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
 import { Splitter } from '@/features/layout/Splitter'
 import { ApplicationsView } from '@/features/nav/ApplicationsView'
 import { ClusterOverview } from '@/features/overview/ClusterOverview'
@@ -15,6 +17,7 @@ import { Filters } from '@/features/resources/Filters'
 import { ResourceTable } from '@/features/resources/ResourceTable'
 import { usePodMetrics } from '@/features/resources/usePodMetrics'
 import { usePaneCluster, usePaneSubscription } from '@/features/resources/useSubscription'
+import { formatAbsolute } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { MIN_PANE_SIZE, usePane, usePanes } from '@/state/panes'
 import type { ObjectRef } from '@/transport/types'
@@ -104,19 +107,50 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
     }
   }, [cluster, paneId, update, followsFocus])
 
-  const usable = useClusterUsable(cluster)
+  // Usable, or unreachable with data already on screen.
+  const viewable = useClusterViewable(cluster)
   const focused = usePanes((s) => s.focused === paneId)
   const compare = pane?.compareClusters
-  const compareNames = useStore(clusters, (s) =>
-    (compare ?? []).map((id) => shortName(s.clusters.find((c) => c.id === id)?.name ?? id)).join(', '),
-  )
+  const all = useStore(clusters, (s) => s.clusters)
+  const compareNames = (compare ?? []).map((id) => shortName(all.find((c) => c.id === id)?.name ?? id)).join(', ')
   const connect = useStore(clusters, (s) => s.connect)
+  const connectErrors = useStore(clusters, (s) => s.connectErrors)
+  usePaneTypeGuard(paneId)
+  // A merged table lists several clusters: each is connected, or offered,
+  // on its own.
+  const merged = !!compare && compare.length > 1 && pane?.view === 'resources' && !!pane.gvr
+  const shownClusters = merged ? compare : cluster ? [cluster] : []
+  const missing = useStore(clusters, (s) =>
+    merged ? compare.filter((id) => !isViewable(s, id)).join('\n') : '',
+  )
+  const staleIds = useStore(clusters, (s) =>
+    shownClusters.filter((id) => s.stale[id] && isViewable(s, id)).join('\n'),
+  )
+  const missingIds = missing ? missing.split('\n') : []
+  const readOnly = shownClusters.every((id) => all.find((c) => c.id === id)?.tags.readOnly)
+  const clusterGuards = Object.fromEntries(
+    all.map((c) => [c.id, { name: shortName(c.name), production: c.tags.production, readOnly: c.tags.readOnly }]),
+  )
+  const prompts = missingIds.map((id) => {
+    const c = all.find((x) => x.id === id)
+    return (
+      <ConnectCard
+        key={id}
+        name={c?.name ?? id}
+        connecting={c?.state === 'connecting'}
+        error={connectErrors[id]?.message ?? c?.message}
+        onConnect={() => void connect(id, { focus: false })}
+      />
+    )
+  })
 
   let body
   if (!loaded) body = <Centered>Loading kubeconfig contexts…</Centered>
   // No cluster chosen yet: list them all here, not only in the catalog.
   else if (!info) body = <ClusterPicker store={clusters} />
-  else if (!usable)
+  else if (merged && missingIds.length === compare.length)
+    body = <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-6">{prompts}</div>
+  else if (!merged && !viewable)
     body = (
       <ConnectPlaceholder
         id={info.id}
@@ -132,6 +166,7 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
   else
     body = (
       <>
+        {prompts.length > 0 && <div className="flex shrink-0 flex-col gap-2 border-b px-3 py-2">{prompts}</div>}
         <Filters paneId={paneId} selectorError={error?.code === 'invalid' ? error : null} />
         {error && error.code !== 'invalid' ? (
           <Centered>
@@ -148,7 +183,7 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
             state={state}
             loading={loading}
             onSelect={(ref) => update(paneId, { selection: ref })}
-            readOnly={info.tags.readOnly}
+            readOnly={readOnly}
             onDeleteSelected={setBulkDelete}
           />
         )}
@@ -184,7 +219,7 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
               <span className="rounded bg-production/15 px-1.5 text-xs font-medium text-production">production</span>
             )}
             {info.tags.readOnly && <span className="text-xs text-muted-foreground">read-only</span>}
-            {usable && (
+            {viewable && (
               <Button
                 variant="ghost"
                 size="icon"
@@ -229,6 +264,33 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
           </Button>
         </div>
       )}
+      {staleIds &&
+        staleIds.split('\n').map((id) => {
+          const c = all.find((x) => x.id === id)
+          const name = c?.name ?? id
+          return (
+            <div
+              key={id}
+              role="status"
+              className="flex shrink-0 items-center gap-2 border-b bg-status-warn/10 px-3 py-1 text-xs text-status-warn"
+            >
+              <span className="truncate">
+                {merged && `${shortName(name)}: `}Unreachable
+                {c?.lastReadyAt && ` since ${formatAbsolute(new Date(c.lastReadyAt))}`} - showing cached data
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="ml-auto h-6 px-2 text-xs"
+                aria-label={`Reconnect ${name}`}
+                disabled={c?.state === 'connecting'}
+                onClick={() => void connect(id, { focus: false })}
+              >
+                {c?.state === 'connecting' ? 'Connecting…' : 'Reconnect'}
+              </Button>
+            </div>
+          )
+        })}
       {body}
       {bulkDelete && info && (
         <ConfirmDeleteDialog
@@ -236,6 +298,7 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
           targets={bulkDelete}
           production={info.tags.production}
           readOnly={info.tags.readOnly}
+          clusterGuards={clusterGuards}
           onOpenChange={(o) => !o && setBulkDelete(null)}
         />
       )}
@@ -312,25 +375,44 @@ function ConnectPlaceholder({
   const clusters = useClusterStore()
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-      <div className="mx-6 mt-6 flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
-        <span className="grid min-w-0 flex-1 gap-0.5">
-          <span className="truncate font-medium" title={name}>
-            {shortName(name)}
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {connecting ? 'Connecting…' : 'Not connected. Nothing is contacted until you connect.'}
-          </span>
-          {error && (
-            <span role="alert" className="text-xs break-words text-status-error">
-              Could not connect: {error}
-            </span>
-          )}
-        </span>
-        <Button size="sm" aria-label={`Connect ${name}`} disabled={connecting} onClick={onConnect}>
-          {connecting ? 'Connecting…' : 'Connect'}
-        </Button>
+      <div className="mx-6 mt-6">
+        <ConnectCard name={name} connecting={connecting} error={error} onConnect={onConnect} />
       </div>
       <ClusterPicker store={clusters} exclude={id} />
+    </div>
+  )
+}
+
+/** One cluster that is not connected, with its Connect button. */
+function ConnectCard({
+  name,
+  connecting,
+  error,
+  onConnect,
+}: {
+  name: string
+  connecting: boolean
+  error?: string
+  onConnect: () => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="truncate font-medium" title={name}>
+          {shortName(name)}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {connecting ? 'Connecting…' : 'Not connected. Nothing is contacted until you connect.'}
+        </span>
+        {error && (
+          <span role="alert" className="text-xs break-words text-status-error">
+            Could not connect: {error}
+          </span>
+        )}
+      </span>
+      <Button size="sm" aria-label={`Connect ${name}`} disabled={connecting} onClick={onConnect}>
+        {connecting ? 'Connecting…' : 'Connect'}
+      </Button>
     </div>
   )
 }

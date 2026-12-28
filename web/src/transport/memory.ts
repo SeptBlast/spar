@@ -1,10 +1,12 @@
 import { SparError, toSparError, type Transport } from './transport'
 import type { ApiMethods, SparEvent } from './types'
 
-export type MemoryHandlers = { [K in keyof ApiMethods]?: ApiMethods[K] }
+export type MemoryHandlers = { [K in keyof ApiMethods]?: ApiMethods[K] } & {
+  SaveTextFile?: Transport['saveTextFile']
+}
 
 export interface MemoryTransport extends Transport {
-  /** Every call made, as [method, ...args]. */
+  /** Every call made, as [method, ...args]; saveTextFile is 'SaveTextFile'. */
   calls: unknown[][]
   /** Every URL passed to openURL; nothing is opened. */
   opened: string[]
@@ -21,6 +23,17 @@ export function createMemoryTransport(handlers: MemoryHandlers = {}): MemoryTran
   const listeners = new Set<(e: SparEvent) => void>()
   const calls: unknown[][] = []
   const opened: string[] = []
+  const invoke = (m: keyof MemoryHandlers, args: unknown[]): Promise<unknown> => {
+    calls.push([m, ...args])
+    const fn = handlers[m] as ((...a: unknown[]) => Promise<unknown>) | undefined
+    return fn
+      ? Promise.resolve()
+          .then(() => fn(...args))
+          .catch((reason: unknown) => {
+            throw toSparError(reason)
+          })
+      : Promise.reject(new SparError('internal', `${m} is not available in this transport`))
+  }
   return {
     calls,
     opened,
@@ -31,16 +44,10 @@ export function createMemoryTransport(handlers: MemoryHandlers = {}): MemoryTran
       for (const h of [...listeners]) h(ev)
     },
     call(m, ...args) {
-      calls.push([m, ...args])
-      const fn = handlers[m] as ((...a: unknown[]) => Promise<unknown>) | undefined
-      const p: Promise<unknown> = fn
-        ? Promise.resolve()
-            .then(() => fn(...args))
-            .catch((reason: unknown) => {
-              throw toSparError(reason)
-            })
-        : Promise.reject(new SparError('internal', `${m} is not available in this transport`))
-      return p as ReturnType<ApiMethods[typeof m]>
+      return invoke(m, args) as ReturnType<ApiMethods[typeof m]>
+    },
+    saveTextFile(name, content) {
+      return invoke('SaveTextFile', [name, content]) as Promise<boolean>
     },
     onEvent(h) {
       listeners.add(h)

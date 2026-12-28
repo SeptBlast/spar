@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,6 +169,143 @@ func TestBootstrapConfirmShowsNativeDialog(t *testing.T) {
 			assert.Equal(t, []string{"Cancel", "Continue"}, shown.Buttons)
 		})
 	}
+}
+
+func TestSaveTextFileSanitizesDefaultName(t *testing.T) {
+	long := strings.Repeat("a", 300)
+	for _, tt := range []struct{ in, want string }{
+		{"web-0_app.v1.log", "web-0_app.v1.log"},
+		{"../../etc/pa ss\x00wd", "_.._etc_pa_ss_wd"},
+		{`a\b:c*é.log`, "a_b_c__.log"},
+		{"", "spar.log"},
+		{"..", "spar.log"},
+		{".hidden.log", "hidden.log"},
+		{long + ".log", long[:maxFileName-4] + ".log"},
+		{"a." + long, ("a." + long)[:maxFileName]},
+	} {
+		var got runtime.SaveDialogOptions
+		a := startedWithSaveDialog(t, func(o runtime.SaveDialogOptions) (string, error) {
+			got = o
+			return "", nil
+		})
+		_, err := a.SaveTextFile(tt.in, "x")
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, got.DefaultFilename, "input %q", tt.in)
+		assert.True(t, got.CanCreateDirectories)
+		assert.Equal(t, []runtime.FileFilter{{DisplayName: "Log files", Pattern: "*.log;*.txt"}}, got.Filters)
+	}
+}
+
+func TestSaveTextFileCancelSavesNothing(t *testing.T) {
+	a := startedWithSaveDialog(t, func(runtime.SaveDialogOptions) (string, error) { return "", nil })
+	saved, err := a.SaveTextFile("a.log", "x")
+	require.NoError(t, err)
+	assert.False(t, saved)
+}
+
+func TestSaveTextFileWritesPrivateFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.log")
+	// Overwriting a world-readable file must tighten its mode.
+	require.NoError(t, os.WriteFile(path, []byte("old content, longer than new"), 0o644))
+	a := startedWithSaveDialog(t, func(runtime.SaveDialogOptions) (string, error) { return path, nil })
+
+	saved, err := a.SaveTextFile("out.log", "one\ntwo\n")
+	require.NoError(t, err)
+	assert.True(t, saved)
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "one\ntwo\n", string(got))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "no temp file left behind")
+}
+
+func TestSaveTextFileFailures(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "taken")
+	require.NoError(t, os.Mkdir(target, 0o700))
+	for _, tt := range []struct {
+		name   string
+		dialog func(runtime.SaveDialogOptions) (string, error)
+	}{
+		{"dialog error", func(runtime.SaveDialogOptions) (string, error) { return "", errors.New("no window") }},
+		{"dialog panic", func(runtime.SaveDialogOptions) (string, error) { panic("boom") }},
+		{"rename fails", func(runtime.SaveDialogOptions) (string, error) { return target, nil }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := startedWithSaveDialog(t, tt.dialog)
+			saved, err := a.SaveTextFile("a.log", "x")
+			assert.False(t, saved)
+			require.Error(t, err)
+			var got apierr.Error
+			require.NoError(t, json.Unmarshal([]byte(err.Error()), &got))
+			assert.Equal(t, apierr.Internal, got.Code)
+		})
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "no temp file left behind")
+}
+
+func TestSaveTextFileSizeCap(t *testing.T) {
+	orig := maxSaveBytes
+	maxSaveBytes = 4
+	t.Cleanup(func() { maxSaveBytes = orig })
+	path := filepath.Join(t.TempDir(), "out.log")
+	shown := 0
+	a := startedWithSaveDialog(t, func(runtime.SaveDialogOptions) (string, error) {
+		shown++
+		return path, nil
+	})
+
+	saved, err := a.SaveTextFile("a.log", "12345")
+	assert.False(t, saved)
+	require.Error(t, err)
+	var got apierr.Error
+	require.NoError(t, json.Unmarshal([]byte(err.Error()), &got))
+	assert.Equal(t, apierr.Invalid, got.Code)
+	assert.Zero(t, shown, "no dialog for content that cannot be saved")
+
+	saved, err = a.SaveTextFile("a.log", "1234")
+	require.NoError(t, err)
+	assert.True(t, saved)
+}
+
+// startedWithSaveDialog returns a started App whose save dialog is dialog.
+func startedWithSaveDialog(t *testing.T, dialog func(runtime.SaveDialogOptions) (string, error)) *App {
+	t.Helper()
+	ctx := context.WithValue(context.Background(), ctxKey{}, "wails")
+	orig := saveFileDialog
+	t.Cleanup(func() { saveFileDialog = orig })
+	saveFileDialog = func(c context.Context, o runtime.SaveDialogOptions) (string, error) {
+		assert.Equal(t, ctx, c)
+		return dialog(o)
+	}
+	a := NewWithAPI(&stubAPI{})
+	a.Startup(ctx)
+	return a
+}
+
+// transportOnly lists the exported App methods that are deliberately not
+// core.API methods: the Wails lifecycle hooks and desktop-only features.
+// Everything bound is reachable from the webview, so additions need review.
+var transportOnly = []string{"SaveTextFile", "Shutdown", "Startup"}
+
+func TestAppBindsNothingBeyondAPIAndAllowlist(t *testing.T) {
+	apiT := reflect.TypeFor[core.API]()
+	appT := reflect.TypeFor[*App]()
+	var extra []string
+	for i := range appT.NumMethod() {
+		name := appT.Method(i).Name
+		if _, ok := apiT.MethodByName(name); !ok {
+			extra = append(extra, name)
+		}
+	}
+	assert.ElementsMatch(t, transportOnly, extra)
 }
 
 // Every core.API method is bound with the same name and arguments minus ctx.

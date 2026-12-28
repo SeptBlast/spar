@@ -1,6 +1,6 @@
 // Package wails is the Wails v2 desktop adapter. App is the struct bound to
 // the webview: it exposes one method per core.API method (Wails supplies the
-// context), turns every error into the JSON string of an *apierr.Error, and
+// context) plus desktop-only ones such as SaveTextFile, turns every error into the JSON string of an *apierr.Error, and
 // pushes every backend event on the single "spar:event" channel.
 package wails
 
@@ -8,7 +8,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,11 +31,19 @@ import (
 // EventChannel is the one Wails event name every backend event is sent on.
 const EventChannel = "spar:event"
 
-// eventsEmit and messageDialog are the Wails runtime calls; tests replace them.
+// eventsEmit, messageDialog and saveFileDialog are the Wails runtime calls;
+// tests replace them.
 var (
-	eventsEmit    = runtime.EventsEmit
-	messageDialog = runtime.MessageDialog
+	eventsEmit     = runtime.EventsEmit
+	messageDialog  = runtime.MessageDialog
+	saveFileDialog = runtime.SaveFileDialog
 )
+
+// maxFileName caps the default name offered by the save dialog.
+const maxFileName = 128
+
+// maxSaveBytes caps the content of SaveTextFile; tests shrink it.
+var maxSaveBytes = 256 << 20
 
 // callTimeout bounds every bound call; tests shorten it. Work that outlives a
 // call (sessions, subscriptions) is not tied to the call's context.
@@ -376,4 +387,94 @@ func (a *App) SetContextNamespace(path, name, namespace string) error {
 	return call0(a, func(ctx context.Context, api core.API) error {
 		return api.SetContextNamespace(ctx, path, name, namespace)
 	})
+}
+
+// SaveTextFile asks the user where to save content with a native dialog (the
+// webview cannot download files) and writes it there, readable by the user
+// only. saved is false when the user cancels. It is desktop-only, not part of
+// core.API, and has no timeout because it waits for the user.
+func (a *App) SaveTextFile(defaultName, content string) (saved bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			saved, err = false, panicErr(r)
+		}
+	}()
+	if len(content) > maxSaveBytes {
+		return false, wrap(apierr.New(apierr.Invalid, "content is too large to save (%d bytes, limit %d)", len(content), maxSaveBytes))
+	}
+	a.mu.RLock()
+	ctx := a.ctx
+	a.mu.RUnlock()
+	if ctx == nil {
+		return false, wrap(apierr.New(apierr.Internal, "backend not started"))
+	}
+	path, err := saveFileDialog(ctx, runtime.SaveDialogOptions{
+		DefaultFilename:      fileName(defaultName),
+		Filters:              []runtime.FileFilter{{DisplayName: "Log files", Pattern: "*.log;*.txt"}},
+		CanCreateDirectories: true,
+	})
+	if err != nil {
+		return false, wrap(apierr.New(apierr.Internal, "save dialog: %v", err))
+	}
+	if path == "" {
+		return false, nil
+	}
+	if err := writePrivateFile(path, content); err != nil {
+		return false, wrap(apierr.New(apierr.Internal, "save file: %v", err))
+	}
+	return true, nil
+}
+
+// fileName reduces name to a safe default file name: ASCII letters, digits,
+// '.', '_' and '-', not hidden, at most maxFileName long (keeping a short
+// extension).
+func fileName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			return r
+		}
+		return '_'
+	}, name)
+	name = strings.TrimLeft(name, ".")
+	if name == "" {
+		return "spar.log"
+	}
+	if len(name) <= maxFileName {
+		return name
+	}
+	ext := filepath.Ext(name)
+	if len(ext) > 16 {
+		ext = ""
+	}
+	return name[:maxFileName-len(ext)] + ext
+}
+
+// writePrivateFile atomically replaces path with content at mode 0600: a
+// failure leaves any existing file untouched.
+func writePrivateFile(path, content string) (err error) {
+	f, err := os.CreateTemp(filepath.Dir(path), ".spar-save-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(f.Name())
+		}
+	}()
+	// CreateTemp's 0600 is subject to the umask.
+	if err := f.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }

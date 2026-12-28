@@ -83,7 +83,7 @@ func (c *Core) Get(ctx context.Context, ref stream.ObjectRef, opts GetOptions) (
 	}
 	u, err := resourceFor(conn.Dynamic, ref).Get(ctx, ref.Name, metav1.GetOptions{})
 	if err != nil {
-		return nil, apierr.FromK8s(err)
+		return nil, c.apiError(ref.Cluster, conn, err)
 	}
 	return render(ref, u, opts.RevealSecret)
 }
@@ -104,12 +104,12 @@ func (c *Core) Events(ctx context.Context, ref stream.ObjectRef) ([]EventItem, e
 		meta, err = r.Get(ctx, ref.Name, metav1.GetOptions{})
 	}
 	if err != nil {
-		return nil, apierr.FromK8s(err)
+		return nil, c.apiError(ref.Cluster, conn, err)
 	}
 	sel := fields.OneTermEqualSelector("involvedObject.uid", string(meta.GetUID())).String()
 	list, err := conn.Kube.CoreV1().Events(ref.Namespace).List(ctx, metav1.ListOptions{FieldSelector: sel})
 	if err != nil {
-		return nil, apierr.FromK8s(err)
+		return nil, c.apiError(ref.Cluster, conn, err)
 	}
 	items := make([]EventItem, 0, len(list.Items))
 	for i := range list.Items {
@@ -187,7 +187,7 @@ func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string,
 	if n, ok := replicasOf(u); ok && n == 0 && c.tags(ref.Cluster).Production {
 		cur, err := resourceFor(conn.Dynamic, ref).Get(ctx, ref.Name, metav1.GetOptions{})
 		if err != nil {
-			return nil, apierr.FromK8s(err)
+			return nil, c.apiError(ref.Cluster, conn, err)
 		}
 		if was, ok := replicasOf(cur); ok && was > 0 {
 			if err := c.confirm("Scale to zero in production?", fmt.Sprintf("Scale %s %q in namespace %q on production cluster %q from %v replicas to 0?",
@@ -213,7 +213,7 @@ func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string,
 	}
 	out, err := resourceFor(conn.Dynamic, ref).Update(ctx, u, metav1.UpdateOptions{})
 	if err != nil {
-		return nil, apierr.FromK8s(err)
+		return nil, c.apiError(ref.Cluster, conn, err)
 	}
 	return render(ref, out, false)
 }
@@ -289,7 +289,7 @@ func (c *Core) Delete(ctx context.Context, ref stream.ObjectRef, opts DeleteOpti
 		return err
 	}
 	if err := resourceFor(conn.Dynamic, ref).Delete(ctx, ref.Name, metav1.DeleteOptions{}); err != nil {
-		return apierr.FromK8s(err)
+		return c.apiError(ref.Cluster, conn, err)
 	}
 	return nil
 }

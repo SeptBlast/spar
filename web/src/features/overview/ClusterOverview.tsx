@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, type ReactNode } from 'react'
-import { useTransport } from '@/app/spar'
+import { useStore } from 'zustand'
+import { useClusterStore, useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { ResourcesCard, UsageBar } from '@/features/details/ResourcesCard'
@@ -151,7 +152,7 @@ function Inventory({ rows, mig }: { rows: GPUInventoryRow[]; mig: boolean }) {
  * by family and product. ClusterSummary is called only for a usable cluster
  * (never connecting), on demand and every 30s while the window is visible,
  * one call at a time. The last summary is cached for the cluster tree
- * tooltip.
+ * tooltip, and stays shown while the cluster is stale.
  */
 export function ClusterOverview({ paneId }: { paneId: string }) {
   const transport = useTransport()
@@ -169,10 +170,16 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
   useEffect(() => {
     if (cluster && summary.data) cache(cluster, summary.data)
   }, [cluster, summary.data, cache])
+  // Unreachable: no more calls, but the last summary stays (under the pane's banner).
+  const stale = useStore(useClusterStore(), (s) => !!(cluster && s.stale[cluster]))
+  const cached = useSummaryCache((s) => (cluster ? s.byCluster[cluster]?.summary : undefined))
+  const data = summary.data ?? (stale ? cached : undefined)
+  // Opened while unreachable: there are no nodes to count.
+  const noNodes = stale && state.columns.length === 0
 
   const health = nodeHealth(state)
-  const gpuRows = summary.data?.gpus ?? []
-  const totals = summary.data?.totals ?? []
+  const gpuRows = data?.gpus ?? []
+  const totals = data?.totals ?? []
   const total = (name: string) => totals.find((l) => l.name === name)
   const wholeRows = gpuRows.filter((r) => r.unit !== 'mig-slice')
   const migRows = gpuRows.filter((r) => r.unit === 'mig-slice')
@@ -180,7 +187,7 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
   const gpuCordoned = gpuRows.reduce((n, r) => n + r.cordoned, 0)
   // The live node list is newer than the last summary: once it has loaded,
   // it alone decides; until then the summary's GPU-node counts stand in.
-  const live = !loading && !nodesError
+  const live = !loading && !nodesError && !noNodes
   const notReady = live ? health.notReady : gpuNotReady
   const cordoned = live ? health.cordoned : gpuCordoned
 
@@ -191,7 +198,15 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
         <span className="text-sm text-muted-foreground">
           Nodes{' '}
           <span data-testid="overview-node-count" className="text-foreground tabular-nums">
-            {nodesError ? <span className="text-status-error">{nodesError.message}</span> : loading ? '…' : state.byKey.size}
+            {nodesError ? (
+              <span className="text-status-error">{nodesError.message}</span>
+            ) : loading ? (
+              '…'
+            ) : noNodes ? (
+              '—'
+            ) : (
+              state.byKey.size
+            )}
           </span>
         </span>
         <Pill
@@ -225,8 +240,10 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
         </p>
       )}
 
-      {!summary.data ? (
-        !summary.error && <p className="text-xs text-muted-foreground">Loading resource totals…</p>
+      {!data ? (
+        !summary.error && (
+          <p className="text-xs text-muted-foreground">{stale ? 'No resource totals cached.' : 'Loading resource totals…'}</p>
+        )
       ) : (
         <>
           <div className="flex flex-wrap gap-3">

@@ -30,7 +30,9 @@ function Harness(props: { onPalette(): void; onDebug(): void }) {
   useKeymap(props)
   return (
     <div data-region="workspace">
-      <input aria-label="Search" />
+      <div data-pane-id="pane-1">
+        <input aria-label="Search" />
+      </div>
     </div>
   )
 }
@@ -91,6 +93,26 @@ describe('useKeymap', () => {
     expect(selected()).toBeNull()
     expect(useIntents.getState().intent).toBeNull()
     expect(search).toHaveValue('jel')
+  })
+
+  it("/ focuses the focused pane's search, not the first one", async () => {
+    render(
+      <div data-region="workspace">
+        <div data-pane-id="pane-1">
+          <input aria-label="Search" />
+        </div>
+        <div data-pane-id="pane-2">
+          <input aria-label="Search" />
+        </div>
+      </div>,
+    )
+    setup()
+    usePanes.getState().split('pane-1', 'h')
+    const focused = usePanes.getState().focused
+    const second = document.querySelectorAll('[data-pane-id="pane-2"] input')[0] as HTMLElement
+    second.parentElement!.dataset.paneId = focused
+    await userEvent.keyboard('/')
+    expect(second).toHaveFocus()
   })
 
   it('/ focuses search; ⌘K and ⌘⇧D open the palette and debug panel, even from an input', async () => {

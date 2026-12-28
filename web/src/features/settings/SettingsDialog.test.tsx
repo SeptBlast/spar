@@ -136,7 +136,7 @@ describe('KubeconfigEditor', () => {
     await userEvent.click(save)
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(writes.at(-1)).toEqual(['/home/u/.kube/config', 'apiVersion: v1\nkind: Config\ncurrent-context: a\n'])
-    expect(await screen.findByRole('status')).toHaveTextContent('Saved. A backup was kept as config.bak')
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved. A timestamped backup was kept as config.bak.<time>')
   })
 
   it('KubeconfigEditor stays quiet and keeps text when the user cancels the confirmation', async () => {

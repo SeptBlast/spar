@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Reflects branch `feat/phase-1-core` at commit `e7bc50e` (Phase 1 backend Tasks 1–17, 24, 27, 28, 28b and UI Tasks 18–21, 25, 29–31 done). Task 21 awaits its independent review and live check |
-| **Date** | 2026-10-21 |
-| **Sources** | [Design spec](../superpowers/specs/2026-10-19-spar-design.md), [ADRs](../adr/README.md), [Phase 1 plan](../superpowers/plans/2026-10-20-phase-1-core-desktop.md), [Phase 1 build log](../progress/phase-1.md), `internal/*`, `web/src/**`, `cmd/spar`, `test/*` |
+| **Status** | Living document. Reflects `main` at `af247cc` plus the in-progress log-download binding: Phase 1 complete (Tasks 1–33 and 28b) and the Phase 0 security hardening and release pipeline merged. The final review and acceptance walkthrough are still open ([production readiness](../progress/production-readiness.md)) |
+| **Date** | 2026-12-28 |
+| **Sources** | [Design spec](../superpowers/specs/2026-10-19-spar-design.md), [ADRs](../adr/README.md), [Phase 1 plan](../superpowers/plans/2026-10-20-phase-1-core-desktop.md), [Phase 1 build log](../progress/phase-1.md), [production readiness](../progress/production-readiness.md), `internal/*`, `web/src/**`, `cmd/spar`, `test/*` |
 | **Interactive version** | [hld.html](hld.html) (standalone page with the main diagrams) |
 
 ## Status legend
@@ -14,8 +14,8 @@ Every diagram uses the same classes:
 | Class | Meaning |
 |---|---|
 | **BUILT** | Code exists on the branch today and is covered by tests: Go under `internal/`, `cmd/spar`, `test/`, and the React UI under `web/src/`. |
-| **IN PROGRESS** | None. Task 21 (logs and terminal dock) is BUILT (`e7bc50e`) but not yet independently reviewed or checked on a live cluster. |
-| **PLANNED** | Specified, not yet written: Phase 1 Tasks 22, 23, 26, 32, 33, and Phases 2–6. |
+| **IN PROGRESS** | No component. Phase A (flaky tests, final review, acceptance walkthrough) is open. |
+| **PLANNED** | Specified, not yet written: Phases 2–6. |
 | **EXTERNAL** | Systems Spar talks to but does not own. |
 
 In Mermaid, BUILT nodes are green with a solid border, IN PROGRESS nodes are amber, PLANNED nodes are dashed grey, and EXTERNAL nodes are blue.
@@ -69,7 +69,7 @@ flowchart LR
     desk -->|"list, watch, CRUD, exec, logs<br/>only after a user action"| kapi
     desk -->|"runs via client-go,<br/>never retried unattended"| execp
     execp -->|"token or cert"| kapi
-    desk -->|"read + fsnotify"| kcfg
+    desk -->|"read + fsnotify,<br/>in-app edits with backup"| kcfg
     desk -->|"read/write 0700/0600"| home
     desk -->|"PodMetrics, 30 s poll"| msrv
     desk -.->|"AI keys, Phase 4"| keych
@@ -89,7 +89,7 @@ flowchart LR
     class kapi,execp,kcfg,home,msrv,keych,prom,ai,idp,vault ext
 ```
 
-- **Spar desktop is BUILT** as a deliverable: `cmd/spar` embeds the React bundle (`web` package) and binds `core.API` through `internal/transport/wails`. `make build` produces `Spar.app`. Several Phase 1 UI features are still planned (§15).
+- **Spar desktop is BUILT** as a deliverable: `cmd/spar` embeds the React bundle (`web` package) and binds `core.API` through `internal/transport/wails`. `make build` produces `Spar.app`; a `vX.Y.Z` tag builds a signed, notarized universal DMG (`.github/workflows/release.yml`). Phase 1 is complete (§15).
 - Desktop mode has **no TCP listener** (spec §8.6). Credentials stay in-process.
 - The kube-apiserver and the credential plugins are contacted only after the user clicks, expands, uses the hotbar, or presses Connect/Retry (§5).
 - metrics-server is read through the cluster's aggregated API (`metrics.k8s.io/v1beta1`) by `core.PodMetrics`; it is not a separate connection.
@@ -102,7 +102,7 @@ flowchart LR
 ```mermaid
 flowchart TB
     subgraph ui["React UI: web/src"]
-        views["Feature folders: catalog, nav, resources,<br/>details, editor, actions, overview, clusters"]
+        views["Feature folders: catalog, nav, resources,<br/>details, editor, actions, overview, clusters,<br/>dock, logs, terminal, palette, settings, compare"]
         state["State: zustand stores<br/>clusterStore, panes, rows"]
         tr["transport.ts<br/>Transport interface"]
         wt["WailsTransport"]
@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 23 methods"]
+    api["core.API<br/>internal/core, 32 methods"]
     wa --> api
     ws -.-> api
 
@@ -162,44 +162,56 @@ flowchart TB
 
 | Container | Responsibility | Status |
 |---|---|---|
-| React UI (`web/`) | React 19, TypeScript 7, Vite 8, TanStack Table v9 / Virtual, Monaco (bundled), zustand, Tailwind 4 + shadcn/ui (Radix). Picks its transport at boot (`defaultTransport`): Wails bindings inside the webview, an empty in-memory transport in a plain browser. xterm.js (lazily loaded) for the dock's shells. | BUILT (Tasks 18–21, 25, 29–31); Tasks 22, 26, 32, 33 PLANNED |
-| `cmd/spar` | Wails v2 desktop entry point. Embeds `web/dist`, calls `wailsapp.CoreBootstrap`, bundle id `dev.spar.Spar`. | BUILT (Task 18) |
-| Wails adapter (`internal/transport/wails`) | `App` exposes one method per `core.API` method (a parity test checks this). Recovers panics at the boundary, turns errors into the JSON of `apierr.Error`, pushes events as `runtime.EventsEmit(ctx, "spar:event", ev)`, drops emits after shutdown. | BUILT (Task 18) |
+| React UI (`web/`) | React 19, TypeScript 7, Vite 8, TanStack Table v9 / Virtual, Monaco (bundled), zustand, Tailwind 4 + shadcn/ui (Radix). Picks its transport at boot (`defaultTransport`): Wails bindings inside the webview, an empty in-memory transport in a plain browser. xterm.js (lazily loaded) for the dock's shells. | BUILT (Phase 1) |
+| `cmd/spar` | Wails v2 desktop entry point. Embeds `web/dist`, calls `wailsapp.CoreBootstrap`, disables file drops into the webview, shows `buildinfo.Version` in About; bundle id `dev.spar.Spar`. | BUILT (Task 18) |
+| Wails adapter (`internal/transport/wails`) | `App` exposes one method per `core.API` method, plus the desktop-only `SaveTextFile` and the `Startup`/`Shutdown` lifecycle hooks (a test pins this exact set). Recovers panics at the boundary, bounds bound calls to 30 s, turns errors into the JSON of `apierr.Error`, shows the native confirmation dialog, pushes events as `runtime.EventsEmit(ctx, "spar:event", ev)`, drops emits after shutdown. | BUILT (Task 18, Phase 0) |
+| `internal/buildinfo` | `Version`, set with `-ldflags` at release ("dev" otherwise). Shown in About and the Debug panel, stamped on audit entries. | BUILT |
 | WS adapter (`internal/transport/ws`, `cmd/spar-server`) | JSON-RPC over WebSocket, HTTP for OIDC callbacks, static assets and `/pf/{id}/`. | PLANNED (Phase 5) |
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set); PLANNED (helm, metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 23 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 32 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
 | 1 | `ListClusters` | `() → []cluster.Info` | no | Info carries state, message, tags, `source`, `provider` | T16, T28 |
-| 2 | `ConnectCluster` | `(id) → error` | **yes: the only dial path** | Single-flight; runs the credential plugin; bounded 5 s | T16 |
-| 3 | `SetClusterTags` | `(id, ClusterTags) → error` | no | Persists `production`, `readOnly`, `color` atomically | T16, T28 |
-| 4 | `GetHotbar` | `() → []string` | no | Persisted pin order | T28 |
-| 5 | `SetHotbar` | `(ids) → error` | no | Dedupes, keeps unknown IDs, rolls back on save failure | T28 |
-| 6 | `ListResourceTypes` | `(clusterID) → []ResourceType` | only if already connected | Per-cluster discovery cache, invalidated by a CRD informer | T16 |
-| 7 | `Subscribe` | `(stream.Query) → subID` | only if connected | Snapshot pushed before the id returns; multi-cluster header check | T16 |
-| 8 | `SubscribeObject` | `(ObjectRef) → subID` | only if connected | `object` / `object-deleted` pushes | T16 |
-| 9 | `Unsubscribe` | `(id) → error` | no | Releases handles, 60 s informer grace | T16 |
-| 10 | `Get` | `(ObjectRef, GetOptions) → *Object` | only if connected | Secret masked unless `revealSecret`; managedFields and last-applied stripped | T16 |
-| 11 | `Events` | `(ObjectRef) → []EventItem` | only if connected | Secret lookup is metadata-only | T16 |
-| 12 | `Apply` | `(ObjectRef, yaml, resourceVersion) → *Object` | only if connected | `readOnly` → forbidden; RV required; ref must match; masked values refused; audited | T16 |
-| 13 | `Delete` | `(ObjectRef, DeleteOptions) → error` | only if connected | `readOnly` → forbidden; `production` needs `Confirm == name`; audited | T16 |
-| 14 | `OpenLogs` | `(ops.LogsRequest) → sessionID` | only if connected | Batches of 50 ms or 500 lines; not audited | T16 |
-| 15 | `OpenExec` | `(ops.ExecRequest) → sessionID` | only if connected | `readOnly` → forbidden; bash then sh; audited | T16 |
-| 16 | `SessionInput` | `(id, data) → error` | no (existing stream) | | T16 |
-| 17 | `SessionResize` | `(id, cols, rows) → error` | no (existing stream) | | T16 |
-| 18 | `CloseSession` | `(id) → error` | no | | T16 |
-| 19 | `NodeResources` | `(ObjectRef) → ResourceSummary` | only if connected | Pods by `spec.nodeName` field selector, accelerators included | T24 |
-| 20 | `PodResources` | `(ObjectRef) → ResourceSummary` | no: cache read, then a Get over the existing conn; never dials | Added by the Task 25 fix as the single source for Pod totals. Reads the informer cache first through `cache.Manager.Peek`, then falls back to a Get over the existing conn. Applies the scheduler's effective-request rule (init containers, native sidecars) plus `spec.overhead`; lines are cpu, memory, ephemeral-storage, then accelerators (MIG profiles separate, unit slices). Each `ResourceLine` carries `limitUnbounded` when any contributing container has no limit, so the UI shows "—" | T25 |
-| 21 | `ClusterSummary` | `(clusterID) → ClusterSummary` | only if connected | Totals plus GPU inventory | T24 |
-| 22 | `PodMetrics` | `(clusterID, namespaces) → map[ns/name]Usage` | only if connected | `not_found` when metrics-server is absent, `unreachable` on 503, discovery cached per connection | T30 |
-| 23 | `Debug` | `() → DebugInfo` | no | Active informers, subscriptions, sessions, last 50 `SyncTiming` records | T16, T27 |
+| 2 | `ConnectCluster` | `(id) → error` | **yes: the only dial path** | Connects (single-flight, runs the credential plugin, bounded 5 s); audited as `connect` | T16 |
+| 3 | `DisconnectCluster` | `(id) → error` | no | Ends the connection: subscriptions get a terminal error, informers and CRD watches stop, sessions close; audited | Phase 1 polish |
+| 4 | `SetClusterTags` | `(id, ClusterTags) → error` | no | Persists `production`, `readOnly`, `color`; clearing a guard needs native confirmation; read-only closes shells; audited | T16, T28 |
+| 5 | `GetHotbar` | `() → []string` | no | Pinned cluster IDs in order | T28 |
+| 6 | `SetHotbar` | `(ids) → error` | no | Replaces and persists the pins; dedupes, keeps unknown IDs, rolls back on save failure | T28 |
+| 7 | `ListResourceTypes` | `(clusterID) → []ResourceType` | only if already connected | Served resource types; per-cluster discovery cache, invalidated by a CRD informer | T16 |
+| 8 | `Subscribe` | `(stream.Query) → subID` | only if connected | Starts a table subscription; snapshot pushed before the id returns; multi-cluster header check | T16 |
+| 9 | `SubscribeObject` | `(ObjectRef) → subID` | only if connected | Detail subscription on one object; access checked first; `object` / `object-deleted` pushes | T16 |
+| 10 | `Unsubscribe` | `(id) → error` | no | Ends a subscription; informers released after the grace period | T16 |
+| 11 | `Get` | `(ObjectRef, GetOptions) → *Object` | only if connected | One live object as YAML; Secret masked unless `revealSecret` (reveal is audited); managedFields stripped | T16 |
+| 12 | `Events` | `(ObjectRef) → []EventItem` | only if connected | Events about an object, newest first, at most 100; object looked up as metadata only | T16 |
+| 13 | `Apply` | `(ObjectRef, yaml, resourceVersion) → *Object` | only if connected | Replaces an object; `readOnly` → forbidden; RV required; ref must match; masked values refused; production scale-to-zero confirmed; audited | T16 |
+| 14 | `Delete` | `(ObjectRef, DeleteOptions) → error` | only if connected | Deletes an object; `readOnly` → forbidden; `production` needs `Confirm == name`; audited | T16 |
+| 15 | `OpenLogs` | `(ops.LogsRequest) → sessionID` | only if connected | Log stream session; batches of 50 ms or 500 lines; audited as `open-logs` | T16 |
+| 16 | `OpenExec` | `(ops.ExecRequest) → sessionID` | only if connected | Interactive shell or command; `readOnly` → forbidden; bash then sh; audited | T16 |
+| 17 | `SessionInput` | `(id, data) → error` | no (existing stream) | Sends text to a session's stdin | T16 |
+| 18 | `SessionResize` | `(id, cols, rows) → error` | no (existing stream) | Resizes a session's terminal | T16 |
+| 19 | `CloseSession` | `(id) → error` | no | Ends a session; `session-closed` follows | T16 |
+| 20 | `NodeResources` | `(ObjectRef) → ResourceSummary` | only if connected | Node capacity, requests and limits; pods by `spec.nodeName` field selector, accelerators included | T24 |
+| 21 | `PodResources` | `(ObjectRef) → ResourceSummary` | only if connected | A pod's effective requests and limits (scheduler rule plus `spec.overhead`), accelerators included; synced informer via `cache.Manager.Peek`, else a Get. `limitUnbounded` marks a line when a contributing container has no limit | T25 |
+| 22 | `ClusterSummary` | `(clusterID) → ClusterSummary` | only if connected | Cluster totals plus GPU inventory | T24 |
+| 23 | `PodMetrics` | `(clusterID, namespaces) → map[ns/name]Usage` | only if connected | Current usage per pod; `not_found` when metrics-server is absent, `unreachable` on 503 | T30 |
+| 24 | `Debug` | `() → DebugInfo` | no | Version, active informers, subscriptions, sessions, last `SyncTiming` records | T16, T27 |
+| 25 | `GetSettings` | `() → Settings` | no | Current settings with defaults filled in, and any `config.yaml` load error | T33 |
+| 26 | `SaveSettings` | `(Settings) → error` | no | Validates, writes `config.yaml` and applies live; adding a source or clearing a guard needs native confirmation; audited | T33 |
+| 27 | `ListKubeconfigFiles` | `() → []string` | no | Files under the configured sources | T33 |
+| 28 | `ReadKubeconfig` | `(path) → string` | no | Content of a configured kubeconfig file; other paths forbidden | T33 |
+| 29 | `WriteKubeconfig` | `(path, content) → error` | no | Validates and writes with a backup; new or changed exec/auth-provider users need confirmation; audited | T33 |
+| 30 | `RenameContext` | `(path, old, new) → error` | no | Renames a context; tags and hotbar slot follow; audited | T33 |
+| 31 | `DeleteContext` | `(path, name) → error` | no | Removes a context (cluster and user entries stay); audited | T33 |
+| 32 | `SetContextNamespace` | `(path, name, namespace) → error` | no | Sets or clears a context's default namespace; audited | T33 |
+
+**Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
 "Only if connected" means the method calls `core.conn`, which uses the non-blocking `cluster.Manager.Get`. For a known cluster that is not connected it returns `unreachable` "cluster %q is not connected; connect it first"; for an unknown ID, `not_found`. It never dials (§5). `PodMetrics` keys its map by `namespace/name`.
 
-**Push events** (one tagged stream, `event.Event`): `snapshot`, `delta`, `resync`, `object`, `object-deleted`, `error` (terminal, ends one subscription; added in Task 28b) from `stream`; `cluster-state` from `cluster`; `session-data` from `core`; `session-closed` from `ops`. Every synchronous error is an `*apierr.Error` with a stable code: `unreachable`, `forbidden`, `conflict`, `not_found`, `invalid`, `auth_expired`, `internal`.
+**Push events** (one tagged stream, `event.Event`): `snapshot`, `delta`, `resync`, `object`, `object-deleted`, `error` (terminal, ends one subscription; added in Task 28b) from `stream`; `cluster-state` from `cluster` and `core`; `session-data` and `config-error` from `core`; `session-closed` from `ops`. Every synchronous error is an `*apierr.Error` with a stable code: `unreachable`, `forbidden`, `conflict`, `not_found`, `invalid`, `auth_expired`, `internal`.
 
 ---
 
@@ -207,7 +219,7 @@ flowchart TB
 
 ### 4.1 Packages and real import edges
 
-Edges are the non-test imports of `github.com/SeptBlast/spar/...` in `internal/*/*.go`, `internal/transport/wails/app.go` and `cmd/spar/main.go`, verified with grep at `18d6700`. There are no import cycles.
+Edges are the non-test imports of `github.com/SeptBlast/spar/...` in `internal/*/*.go`, `internal/transport/wails/app.go` and `cmd/spar/main.go`, checked with grep at `af247cc`. There are no import cycles.
 
 ```mermaid
 flowchart TB
@@ -223,8 +235,11 @@ flowchart TB
     config["config<br/>config.yaml, tags, hotbar"]
     event["event<br/>Event, Emitter"]
     apierr["apierr<br/>Error, Code, FromK8s"]
+    buildinfo["buildinfo<br/>Version"]
 
     cmd --> wails
+    cmd --> buildinfo
+    core --> buildinfo
     wails --> core
     wails --> stream
     wails --> cluster
@@ -256,12 +271,12 @@ flowchart TB
     ops --> event
 
     classDef built fill:#dcfce7,stroke:#15803d,color:#14532d
-    class cmd,wails,core,stream,cache,cluster,ops,resources,audit,config,event,apierr built
+    class cmd,wails,core,stream,cache,cluster,ops,resources,audit,config,event,apierr,buildinfo built
 ```
 
 Notes:
-- `apierr` is imported by every package except `audit` (and `cmd/spar`); those edges are left out of the diagram for readability. `audit` and `apierr` are leaves.
-- **Changed since the last HLD:** `stream` now imports `cluster` (as `clusterpkg`), only for the `*cluster.Conn` type in `Hub.DropCluster(cluster, conn, err)` (Task 28b). The hub still reaches clusters through two function values injected by `core`: `ColumnSource` and `KubeSource` (a non-blocking `cluster.Manager.Get`).
+- `apierr` is imported by every package except `audit` and `buildinfo` (and `cmd/spar`); those edges are left out of the diagram for readability. `audit`, `buildinfo` and `apierr` are leaves.
+- `stream` imports `cluster` (as `clusterpkg`) only for the `*cluster.Conn` type in `Hub.DropCluster(cluster, conn, err)`. The hub reaches clusters through two function values injected by `core`: `ColumnSource` and `KubeSource` (a non-blocking `cluster.Manager.Get`).
 - `cache` gets connections through `conns func(id) (*cluster.Conn, bool)`, which `core.Bootstrap` binds to `cluster.Manager.Get`, never `Connect`.
 - `cmd/spar` also imports the `web` package (the embedded `dist` assets).
 
@@ -271,23 +286,24 @@ Notes:
 |---|---|---|
 | `apierr` | Error model crossing `core.API`; maps client-go status errors (401 → `auth_expired`, 403 → `forbidden`, 404 → `not_found`, 409 → `conflict`, …). | `Error{Code, Message}`, `New`, `FromK8s`, `As` |
 | `event` | Push envelope and emitter type. Fields that would reference later packages are `any`. | `Event`, `Emitter func(Event)` |
-| `config` | `~/.spar` (or `$SPAR_HOME`), dir `0700`, atomic `0600` writes of `config.yaml`: kubeconfig sources, per-cluster `ClusterTags{Production, ReadOnly, Color}`, and `Hotbar []string`. | `Dir`, `Load`, `Save`, `ClusterTags` |
-| `cluster` | Kubeconfig loading (files and folders), fsnotify watch with 300 ms debounce, per-cluster connection (`Conn{REST, Dynamic, Kube, Metadata, ExecAuth}`), health states, bounded probe, single-flight connect, gated retry, provider detection, tags and hotbar, auth-expiry marking with disconnect hooks. | `Manager.Connect/Get/Has/List/Tags/SetTags/Hotbar/SetHotbar/MarkAuthExpired/OnDisconnect/Reload/Watch/Close`, `IsAuthError`, `DetectProviderFor`, `State` |
+| `config` | `~/.spar` (or `$SPAR_HOME`), dir tightened to `0700`, atomic `0600` writes of `config.yaml`: kubeconfig sources, per-cluster `ClusterTags{Production, ReadOnly, Color, File, Context}`, `Hotbar`, informer grace, log buffer and metrics poll settings. | `Dir`, `Load`, `Save`, `Clone`, `ClusterTags` |
+| `cluster` | Kubeconfig loading (files and folders), fsnotify watch with 300 ms debounce, per-cluster connection (`Conn{REST, Dynamic, Kube, Metadata, ExecAuth}`), health states, bounded probe, single-flight connect, gated retry, provider detection, tags bound to (file, context) and hotbar, disconnect, auth-expiry marking with disconnect hooks, guarded kubeconfig editing with backups. | `Manager.Connect/Disconnect/Get/Has/List/Tags/SetTags/Hotbar/SetHotbar/UpdateConfig/MarkAuthExpired/MarkDegraded/OnDisconnect/Reload/SetSources/Watch/ReadKubeconfig/WriteKubeconfig/RenameContext/DeleteContext/SetContextNamespace/Close`, `IsAuthError`, `DetectProviderFor`, `State` |
 | `resources` | Discovery into `ResourceType` and category (incl. `Device Resources` for `resource.k8s.io`, Gateway API under Network), built-in and CRD (`additionalPrinterColumns`, JSONPath) columns, status classification, accelerator table and detection, Pod container states, owner links and warnings. | `Discover`, `Category`, `ColumnsFor`, `NodeAccelerator`, `AcceleratorResources`, `PodContainers`, `ControllerOwner`, `PodWarning`, `PodNotReadySince` |
-| `cache` | Shared dynamic informers keyed by `(cluster, GVR, namespace)`; ref counting; 60 s idle grace; metadata-only informers for Secrets; strip transform; SSAR scope selection; gzip-LIST initial sync (WatchList opt-in); cold-start timing; auth-error stop of a connection's informers. | `Manager.Acquire/StopCluster/Timings/ActiveCount/Shutdown`, `Handle.Store/AddHandler/Release/Conn`, `Options{Grace, WatchList, OnAuthError}`, `Scopes`, `StripTransform`, `SyncTiming`, `WithSSAR` |
+| `cache` | Shared dynamic informers keyed by `(cluster, GVR, namespace)`; ref counting; idle grace (60 s default, configurable); metadata-only informers for Secrets; strip transform; SSAR scope selection; gzip-LIST initial sync (WatchList opt-in); cold-start timing; entries built on a replaced connection are rebuilt; RBAC refusal fails `Acquire` promptly; auth-error stop of a connection's informers. | `Manager.Acquire/Peek/SetGrace/StopCluster/Timings/ActiveCount/Shutdown`, `Handle.Store/AddHandler/Release/Conn`, `Options{Grace, WatchList, OnAuthError, OnForbidden}`, `Scopes`, `StripTransform`, `SyncTiming`, `WithSSAR` |
 | `stream` | Per-subscription event streams over shared informers: filter, rows, 150 ms coalesced deltas, resync on overflow (2,000 keys), object subscriptions, terminal `error` on cluster drop. Rows carry `accelerator`, `containers`, `owner`, `warning`, `notReadySince`. | `Hub.Subscribe/SubscribeObject/Unsubscribe/DropCluster/Count/Close`, `Query`, `Row`, `Coalescer`, `Matcher`, `BuildRow` |
-| `ops` | Long-running sessions (ID, input, resize, close, `session-closed`). Log streaming (batches of 50 ms or 500 lines). Exec over WebSocket with SPDY fallback, `/bin/bash` then `/bin/sh`. | `Registry.Start/Input/Resize/Close/CloseAll`, `StreamLogs`, `Exec` |
-| `audit` | Append-only JSONL audit log (`~/.spar/audit.jsonl`). | `Entry`, `Logger`, `FileLogger`, `CurrentUser` |
-| `core` | Implements `API`. Bootstrap wiring, guards (`readOnly`, `production`), audit recording, Secret masking, no-dial `conn`, per-cluster type cache invalidated by a CRD informer (with an epoch guard), cross-cluster column check, `NodeResources`, `ClusterSummary`, `PodMetrics` (per-connection discovery cache), disconnect hook `dropCluster`. | `Bootstrap`, `New`, `Core`, `Shutdown` |
-| `transport/wails` | Wails binding `App`; `CoreBootstrap`; panic recovery; JSON error contract; event emit. | `App`, `CoreBootstrap` |
+| `ops` | Long-running sessions (at most 64; input, resize, close, `session-closed`). Log streaming (batches of 50 ms, 500 lines or 1 MiB; lines capped at 64 KiB). Exec over WebSocket with SPDY fallback, `/bin/bash` then `/bin/sh`, or a given command. | `Registry.Start/Input/Resize/Close/CloseCluster/CloseAll`, `StreamLogs`, `Exec` |
+| `audit` | JSONL audit log (`~/.spar/audit.jsonl`, `0600`), rotated at 10 MiB with 5 rotated files. | `Entry`, `Logger`, `FileLogger`, `CurrentUser` |
+| `core` | Implements `API`. Bootstrap wiring, guards (`readOnly`, `production`, native confirmation), audit recording, Secret masking, no-dial `conn`, per-cluster type cache invalidated by a CRD informer (with an epoch guard) and a discovery disk cache, cross-cluster column check, resource summaries, `PodMetrics`, settings and kubeconfig editing, disconnect hook `dropCluster`. | `Bootstrap`, `New`, `Core`, `Options`, `Deps`, `Shutdown` |
+| `buildinfo` | Release version set at link time. | `Version` |
+| `transport/wails` | Wails binding `App`; `CoreBootstrap`; native confirm and save dialogs; 30 s call timeout; panic recovery; JSON error contract; event emit. | `App`, `CoreBootstrap` |
 
 ### 4.3 Bootstrap wiring (`core.Bootstrap`)
 
 1. Set `KUBE_FEATURE_WatchListClient=true` (unless set) before any client is built. Since Task 27 this is harmless: every informer that `cache` builds **opts out of WatchList by default** and syncs with one gzip LIST (§6).
-2. `config.Dir()` → `config.Load()` → `audit.NewFileLogger(dir/audit.jsonl)`.
+2. `config.Dir()` → `loadConfig` → `audit.NewFileLogger(dir/audit.jsonl)`. A `config.yaml` that does not parse is copied to `config.yaml.invalid-<timestamp>-*`, defaults are used, and a `config-error` event and `Settings.ConfigError` say so.
 3. `cluster.NewManager(cfg, sources, emit, ManagerOptions{})`. Sources come from `config.kubeconfigs`, else `cluster.DefaultSources()`.
-4. `cache.NewManager(conns = clusters.Get, Options{OnAuthError: clusters.MarkAuthExpired})`.
-5. `core.New(Deps{…})`, which builds `ops.NewRegistry(emit)` and `stream.NewHub(cache, core.columnSource, core.kubeSource, emit)`, and registers `clusters.OnDisconnect(core.dropCluster)`.
+4. `cache.NewManager(conns = clusters.Get, Options{Grace, OnAuthError: clusters.MarkAuthExpired, OnForbidden: clusters.MarkDegraded})`.
+5. `core.New(Deps{…, Sessions: ops.NewRegistry(emit), Confirm: opts.Confirm})`, which builds `stream.NewHub(cache, core.columnSource, core.kubeSource, emit, …)` and registers `clusters.OnDisconnect(core.dropCluster)`.
 6. Start `clusters.Watch(ctx)` (kubeconfig fsnotify) in a goroutine.
 7. **No cluster is connected.** Bootstrap never dials; the UI starts with every cluster `disconnected` (§5).
 8. Shutdown (idempotent): stop the watcher → `Core.Shutdown(5s)`: close sessions (bounded), cancel the core context, close the hub, release CRD watches, shut down the cache, close the cluster manager → close the audit log.
@@ -307,6 +323,7 @@ flowchart LR
 - `cache.Manager` calls its `conns` func while holding its own mutex, so that func must be the non-blocking `cluster.Manager.Get`, **never `Connect`** (which can block for the probe timeout).
 - `cluster.Manager.MarkAuthExpired` runs its `OnDisconnect` hooks (which call the hub and the cache) **after releasing** `cluster.Manager.mu`, so the order is never inverted.
 - `Core.typesMu` and `Core.metricsMu` are leaves: nothing calls into the cache, hub or cluster manager while either is held.
+- `cluster.Manager.editMu` serialises kubeconfig edits and is taken before `cluster.Manager.mu`. `Core.saveMu` serialises `SaveSettings` and `SetClusterTags`; it is held across confirmation dialogs and never taken by a disconnect hook.
 - Cluster tags and the hotbar live in `cluster.Manager` (under `cluster.Manager.mu`). `Core` keeps no config of its own.
 - Inside `stream`, `Hub.mu` guards only the subscription map. Each `subscription.mu` guards its coalescer and known-key set, and events are emitted while it is held so a subscription's events stay ordered (emit is non-blocking).
 
@@ -326,9 +343,10 @@ How the code enforces it:
 | Exec timeout = auth | `classifyFor` | For an `ExecAuth` context, a dial that hits the 5 s bound is classified `auth_expired`, not `unreachable`, so it is not retried. |
 | 401 mid-session | `cache` watch-error handler → `cluster.IsAuthError` → `Manager.MarkAuthExpired` | Stops all informers built on that connection, drops the `Conn`, sets `auth_expired`, emits `cluster-state`, and runs the disconnect hooks. 403 is **not** an auth error: it stays a per-GVR `forbidden`. Exec-plugin errors in both token and client-cert mode count as auth errors. |
 | Atomic stale-conn guard | `MarkAuthExpired(id, conn, msg)`, `StopCluster(id, conn)`, `Hub.DropCluster(cluster, conn, err)` | Each acts only if `conn` is still the current connection, compared under the manager lock. A late 401 from a replaced connection cannot expire a fresh reconnect. |
-| Clean reconnect | `core.dropCluster` hook | `hub.DropCluster` (terminal `error` / `auth_expired` to each affected subscription), `cache.StopCluster`, `releaseCRDWatchesFor` (with a `clusterTypes.epoch` check so a CRD handle acquired during the drop is released), `forgetMetrics`. |
+| Clean reconnect and reload | `core.dropCluster` hook | Runs for a 401, a kubeconfig reload that replaces or removes a connected context, and a reconnect that replaces a connection: `sessions.CloseCluster`, `hub.DropCluster` (terminal `error` to each affected subscription), `cache.StopCluster`, `releaseCRDWatchesFor` (with a `clusterTypes.epoch` check so a CRD handle acquired during the drop is released), `forgetMetrics`. |
+| User disconnect | `core.DisconnectCluster` | Same cleanup without the hook; subscriptions end with `unreachable` "disconnected". |
 | UI gate | `isUsable` in `features/clusters/clusterStore.ts` | Cluster-scoped hooks (`useSubscription`, `useObjectSubscription`, `EventsTab`, NavTree discovery, `usePodMetrics`) call the backend only when the cluster is live **and** `ready` or `degraded`. Otherwise the pane renders `ConnectPlaceholder` with the last error and a **Connect &lt;cluster&gt;** button (the reconnect action). |
-| Restored panes | `Workspace.PaneView` | A pane whose cluster is not usable shows the Connect placeholder instead of connecting. **Note (code):** pane persistence itself arrives with Task 22, so today this covers panes whose cluster dropped or was never connected in this session. |
+| Restored panes | `Workspace.PaneView`, `state/workspace.ts` | Panes persist across launches but clusters are not reconnected; a pane whose cluster is not usable shows the Connect placeholder. Dock tabs return as Reconnect placeholders. |
 | Explicit activations only | `clusterStore.activation`, `usePanesFollowCatalog` | Panes move to a cluster only on `activate()` (catalog, hotbar, chord), never because a background `connect()` finished. |
 
 ### 5.1 Sequence: explicit connect, then a 401 mid-session
@@ -370,6 +388,7 @@ sequenceDiagram
         CM->>CM: state auth_expired, drop Conn, cancel retry timer
         CM-->>UI: cluster-state auth_expired
         CM->>Core: OnDisconnect hook dropCluster(id, conn)
+        Core->>Core: close the cluster's log and shell sessions
         Core->>Hub: DropCluster, terminal error auth_expired per subscription
         Core->>Cache: StopCluster(id, conn)
         Core->>Core: release CRD watch, forget metrics cache
@@ -397,12 +416,13 @@ stateDiagram-v2
     unreachable --> connecting: user Retry
     unreachable --> connecting: auto retry only if everReady and not ExecAuth
     auth_expired --> connecting: user Connect only
-    ready --> disconnected: context removed from kubeconfig
+    ready --> disconnected: user Disconnect, or context changed or removed
+    degraded --> disconnected: user Disconnect, or context changed or removed
 ```
 
 - Backoff for the gated auto retry: 1 s, 2 s, 4 s … up to 60 s. Retries are only scheduled for token or client-cert contexts that were `ready` earlier in this process.
 - **Note (code):** an informer refused with 403 marks the cluster degraded (`cache.Options.OnForbidden` calls `MarkDegraded` while that connection is current); the view also shows `forbidden`.
-- Kubeconfig changes (fsnotify, 300 ms debounce) trigger `Reload`. Unchanged contexts keep their connections, removed ones go to `disconnected`, and a source that fails to parse is flagged `invalid` without affecting the others.
+- Kubeconfig changes (fsnotify, 300 ms debounce) trigger `Reload`. Unchanged contexts keep their connections and every context keeps its ID; changed and removed ones are dropped and the disconnect hooks run; a source that fails to parse is flagged `invalid` without affecting the others.
 
 ### 5.3 The one-plugin-run residual
 
@@ -524,7 +544,7 @@ sequenceDiagram
     participant A as audit.FileLogger
 
     UI->>Core: Apply(ref, yaml, resourceVersion)
-    Note over Core: defer record("apply") runs on every exit
+    Note over Core: defer record("apply") runs on every exit.<br/>Production scale to 0 asks for native confirmation<br/>before the PUT, then rechecks readOnly and the Conn
     alt cluster tag readOnly
         Core-->>UI: forbidden
     else resourceVersion empty
@@ -550,7 +570,7 @@ sequenceDiagram
     Core->>A: Entry ts, user, cluster, verb, gvr, ns, name, result, error
 ```
 
-The guards run first, and the audit entry is written last in a `defer`, so refused attempts are audited too. A failed audit write is logged and never fails the user's action. `Delete` follows the same pattern, with one extra guard: on a `production` cluster, `DeleteOptions.Confirm` must equal the object name, or the call returns `invalid`. The UI's `ConfirmDeleteDialog` asks for the name (or "delete N" for a bulk delete on production).
+The guards run first, and the audit entry is written last in a `defer`, so refused attempts are audited too. A failed audit write is logged and never fails the user's action. An `Apply` that takes `spec.replicas` from above zero to zero on a `production` cluster needs a native confirmation; a reconnect while the dialog is open returns `conflict`. `Delete` follows the same pattern, with one extra guard: on a `production` cluster, `DeleteOptions.Confirm` must equal the object name, or the call returns `invalid`. The UI's `ConfirmDeleteDialog` asks for the name (or "delete N" for a bulk delete on production).
 
 ### 7.3 Exec session with bash → sh fallback and resize (BUILT backend and terminal UI, Task 21)
 
@@ -594,9 +614,9 @@ sequenceDiagram
 ```
 
 - A shell that exits non-zero is a normal end, not an error.
-- Opening a shell counts as mutating: `readOnly` refuses it (spec §5.7).
-- Log sessions (`OpenLogs`) use the same registry, batch lines every 50 ms or 500 lines, and are not audited.
-- **Note (code):** the spec lists `/bin/sh → /bin/bash`; the code tries bash first, then sh.
+- Opening a shell counts as mutating: `readOnly` refuses it (spec §5.7), and tagging a cluster read-only closes its open shells.
+- Input sent before the stream starts is buffered (up to 64 KiB) and replayed into the `/bin/sh` fallback. A custom command (**Run command**) skips the fallback. Output is coalesced (16 ms or 64 KiB).
+- Log sessions (`OpenLogs`) use the same registry, batch lines every 50 ms or 500 lines, and are audited as `open-logs`.
 
 ---
 
@@ -639,7 +659,9 @@ flowchart TB
         del["ConfirmDeleteDialog,<br/>GuardedButton, useClusterGuards"]
     end
 
-    ov["features/overview<br/>ClusterOverview placeholder"]
+    ov["features/overview<br/>ClusterOverview + GPU inventory"]
+    bench["palette, keyboard, settings,<br/>compare, theme, debug, layout"]
+    dock["features/dock, logs, terminal"]
 
     subgraph stores["state/ and features/clusters"]
         cs["clusterStore<br/>clusters, live set, hotbar,<br/>activation, isUsable"]
@@ -677,17 +699,23 @@ flowchart TB
     pm --> tp
     disc --> tp
     yaml --> tp
+    appshell --> bench
+    appshell --> dock
+    bench --> panes
+    bench --> tp
+    dock --> tp
 
     classDef built fill:#dcfce7,stroke:#15803d,color:#14532d
     classDef wip fill:#fef3c7,stroke:#b45309,color:#78350f
-    class appshell,wsp,keys,tree,hot,avatar,navtree,disc,apps,follow,table,cells,subs,pm,filters,dp,reg,yaml,del,ov,cs,panes,rows,tp,podov built
+    class appshell,wsp,keys,tree,hot,avatar,navtree,disc,apps,follow,table,cells,subs,pm,filters,dp,reg,yaml,del,ov,cs,panes,rows,tp,podov,bench,dock built
 ```
 
 ### 8.1 Catalog tree (Task 28, spec §6.3)
 
 - `ClusterTree` groups contexts under **Local kubeconfigs** by `Info.source` (file or folder; label is the basename, tooltip the full path). A disabled **Cloud accounts (Phase 2)** group holds a disabled *Connect cloud account…* button.
 - Provider detection is backend-side (`cluster.DetectProviderFor`): EKS by `arn:<partition>:eks:` or `*.eks.amazonaws.com`, GKE by `gke_` or `*.gke.goog`, AKS by `*.azmk8s.io`, else generic. Hosts are matched by domain suffix on the parsed hostname. Glyphs are in-house SVG monograms, no vendor logos (ADR 0007).
-- `clusterColor(id, override)` derives a stable hue (FNV-1a + murmur finaliser) rendered as `oklch(var(--cluster-l) var(--cluster-c) hue)`; a test checks all 360 hues reach 4.5:1 in both themes. The override is `tags.color` (no Settings UI yet: Task 33).
+- `clusterColor(id, override)` derives a stable hue (FNV-1a + murmur finaliser) rendered as `oklch(var(--cluster-l) var(--cluster-c) hue)`; a test checks all 360 hues reach 4.5:1 in both themes. The override is `tags.color`, edited in Settings.
+- Connected clusters are listed first in a **Connected** group; the list has search, sort, hide-unreachable and a per-row menu, and **D** or the row button disconnects.
 - Each row: chevron (expand = make live and connect), main button (connect, make live, focus), pin, health dot. Production shows a ring, read-only a lock. Long EKS ARNs are middle-truncated.
 - Accessible tree: `role=tree` with treeitems at levels 1 (source), 2 (cluster), 3+ (nav), one roving tab stop, ↑/↓/Home/End/←/→/Enter/Space, **P** pins, **R** refreshes discovery.
 - **Hotbar:** `role=toolbar`, drag or Alt+←/→ to reorder, ⌥⌘1–9 (Ctrl+Alt off macOS) via `hotbarSlot`; `chordBlocked` ignores editable targets, Monaco, xterm and open dialogs. Order persists through `SetHotbar`; unknown IDs are kept but hidden.
@@ -701,20 +729,21 @@ flowchart TB
 
 ### 8.3 Panes and history (Tasks 19, 29, 30)
 
-- `state/panes.ts` (zustand): a `Pane` holds cluster, view (`resources | overview | applications`), gvr, filters, sort, hidden and shown columns, selection and an optional `locked` flag; `navExpanded` is kept per cluster; `history` per pane.
+- `state/panes.ts` (zustand): a `Pane` holds cluster, view (`resources | overview | applications`), gvr, filters, sort, hidden and shown columns, selection, compare and link state; `navExpanded` is kept per cluster; `history` per pane.
 - `navigate`, `back`, `forward`: in-memory, capped at 50 entries (`HISTORY_LIMIT`); a gvr/view/cluster change clears the forward stack, filter-only changes keep it. ⌘[ / ⌘] and header buttons drive it. `patchPane` clears a selection whose cluster differs from the pane's.
 - `usePanesFollowCatalog` moves only the focused, unlocked pane, and only on an explicit `activation`. `usePaneTypeGuard` switches a gvr to the served version, or resets it, once discovery is known.
-- The model already supports many panes (`closePane` exists); split panes and compare are **PLANNED** (Task 26). Persistence of panes and tree state is **PLANNED** (Task 22).
+- Up to 4 panes (`MAX_PANES`), split side by side or stacked, each at least 360 px (Task 26).
+- `state/workspace.ts` persists panes, tree state, column widths, pane, detail and dock sizes, dock tabs, theme, text size and cluster list preferences in `localStorage` (Tasks 22, 32). Pane history and live sessions are not persisted.
 
 ### 8.4 Live table (Task 19)
 
 - `useSubscription(query)` subscribes only while usable, shows **Syncing…** until the first snapshot (a cold 5.7k-pod sync used to show "0 items" for 25 s), and resets per resource type and cluster.
 - `rows.ts` applies `snapshot` / `resync` (replace) and `delta`; comparators are typed by column (`integer`, `number`, `date`) plus numeric extra sort keys (CPU, Memory, ⚠, Containers, GPUs by allocatable).
-- `ResourceTable` uses TanStack Table v9 and TanStack Virtual: on prod-01, 5.7k pods rendered with about 32 DOM rows (scroll p50 14 ms, p95 41 ms, Task 19 live check). Column visibility per pane; resizing is **PLANNED** (Task 32).
+- `ResourceTable` uses TanStack Table v9 and TanStack Virtual: on prod-01, 5.7k pods rendered with about 32 DOM rows (scroll p50 14 ms, p95 41 ms, Task 19 live check). Column visibility per pane; column widths are resizable and shared per resource type (Task 32).
 
 ### 8.5 Detail panel and overview registry (Tasks 20, 31)
 
-- `DetailPanel` has **Overview | YAML | Events** tabs. It holds an object subscription (`useObjectSubscription`) and renders `overviewFor(ref)` from `overviews/registry.ts` (keyed `<group>/<resource>`), falling back to the generic Overview (metadata, labels, annotations, owners, conditions).
+- `DetailPanel` has **Overview | YAML | Events** tabs. It holds an object subscription (`useObjectSubscription`) and renders `overviewFor(ref)` from `overviews/registry.ts` (keyed `<group>/<resource>`), falling back to the generic Overview (metadata, labels, annotations, owners, conditions). Kind-specific renderers cover Pods, workloads, Jobs, CronJobs, Services, Ingresses, NetworkPolicies, ConfigMaps, Secrets, PVCs, PVs, Nodes and Namespaces.
 - **YAML tab:** `YamlEditor` is a `React.lazy` chunk (main bundle 3.26 MB → 499 kB in Task 20). Secrets load masked; **Reveal** re-fetches with `revealSecret` after a confirm click. Save calls `Apply` with the loaded RV; a `conflict` opens `ConflictDialog` (yours vs theirs, reload or re-apply).
 - **Delete:** `ConfirmDeleteDialog` with type-the-name on production; `GuardedButton` and `useClusterGuards` disable mutating actions on read-only clusters.
 - **BUILT (Task 31):** `PodOverview` registered for `/pods`, with `PropertiesTable`, `VolumesSection` (grouped by type), `ContainerSection` (init and main, status, ports with a disabled **Forward…**, env with `valueFrom` shown as a reference only, mounts, `ProbeChips`, requests and limits incl. accelerators), current usage from `PodMetrics`, and `DetailActions` (Logs, Shell, Edit, Delete, Copy name, Copy kubectl) behind the guards. It also carries Task 20's deferred minors (conflict-on-delete, bulk retry of failures only, re-mask on read-only, last-applied filtering, lazy YAML tab). Built in `18d6700` and `fd77108`, reviewed.
@@ -734,9 +763,10 @@ flowchart TB
 
 ### 8.8 Content Security Policy and local Monaco (Tasks 18, 20)
 
-- The production build injects a CSP `<meta>` (`web/vite.config.ts`, build only): `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'`. The dev server is exempt (HMR needs inline scripts).
+- The production build injects a CSP `<meta>` (`web/vite.config.ts`, build only): `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; worker-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'`. The dev server is exempt (HMR needs inline scripts). The pre-paint theme script is a bundled file (`web/public/theme-init.js`) because inline scripts are refused.
+- Dropped files cannot navigate the webview (`DisableWebViewDrop` in `cmd/spar/main.go`, `lib/blockFileDrop.ts`). Links printed in a terminal open only if `http:` or `https:` and after confirmation (`features/terminal/links.ts`, `OpenLinkDialog`).
 - Monaco is **bundled locally**: `lib/monaco.ts` calls `loader.config({ monaco })` so `@monaco-editor/react` never loads from a CDN, builds the editor and JSON workers with Vite `?worker`, and pulls in only YAML and JSON. All Monaco use goes through this module.
-- **Unverified:** that the CSP does not interfere with Wails IPC was reasoned from Wails' behaviour, not source; the ledger defers a check on the packaged app to Task 23.
+- **Unverified:** that the CSP does not interfere with Wails IPC was reasoned from Wails' behaviour, not source; the Playwright smoke runs `wails dev`, which has no CSP, so the packaged app still needs a check.
 
 ---
 
@@ -800,9 +830,9 @@ flowchart TB
     subgraph uiw["UI workspace"]
         tree["Catalog tree<br/>live set, explicit activations"]
         p1["Pane<br/>cluster A, any view"]
-        p2["Pane 2<br/>cluster B, Task 26"]
-        p3["Compare: merged table<br/>or side-by-side, Task 26"]
-        diff["Object diff<br/>normalizeForDiff + Monaco, Task 26"]
+        p2["Pane 2<br/>cluster B"]
+        p3["Compare: merged table<br/>or side-by-side"]
+        diff["Object diff<br/>normalizeForDiff + Monaco"]
     end
 
     subgraph core["core + stream"]
@@ -831,15 +861,13 @@ flowchart TB
     get --> cB
 
     classDef built fill:#dcfce7,stroke:#15803d,color:#14532d
-    classDef planned fill:#f3f4f6,stroke:#6b7280,stroke-dasharray:5 4,color:#374151
-    class tree,p1,sub1,sub2,subm,get,cA,cB,iA,iB built
-    class p2,p3,diff planned
+    class tree,p1,p2,p3,diff,sub1,sub2,subm,get,cA,cB,iA,iB built
 ```
 
 - **Backend (BUILT):** one `cluster.Conn` and health state per cluster. Informers are keyed by `(cluster, GVR, ns)`, so two panes on the same cluster and GVR share one informer. Guards are looked up per `ref.Cluster`, so `readOnly` and `production` apply per pane automatically. A 401 on one cluster drops only that cluster's subscriptions.
-- **UI (BUILT):** several clusters can be live at once in the catalog, each with its own health dot, colour and guards; the single visible pane follows explicit activations.
-- **Merged compare (BUILT backend):** a multi-cluster `Query` fans out to an informer per cluster; `core.Subscribe` compares header signatures (namespaced flag and column names) and returns `invalid` if they differ. Rows carry `cluster`.
-- **UI (PLANNED, Task 26):** up to 4 panes, linked filters, `Pane.locked`, `useCompare` falling back to side-by-side on `invalid`, and an object diff that strips `status`, `managedFields`, `resourceVersion`, `uid`, `creationTimestamp`, `generation` and `selfLink`. Secrets are compared masked only.
+- **UI (BUILT):** several clusters can be live at once in the catalog, each with its own health dot, colour and guards; the focused, unlocked pane follows explicit activations.
+- **Merged compare (BUILT):** a multi-cluster `Query` fans out to an informer per cluster; `core.Subscribe` compares header signatures (namespaced flag and column names) and returns `invalid` if they differ. Rows carry `cluster`.
+- **UI (BUILT, Task 26):** up to 4 panes with linked filters, `useCompare` falling back to side-by-side on `invalid`, and an object diff (`ObjectDiff`, `normalizeForDiff`) that strips `status`, `managedFields`, `resourceVersion`, `uid`, `creationTimestamp`, `generation` and `selfLink`. Secrets are compared masked only. `Pane.locked` exists but no UI sets it.
 
 ---
 
@@ -850,7 +878,7 @@ flowchart TB
     req["core.API call"] --> kind{"Call type"}
     kind -->|"Subscribe / Get / Events / PodMetrics"| read["Read path"]
     kind -->|"Apply / Delete / OpenExec"| mut["Mutating path"]
-    kind -->|"OpenLogs"| logs["Read session, not audited"]
+    kind -->|"OpenLogs"| logs["Read session, audited as open-logs"]
 
     read --> conn{"Cluster connected?"}
     conn -->|"no"| nc["unreachable: connect it first<br/>never dials"]
@@ -884,29 +912,43 @@ For `Apply`, `Delete` and `OpenExec` the code checks the `readOnly` tag and vali
 |---|---|---|
 | No cluster contact or plugin run without a user action | `core.conn`, `cluster.autoRetryLocked`, UI `isUsable` | BUILT (ADR 0008; one plugin run per 401 is a residual, §5.3) |
 | `readOnly` refuses Apply, Delete and Exec | `core` (not just the UI) | BUILT |
-| `production` type-the-name confirmation for Delete | `core` + `ConfirmDeleteDialog` | BUILT (drain, scale-to-0 and Helm uninstall/rollback follow in Phase 2) |
+| `production` type-the-name confirmation for Delete | `core` + `ConfirmDeleteDialog` | BUILT (drain and Helm uninstall/rollback follow in Phase 2) |
+| Native confirmation for guarded actions | `core/guard.go`, `transport/wails` | BUILT (§11.1) |
 | Production ring, read-only lock, disabled actions | `ClusterAvatar`, `GuardedButton`, `useClusterGuards` | BUILT |
 | Audit entry for every mutation and exec, including refusals | `core.record` → `audit.FileLogger` | BUILT |
 | Secrets cached as metadata only | `cache.newEntry` (metadata informer) | BUILT |
 | Secret values masked unless revealed; masked values cannot be applied | `core.render`, `core.Apply`, `YamlEditor` reveal confirm | BUILT (re-mask when a cluster turns read-only: Task 31) |
 | `managedFields` and last-applied stripped | `cache.StripTransform`, `core.render` | BUILT |
 | `~/.spar` `0700`, files `0600`, atomic config writes | `config` | BUILT |
-| No listening ports, bundled assets only, CSP | Wails adapter, `vite.config.ts` | BUILT (CSP vs Wails IPC on the packaged app: unverified, Task 23) |
+| No listening ports, bundled assets only, CSP | Wails adapter, `vite.config.ts` | BUILT (CSP vs Wails IPC on the packaged app: unverified) |
 | Panic recovery at the UI boundary | `transport/wails` | BUILT |
 | AI redaction, read-only tools, `aiPolicy` | `ai` | PLANNED (Phase 4) |
 | Impersonation + SubjectAccessReview per user | server mode | PLANNED (Phase 5) |
+
+### 11.1 Phase 0 security model (as built)
+
+The webview is treated as untrusted for actions that widen access or remove protection.
+
+- **Guard tags follow the context.** `config.yaml` stores each entry's kubeconfig file and context name next to `production`/`readOnly` (`internal/config/config.go`). `cluster.Manager` applies tags only where that binding matches, re-keys them when cluster IDs shift, and moves them on `RenameContext`; a caller of `UpdateConfig` cannot move them to another context (`internal/cluster/manager.go`, `kubeconfig_edit.go`). An entry without a binding is bound to the context holding its ID on load.
+- **Stale connections are torn down.** Reload, reconnect and auth expiry run the disconnect hooks, which close the cluster's sessions, subscriptions, informers and CRD watches (`internal/cluster/manager.go`, `internal/core/core.go`); `cache.Acquire` also rebuilds an entry built on a replaced connection (`internal/cache/manager.go`).
+- **Native confirmation, outside the webview** (`internal/core/guard.go`, `core.go`, `settings.go`, `objects.go`). `core.Options.Confirm` / `Deps.Confirm` is the Wails question dialog, default Cancel; with no dialog the action is denied (`internal/transport/wails/app.go`). It covers: clearing `readOnly` or `production` (`SetClusterTags`, `SaveSettings`), adding kubeconfig sources (`SaveSettings`), saving a kubeconfig that adds or changes an exec or auth-provider user (`WriteKubeconfig`), and scaling to zero on a production cluster (`Apply`). Edits made to a kubeconfig outside Spar are reloaded without a prompt.
+- **Kubeconfig access is narrow** (`internal/cluster/kubeconfig_edit.go`). Only files listed by the configured sources that parse as a kubeconfig with contexts (or did earlier in this run, so they can be repaired) can be read or written; symlinks must resolve to a regular file that is a configured file source or lies in a folder source. Writes are validated, serialised, atomic at `0600`, and preceded by a `<file>.bak.<UTC time>` backup (newest 5 kept).
+- **Audit** (`internal/audit/audit.go`, `internal/core`). Verbs: `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `reveal-secret`, `apply`, `delete`, `open-logs`, `exec` (with container and command), refusals included. Entries carry the app version, and error text is reduced to the code and a safe message. The file is `0600`, rotated at 10 MiB, 5 rotated files kept. A failed write is logged, not fatal.
+- **Resource limits.** 64 sessions (`internal/ops/session.go`), 256 subscriptions (`internal/stream/hub.go`), log lines 64 KiB and batches 500 lines or 1 MiB (`internal/ops/logs.go`), exec output chunks 64 KiB and early input 64 KiB (`internal/ops/exec.go`, `session.go`), 30 s timeout on bound calls (`internal/transport/wails/app.go`; dialog-bound `SaveTextFile` excepted).
+- **Local files.** `~/.spar` is tightened to `0700` on start; a `config.yaml` that does not parse is copied aside and replaced by defaults with a visible warning (`internal/config/config.go`, `internal/core/bootstrap.go`).
+- **Webview.** Build-time CSP, blocked file drops and confirmed `http(s)`-only terminal links (§8.8).
 
 ---
 
 ## 12. Known gaps and deferred items
 
-Open "minor (deferred)" items from the controller ledger that are still relevant at `18d6700`, plus spec drift. Items already closed by later tasks are left out.
+Open "minor (deferred)" items from the controller ledger and post-merge reviews, plus spec drift. Items known to be closed are left out; not every carried item was re-verified against the current code.
 
 ### 12.1 Spec drift
 
 | Item | Detail |
 |---|---|
-| Discovery disk cache | Closed: preferred resources cached in `~/.spar/cache/discovery/<cluster>/<crd-set>.json`, keyed by the CRD set, 6 h TTL. |
+| Discovery disk cache | Closed: preferred resources cached in `~/.spar/cache/discovery/<cluster>/<crd-set>.json` (hashed names), keyed by the CRD set, 6 h TTL. |
 | `MarkDegraded` unused | Closed: an informer 403 marks the cluster degraded. |
 | Exec shell order | Closed: bash then sh kept; spec updated; Run command adds the custom command. |
 | Pane persistence | Closed: panes persist (Task 22) and restored panes show Connect. |
@@ -919,26 +961,26 @@ Open "minor (deferred)" items from the controller ledger that are still relevant
 | cluster | Dial uses the caller's context; a caller cancel reads as unreachable. | T4 |
 | cluster | No catch-up Reload after watches are registered; symlink targets edited in place are not seen; folder expansion skips symlinked kubeconfigs. | T3, T5 |
 | cluster | A missing context reads as `unreachable`, not `invalid`. | T16 |
-| config | `Dir()` does not tighten an existing, looser `~/.spar`. | T2 |
 | cache | A stale `lastErr` can report `forbidden` on timeout after an RBAC grant; `Acquire` can return a handle on an informer stopped by Shutdown. | T8 |
 | cache | Unpaged LIST peak memory at very large scale (~585 MB body + 2–3 GB transient at 50k pods). Planned fix: WatchList above an object threshold or per-cluster config. | T27 ruling |
 | cache | CRD informer sync (0.9–4 s) is on the critical path of the first Subscribe; JSON decode ~1 s per 5.7k pods; `SyncTiming.Pages` counts failed LISTs. | T27 |
-| core | Type/CRD cache and `cache.Manager` are not reset on kubeconfig reload (Phase 1 known limitation). | T16 |
 | core | CRD watch retry without RBAC stalls `ListResourceTypes` under `loadMu` every 30 s. | T16 |
 | core | `Delete` has no UID precondition; `CloseAll` timeout branch should cancel first. | T16 |
 | core | `cache.Manager` calls `cluster.Get` under its mutex while `SetTags` holds the cluster mutex during file I/O (latency coupling, not deadlock). | T16 |
 | core | Bulk delete on production sends each name as its own confirm token; only the UI's "delete N" guards bulk deletes (backend bulk-confirm field: Phase 2). | T20 |
+| core | A failed audit write warns instead of blocking the mutation (open decision). | Phase 0 |
 | core | A transient non-503 metrics discovery error is cached as "not served" for 5 min. | T30 |
-| stream | `SubscribeObject` skips `Scopes` and may start a second watch. | T11 |
-| ops | Input typed between the bash and sh attempts hits a closed pipe; exit codes 126/127 with no output may hide a missing shell (verify in Task 23 e2e). | T15 |
+| ops | A keystroke can be lost in the bash-to-sh switch; exit codes 126/127 with no output may hide a missing shell. | T15, T23 |
 | resources | `NodeAccelerator` computed 3× per row; GPU sidecar rule duplicated; float printer values render as `1e+06`; `Init:ExitCode:` classified as pending. | T7, T24 |
-| tests | Two waits without timeout (cache manager test, core auth-expiry test) can hang on regression. | T28b |
+| tests | Flaky tests and two waits without a timeout are being fixed in Phase A. | T28b, T23 |
 
 ### 12.3 UI
 
 | Area | Deferred item | From |
 |---|---|---|
 | desktop | CSP vs Wails IPC confirmed by reasoning only; verify on the packaged app. Makefile `wails` path ignores `GOBIN`; dev-only HMR listener leak. | T18 |
+| dock | Tab roles and arrow keys; log scroller and terminal lack accessible names; input and resize errors are swallowed. | T21 |
+| settings | Kubeconfig reads are not audited; rename and namespace edits rewrite the file without comments; changing a connected context's namespace disconnects it. | T33 |
 | table | Rows sorted twice per batch; evicting the oldest buffered delta above 10k events leaves a silent gap. | T19 |
 | editor | A stale informer event with an older RV can raise a false "Changed on server". | T20 |
 | catalog | Alt+→ also expands a tree node. | T28 |
@@ -999,12 +1041,14 @@ flowchart LR
 | Layer | Where | Run with |
 |---|---|---|
 | Go unit | `internal/*/…_test.go` | `make test` (`go test ./internal/...`; the task reports also run `-race`) |
-| Lint | golangci-lint (Go), oxlint (web) | `make lint`, `npm --prefix web run lint` |
+| Lint and spelling | golangci-lint (Go), oxlint (web), codespell | `make lint`, `npm --prefix web run lint`, `make spell` |
 | envtest integration (real kube-apiserver 1.37 + etcd, setup-envtest pinned v0.25.2) | `test/envtest`: lifecycle, RBAC scopes, conflict, auth expiry (401 simulated at the transport), cold-sync gzip LIST | `make test-envtest` |
 | Performance (10k pods) | `test/envtest/perf_test.go` (tags `envtest perf`) | `make perf` |
 | Live, read-only measurements | `test/live/coldsync_test.go` (tag `live`) | `SPAR_LIVE_CONTEXT=<ctx> go test -tags live -count=1 -v -run ColdSync ./test/live/` |
 | Frontend unit | Vitest + Testing Library under `web/src` | `npm --prefix web test` |
-| kind e2e, Playwright smoke, CI | `test/e2e`, GitHub Actions | PLANNED (Task 23; the `make test-e2e` target exists, the suite does not) |
+| kind e2e | `test/e2e` | `make test-e2e` |
+| Playwright smoke (real app under `wails dev`, kind only) | `web/e2e` | see README |
+| CI and release | `.github/workflows` | GitHub Actions; macOS builds only |
 
 ---
 
@@ -1015,27 +1059,26 @@ flowchart LR
     subgraph P1["Phase 1: Core desktop"]
         b1["Backend: Tasks 1-16, 24<br/>perf 27, catalog 28, auth expiry 28b"]
         t17["envtest + perf<br/>Task 17"]
-        u1["UI built: 18 shell, 19 table,<br/>20 detail, 29 nav, 30 pods,<br/>31 Pod detail, 25 GPU UI"]
-        u2["Task 21 logs and terminal dock<br/>built, review pending"]
-        u3["Planned: 32 resizing, 22 palette,<br/>33 settings, 26 panes, 23 e2e"]
+        u1["UI: 18 shell, 19 table,<br/>20 detail, 29 nav, 30 pods,<br/>31 Pod detail, 25 GPU UI"]
+        u2["21 logs and terminal,<br/>32 resizing, 22 palette,<br/>33 settings, 26 panes"]
+        u3["23 kind e2e, Playwright, CI"]
     end
+    P0["Phase 0: security hardening,<br/>signed release pipeline"]
     P2["Phase 2: Ops<br/>multi-pod logs, port-forward,<br/>actions, drain, node shell, helm,<br/>cloud discovery, GitOps, Security"]
     P3["Phase 3: Metrics<br/>Prometheus/Mimir, DCGM,<br/>charts, Cost view"]
     P4["Phase 4: AI<br/>providers, context builder,<br/>redaction, Diagnose, Explain, Ask"]
     P5["Phase 5: Server mode<br/>WS transport, OIDC, impersonation,<br/>SAR, Vault registry, Helm chart"]
-    P6["Phase 6: Polish<br/>saved views, extension API,<br/>signed releases, auto-update"]
+    P6["Phase 6: Polish<br/>saved views, extension API,<br/>auto-update"]
 
-    b1 --> t17 --> u1 --> u2 --> u3 --> P2 --> P3 --> P4 --> P5 --> P6
+    b1 --> t17 --> u1 --> u2 --> u3 --> P0 --> P2 --> P3 --> P4 --> P5 --> P6
 
     classDef built fill:#dcfce7,stroke:#15803d,color:#14532d
-    classDef wip fill:#fef3c7,stroke:#b45309,color:#78350f
     classDef planned fill:#f3f4f6,stroke:#6b7280,stroke-dasharray:5 4,color:#374151
-    class b1,t17,u1 built
-    class u2 wip
-    class u3,P2,P3,P4,P5,P6 planned
+    class b1,t17,u1,u2,u3,P0 built
+    class P2,P3,P4,P5,P6 planned
 ```
 
-Phase 1 order (ledger, scope change 2): 31, 25 and 21 are done; remaining 32 → 22 → 33 → 26 → 23.
+All Phase 1 tasks are merged. Still open before v1: the final whole-codebase review and the spec §11.1 acceptance walkthrough.
 
 | Component | Package / path | Phase (task) | Status |
 |---|---|---|---|
@@ -1054,7 +1097,7 @@ Phase 1 order (ledger, scope change 2): 31, 25 and 21 are done; remaining 32 →
 | Provider detection, hotbar API, no implicit connects, gated retry | `internal/cluster`, `internal/core` | 1 (T28) | BUILT |
 | 401 → auth_expired, stop informers, stale-conn guard | `internal/cache`, `cluster`, `stream`, `core` | 1 (T28b) | BUILT |
 | Pod rows, warnings, `PodMetrics` | `internal/resources`, `internal/core` | 1 (T30) | BUILT |
-| Discovery disk cache `~/.spar/cache/discovery` | `internal/core` | 1 (spec §4.6) | **Note (code):** in-memory only today |
+| Discovery disk cache `~/.spar/cache/discovery` | `internal/core` | 1 (spec §4.6) | BUILT |
 | Wails adapter, `cmd/spar`, transport, CSP, cluster store | `internal/transport/wails`, `cmd/spar`, `web/` | 1 (T18) | BUILT |
 | Live table, filters, pane model | `web/` | 1 (T19) | BUILT |
 | Detail panel, YAML edit, conflict view, guarded delete, secret reveal | `web/` | 1 (T20) | BUILT |
@@ -1063,14 +1106,15 @@ Phase 1 order (ledger, scope change 2): 31, 25 and 21 are done; remaining 32 →
 | Pod table, container circles, QoS, links, metrics, history | `web/src/features/resources`, `state/` | 1 (T30) | BUILT |
 | Rich Pod detail, overview registry, detail actions | `web/src/features/details/overviews` | 1 (T31) | BUILT |
 | GPU-first UI (`AcceleratorIcon`, `familyTokens`, `GpuFilterChips`, `ResourcesCard`, `ClusterOverview` GPU inventory, `summaryCache`, `usePolledCall`) | `web/src/features/gpu`, `overview`, `details`, `resources` | 1 (T25) | BUILT |
-| Logs / terminal dock (`Dock`, `dockStore`, `LogsPane`, `RingBuffer`, `TerminalPane`) | `web/src/features/dock`, `logs`, `terminal` | 1 (T21) | BUILT (review pending) |
-| Resizable columns, detail panel, dock | `web/` | 1 (T32) | PLANNED |
-| Palette, keyboard, persistence, theme, debug panel | `web/` | 1 (T22) | PLANNED |
-| Settings and in-app kubeconfig editing | `web/`, `internal/*` | 1 (T33) | PLANNED |
-| Split panes, compare, cross-cluster diff | `web/` | 1 (T26) | PLANNED |
-| kind e2e, Playwright, CI | `test/e2e`, CI | 1 (T23) | PLANNED |
+| Logs / terminal dock (`Dock`, `dockStore`, `LogsPane`, `RingBuffer`, `TerminalPane`) | `web/src/features/dock`, `logs`, `terminal` | 1 (T21) | BUILT |
+| Resizable columns, detail panel, dock | `web/src/features/layout` | 1 (T32) | BUILT |
+| Palette, keyboard, persistence, theme, debug panel | `web/src/features/palette`, `keyboard`, `theme`, `debug`, `state/` | 1 (T22) | BUILT |
+| Settings and in-app kubeconfig editing | `web/src/features/settings`, `internal/core`, `cluster` | 1 (T33) | BUILT |
+| Split panes, compare, cross-cluster diff | `web/src/features/compare`, `state/`, `app/` | 1 (T26) | BUILT |
+| kind e2e, Playwright, CI | `test/e2e`, `web/e2e`, `.github/workflows` | 1 (T23) | BUILT |
+| Security hardening, signed releases | `internal/*`, `web/`, `.github/workflows/release.yml` | Phase 0 | BUILT |
 | Helm, port-forward, actions, drain, node shell, cloud discovery, GitOps, Security Center | `internal/helm`, `internal/ops`, … | 2 | PLANNED |
 | Prometheus/Mimir, DCGM, charts, Cost | `internal/metrics` | 3 | PLANNED |
 | AI providers, context builder, redaction | `internal/ai` | 4 | PLANNED |
 | WS transport, OIDC, impersonation, Vault | `internal/transport/ws`, `cmd/spar-server` | 5 | PLANNED |
-| Extension API, signed releases, auto-update | n/a | 6 | PLANNED |
+| Extension API, saved views, auto-update | n/a | 6 | PLANNED |

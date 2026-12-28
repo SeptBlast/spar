@@ -1,5 +1,5 @@
 import { Eye, LoaderCircle, Save } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { GuardedButton } from '@/features/actions/GuardedButton'
@@ -8,6 +8,7 @@ import { Editor } from '@/lib/monaco'
 import { isCancelled, toSparError } from '@/transport/transport'
 import type { KubeObject, ObjectRef } from '@/transport/types'
 import { ConflictDialog } from './ConflictDialog'
+import { setLeaveGuard } from './leaveGuard'
 import { useEditorTheme } from './theme'
 
 interface YamlEditorProps {
@@ -32,7 +33,10 @@ interface Base {
  *   Save calls Apply(ref, text, baseRV).
  * - An `object` event with a different RV reloads the YAML when there are no
  *   local edits; with local edits it shows "Changed on server" and keeps the
- *   user's text.
+ *   user's text, also when the edits were typed while the reload was in
+ *   flight.
+ * - With unsaved edits, leaving the editor asks first (see leaveGuard). The
+ *   editor is read-only while a save is in flight.
  * - A `conflict` on Save opens the ConflictDialog.
  * - Secrets load masked and read-only. "Reveal" re-fetches with
  *   revealSecret after a confirm click and then allows editing. Revealed
@@ -56,20 +60,31 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
 
   const dirty = base !== null && text !== base.yaml
 
+  // The editor text as of the last keystroke or load, for async callers.
+  const textRef = useRef('')
+  // Guards against a stale Get overwriting a newer load.
+  const loadSeq = useRef(0)
+
   const loadObject = useCallback((obj: KubeObject) => {
+    loadSeq.current++
+    textRef.current = obj.yaml
     setBase({ yaml: obj.yaml, rv: obj.resourceVersion })
     setText(obj.yaml)
     setServerChanged(false)
   }, [])
 
-  // Guards against a stale Get overwriting a newer load.
-  const loadSeq = useRef(0)
   const fetchYaml = useCallback(
-    async (reveal: boolean) => {
+    async (reveal: boolean, keepEdits = false) => {
       const seq = ++loadSeq.current
+      const before = textRef.current
       try {
         const obj = await transport.call('Get', objRef, { revealSecret: reveal })
         if (seq !== loadSeq.current || !obj) return false
+        // An automatic reload never replaces text typed since it started.
+        if (keepEdits && textRef.current !== before) {
+          setServerChanged(true)
+          return false
+        }
         loadObject(obj)
         setError(null)
         return true
@@ -93,7 +108,7 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
   useEffect(() => {
     if (!base || serverRV === null || serverRV === base.rv || deleted) return
     if (dirty) setServerChanged(true)
-    else void fetchYaml(revealed)
+    else void fetchYaml(revealed, true)
     // Only a new server RV triggers this; edits alone must not reload.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverRV])
@@ -108,8 +123,35 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
     setConflict(null)
     setBase(null)
     setText('')
+    textRef.current = ''
     void fetchYaml(false)
   }, [masking, fetchYaml])
+
+  // What the user was about to do when the dirty editor stopped them.
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null)
+  const unguard = useRef<(() => void) | null>(null)
+  useLayoutEffect(() => {
+    if (!dirty) return
+    const remove = setLeaveGuard((proceed) => setPendingLeave(() => proceed))
+    unguard.current = remove
+    return () => {
+      remove()
+      setPendingLeave(null)
+    }
+  }, [dirty])
+
+  const discardAndLeave = () => {
+    const proceed = pendingLeave
+    if (!proceed || !base) return
+    // Unregister first: `proceed` goes through the guarded actions again.
+    unguard.current?.()
+    setPendingLeave(null)
+    textRef.current = base.yaml
+    setText(base.yaml)
+    // The editor may stay mounted (tab change): don't leave stale YAML.
+    if (serverChanged) void fetchYaml(revealed)
+    proceed()
+  }
 
   const save = async () => {
     if (!base) return
@@ -138,7 +180,7 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
     if (await fetchYaml(true)) setRevealed(true)
   }
 
-  const editorReadOnly = readOnly || deleted || (secret && !revealed)
+  const editorReadOnly = readOnly || deleted || saving || (secret && !revealed)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -179,8 +221,20 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
         <div role="status" className="flex items-center gap-2 border-b bg-status-warn/10 px-2 py-1.5 text-xs">
           <span className="flex-1 font-medium">Changed on server</span>
           <span className="text-muted-foreground">Saving will show the differences.</span>
-          <Button size="xs" variant="outline" onClick={() => void fetchYaml(revealed)}>
+          <Button size="xs" variant="outline" disabled={saving} onClick={() => void fetchYaml(revealed)}>
             Discard mine
+          </Button>
+        </div>
+      )}
+
+      {pendingLeave && (
+        <div role="alert" className="flex items-center gap-2 border-b bg-status-warn/10 px-2 py-1.5 text-xs">
+          <span className="flex-1">The YAML has unsaved changes.</span>
+          <Button size="xs" variant="outline" onClick={() => setPendingLeave(null)}>
+            Keep editing
+          </Button>
+          <Button size="xs" variant="destructive" disabled={saving} onClick={discardAndLeave}>
+            Discard changes
           </Button>
         </div>
       )}
@@ -197,7 +251,10 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
             value={text}
             language="yaml"
             theme={theme}
-            onChange={(v) => setText(v ?? '')}
+            onChange={(v) => {
+              textRef.current = v ?? ''
+              setText(v ?? '')
+            }}
             options={{
               readOnly: editorReadOnly,
               automaticLayout: true,

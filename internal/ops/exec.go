@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -234,7 +235,9 @@ func shellMissing(err error) bool {
 
 // chunkWriter coalesces writes into chunks of at most execMaxChunk bytes and
 // hands each to out, which owns it. A chunk is sent when full, period after
-// its first byte, or on close. out runs under mu: that keeps byte order and
+// its first byte, or on close. A UTF-8 sequence cut off at the end of the
+// buffer waits for the next write (close sends it as is), because each chunk
+// is encoded as text on its own. out runs under mu: that keeps byte order and
 // makes writers wait while out is busy.
 type chunkWriter struct {
 	out    func([]byte)
@@ -263,7 +266,7 @@ func (w *chunkWriter) Write(p []byte) (int, error) {
 		w.buf = append(w.buf, p[:k]...)
 		p = p[k:]
 		if len(w.buf) == execMaxChunk {
-			w.flushLocked()
+			w.flushLocked(false)
 		}
 	}
 	if len(w.buf) > 0 && w.timer == nil {
@@ -275,28 +278,48 @@ func (w *chunkWriter) Write(p []byte) (int, error) {
 func (w *chunkWriter) flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.flushLocked()
+	w.flushLocked(false)
 }
 
 // close sends what is buffered; later writes fail and reach nobody.
 func (w *chunkWriter) close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.flushLocked()
+	w.flushLocked(true)
 	w.closed = true
 }
 
-func (w *chunkWriter) flushLocked() {
+// flushLocked sends the buffer; unless final, an incomplete trailing UTF-8
+// sequence stays in it.
+func (w *chunkWriter) flushLocked(final bool) {
 	if w.timer != nil {
 		w.timer.Stop()
 		w.timer = nil
 	}
-	if len(w.buf) == 0 {
+	n := len(w.buf)
+	if !final {
+		n -= incompleteTail(w.buf)
+	}
+	if n == 0 {
 		return
 	}
-	b := w.buf
-	w.buf = nil
+	b := w.buf[:n:n]
+	w.buf = append([]byte(nil), w.buf[n:]...) // nil when nothing is held
 	w.out(b)
+}
+
+// incompleteTail is the length of a UTF-8 sequence cut off at the end of b,
+// at most utf8.UTFMax-1. Bytes that can never become valid count as 0.
+func incompleteTail(b []byte) int {
+	for i := 1; i < utf8.UTFMax && i <= len(b); i++ {
+		if tail := b[len(b)-i:]; utf8.RuneStart(tail[0]) {
+			if utf8.FullRune(tail) {
+				return 0
+			}
+			return i
+		}
+	}
+	return 0
 }
 
 // sizeQueue holds at most one pending size; newer sizes replace stale ones.
