@@ -27,7 +27,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           # Pinned: a new linter release must not break CI unannounced.
           version: v2.15.0
@@ -70,7 +70,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: kind cluster
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: spar-e2e
           config: test/e2e/kind.yaml
