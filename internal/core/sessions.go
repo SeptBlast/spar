@@ -132,5 +132,6 @@ func (c *Core) SessionResize(_ context.Context, id string, cols, rows uint16) er
 
 // CloseSession ends a session; session-closed follows asynchronously.
 func (c *Core) CloseSession(_ context.Context, id string) error {
+	c.stopRecovery(id, "")
 	return wrap(c.sessions.Close(id))
 }

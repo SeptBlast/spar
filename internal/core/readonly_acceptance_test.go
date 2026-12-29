@@ -35,6 +35,9 @@ var nonMutatingAPI = []string{
 	"WriteKubeconfig", "RenameContext", "DeleteContext", "SetContextNamespace",
 	"RolloutHistory", "DrainPreview",
 	"StopPortForward", "ListPortForwards", "ListSavedForwards", "DeleteSavedForward",
+	// Helm reads and previews, and the local chart repositories.
+	"HelmReleases", "HelmRelease", "HelmHistory", "HelmDiffRevisions", "HelmUpgradePreview", "HelmInstallPreview",
+	"HelmRepos", "HelmAddRepo", "HelmRemoveRepo", "HelmUpdateRepos", "HelmSearchCharts", "HelmChartInfo",
 }
 
 // Spec §11.1 criterion 6: a read-only cluster refuses every mutation, nothing
@@ -55,6 +58,22 @@ func TestReadOnlyClusterRefusesEveryMutation(t *testing.T) {
 	}{
 		"Apply": {verb: "apply", call: func(ctx context.Context, api API) error {
 			_, err := api.Apply(ctx, ref, cmYAML, "5")
+			return err
+		}},
+		"HelmInstall": {verb: "helm-install", call: func(ctx context.Context, api API) error {
+			_, err := api.HelmInstall(ctx, HelmInstallRequest{Cluster: "ro", Namespace: "default", Release: "x", Chart: "r/c"})
+			return err
+		}},
+		"HelmUpgrade": {verb: "helm-upgrade", call: func(ctx context.Context, api API) error {
+			_, err := api.HelmUpgrade(ctx, HelmUpgradeRequest{Cluster: "ro", Namespace: "default", Release: "x", Chart: "r/c"})
+			return err
+		}},
+		"HelmRollback": {verb: "helm-rollback", call: func(ctx context.Context, api API) error {
+			_, err := api.HelmRollback(ctx, "ro", "default", "x", 1, ActionOptions{})
+			return err
+		}},
+		"HelmUninstall": {verb: "helm-uninstall", call: func(ctx context.Context, api API) error {
+			_, err := api.HelmUninstall(ctx, "ro", "default", "x", HelmUninstallOptions{})
 			return err
 		}},
 		"Delete": {verb: "delete", call: func(ctx context.Context, api API) error {

@@ -71,6 +71,23 @@ type API interface {
 	SaveForward(ctx context.Context, req forward.Request) (forward.Saved, error)
 	DeleteSavedForward(ctx context.Context, id string) error
 	StartSavedForward(ctx context.Context, id string) (forward.Forward, error)
+	// Helm (spec §5.4). Reads and previews are allowed on read-only clusters.
+	HelmReleases(ctx context.Context, cluster, namespace string) ([]HelmRelease, error)
+	HelmRelease(ctx context.Context, cluster, namespace, name string, revision int) (HelmReleaseDetail, error)
+	HelmHistory(ctx context.Context, cluster, namespace, name string) ([]HelmRevision, error)
+	HelmDiffRevisions(ctx context.Context, cluster, namespace, name string, from, to int) (HelmDiff, error)
+	HelmUpgradePreview(ctx context.Context, req HelmUpgradeRequest) (HelmPlan, error)
+	HelmInstallPreview(ctx context.Context, req HelmInstallRequest) (HelmPlan, error)
+	HelmInstall(ctx context.Context, req HelmInstallRequest) (string, error)
+	HelmUpgrade(ctx context.Context, req HelmUpgradeRequest) (string, error)
+	HelmRollback(ctx context.Context, cluster, namespace, name string, revision int, opts ActionOptions) (string, error)
+	HelmUninstall(ctx context.Context, cluster, namespace, name string, opts HelmUninstallOptions) (string, error)
+	HelmRepos(ctx context.Context) ([]HelmRepo, error)
+	HelmAddRepo(ctx context.Context, repo HelmRepoSpec) error
+	HelmRemoveRepo(ctx context.Context, name string) error
+	HelmUpdateRepos(ctx context.Context, names []string) error
+	HelmSearchCharts(ctx context.Context, query string) ([]HelmChartVersion, error)
+	HelmChartInfo(ctx context.Context, ref HelmChartRef) (HelmChartInfo, error)
 }
 
 // GetOptions tunes Get. RevealSecret returns Secret values unmasked.

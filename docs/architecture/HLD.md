@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 32 methods"]
+    api["core.API<br/>internal/core, 68 methods"]
     wa --> api
     ws -.-> api
 
@@ -138,7 +138,7 @@ flowchart TB
         rs["resources"]
         au["audit"]
         cf["config"]
-        helm["helm, Phase 2"]
+        helm["helm"]
         met["metrics, Phase 3"]
         aipkg["ai, Phase 4"]
     end
@@ -150,14 +150,14 @@ flowchart TB
     api --> rs
     api --> au
     api --> cf
-    api -.-> helm
+    api --> helm
     api -.-> met
     api -.-> aipkg
 
     classDef built fill:#dcfce7,stroke:#15803d,color:#14532d
     classDef planned fill:#f3f4f6,stroke:#6b7280,stroke-dasharray:5 4,color:#374151
-    class views,state,tr,wt,mt,cmd,wa,api,cl,ca,st,op,rs,au,cf built
-    class wst,ws,helm,met,aipkg planned
+    class views,state,tr,wt,mt,cmd,wa,api,cl,ca,st,op,rs,au,cf,helm built
+    class wst,ws,met,aipkg planned
 ```
 
 | Container | Responsibility | Status |
@@ -168,9 +168,9 @@ flowchart TB
 | `internal/buildinfo` | `Version`, set with `-ldflags` at release ("dev" otherwise). Shown in About and the Debug panel, stamped on audit entries. | BUILT |
 | WS adapter (`internal/transport/ws`, `cmd/spar-server`) | JSON-RPC over WebSocket, HTTP for OIDC callbacks, static assets and `/pf/{id}/`. | PLANNED (Phase 5) |
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
-| Backend packages | See §4. | BUILT (Phase 1 set); PLANNED (helm, metrics, ai) |
+| Backend packages | See §4. | BUILT (Phase 1 set, helm); PLANNED (metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 52 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 68 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -226,6 +226,22 @@ flowchart TB
 | 50 | `SaveForward` | `(forward.Request) → forward.Saved` | no | Bound to kubeconfig file and context name; `readOnly` → forbidden; audited | C3 |
 | 51 | `DeleteSavedForward` | `(id) → error` | no | Audited | C3 |
 | 52 | `StartSavedForward` | `(id) → forward.Forward` | only if connected | As `StartPortForward`, on the bound context; only a user click calls it; audited | C3 |
+| 53 | `HelmReleases` | `(cluster, namespace) → []HelmRelease` | only if connected | Latest revision per release; `""` = all namespaces; read-only allowed | C4 |
+| 54 | `HelmRelease` | `(cluster, namespace, name, revision) → HelmReleaseDetail` | only if connected | Revision 0 = latest; Secret values in the manifest masked | C4 |
+| 55 | `HelmHistory` | `(cluster, namespace, name) → []HelmRevision` | only if connected | Newest first | C4 |
+| 56 | `HelmDiffRevisions` | `(cluster, namespace, name, from, to) → HelmDiff` | only if connected | Values, masked manifests and per-object changes | C4 |
+| 57 | `HelmUpgradePreview` | `(HelmUpgradeRequest) → HelmPlan` | only if connected | Server-side dry run; mutates nothing; fetches the chart; read-only allowed | C4 |
+| 58 | `HelmInstallPreview` | `(HelmInstallRequest) → HelmPlan` | only if connected | As above; `conflict` when the release exists | C4 |
+| 59 | `HelmInstall` | `(HelmInstallRequest) → sessionID` | only if connected | `helm` session; `readOnly` → forbidden; production with risks needs `Confirm` = release; audited at start and end | C4 |
+| 60 | `HelmUpgrade` | `(HelmUpgradeRequest) → sessionID` | only if connected | As `HelmInstall` | C4 |
+| 61 | `HelmRollback` | `(cluster, namespace, name, revision, ActionOptions) → sessionID` | only if connected | `readOnly` → forbidden; production needs `Confirm` = release; audited | C4 |
+| 62 | `HelmUninstall` | `(cluster, namespace, name, HelmUninstallOptions) → sessionID` | only if connected | As `HelmRollback`; `KeepHistory` | C4 |
+| 63 | `HelmRepos` | `() → []HelmRepo` | no | `~/.spar/helm/repositories.yaml`; passwords are not returned | C4 |
+| 64 | `HelmAddRepo` | `(HelmRepoSpec) → error` | no (repository) | HTTP(S) only; downloads the index once to validate; audited | C4 |
+| 65 | `HelmRemoveRepo` | `(name) → error` | no | Removes the cached index; audited | C4 |
+| 66 | `HelmUpdateRepos` | `(names) → error` | no (repository) | Empty = all; audited | C4 |
+| 67 | `HelmSearchCharts` | `(query) → []HelmChartVersion` | no | Cached indexes only; never fetches | C4 |
+| 68 | `HelmChartInfo` | `(HelmChartRef) → HelmChartInfo` | no (repository or registry) | Downloads the chart: README, default values, versions | C4 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -256,6 +272,9 @@ flowchart TB
     event["event<br/>Event, Emitter"]
     apierr["apierr<br/>Error, Code, FromK8s"]
     buildinfo["buildinfo<br/>Version"]
+    helm["helm<br/>Helm v4 SDK wrapper,<br/>repositories, manifest diff"]
+
+    core --> helm
 
     cmd --> wails
     cmd --> buildinfo
@@ -291,7 +310,7 @@ flowchart TB
     ops --> event
 
     classDef built fill:#dcfce7,stroke:#15803d,color:#14532d
-    class cmd,wails,core,stream,cache,cluster,ops,resources,audit,config,event,apierr,buildinfo built
+    class cmd,wails,core,stream,cache,cluster,ops,resources,audit,config,event,apierr,buildinfo,helm built
 ```
 
 Notes:
@@ -933,7 +952,8 @@ For `Apply`, `Delete` and `OpenExec` the code checks the `readOnly` tag and vali
 |---|---|---|
 | No cluster contact or plugin run without a user action | `core.conn`, `cluster.autoRetryLocked`, UI `isUsable` | BUILT (ADR 0008; one plugin run per 401 is a residual, §5.3) |
 | `readOnly` refuses Apply, Delete, Exec and every C1 action (scale, rollout, CronJob, cordon, drain, bulk delete) and port-forwards (C3) | `core` (not just the UI) | BUILT |
-| `production` type-the-name confirmation for Delete, scale to 0, drain and bulk delete (`delete <count>`) | `core` + `ConfirmDeleteDialog`, `TypedConfirm` | BUILT (Helm uninstall/rollback follow in C4) |
+| `production` type-the-name confirmation for Delete, scale to 0, drain, bulk delete (`delete <count>`), Helm rollback and uninstall, and Helm install or upgrade that deletes or scales to zero | `core` + `ConfirmDeleteDialog`, `TypedConfirm` | BUILT |
+| `readOnly` refuses Helm install, upgrade, rollback and uninstall; previews are reads | `core` | BUILT |
 | Native confirmation for guarded actions | `core/guard.go`, `transport/wails` | BUILT (§11.1) |
 | Production ring, read-only lock, disabled actions | `ClusterAvatar`, `GuardedButton`, `useClusterGuards` | BUILT |
 | Audit entry for every mutation and exec, including refusals | `core.record` → `audit.FileLogger` | BUILT |
@@ -1136,7 +1156,8 @@ All Phase 1 tasks are merged. Still open before v1: the final whole-codebase rev
 | Security hardening, signed releases | `internal/*`, `web/`, `.github/workflows/ci.yml` (release stage) | Phase 0 | BUILT |
 | Workload and node actions, drain with preview, backend bulk delete | `internal/core/actions.go`, `rollout.go`, `drain.go`; `web/src/features/actions` | 2 (C1) | BUILT |
 | Port-forward with reconnect and saved forwards | `internal/forward`, `internal/core/forward.go`; `web/src/features/forwards` | 2 (C3) | BUILT |
-| Helm, multi-pod logs, debug containers, node shell, cloud discovery, GitOps, Security Center | `internal/helm`, `internal/ops`, … | 2 (C2-C8) | PLANNED |
+| Helm: releases, history and diff, rollback, uninstall, install and upgrade with rendered preview, repositories and charts (Helm v4, ADR 0009) | `internal/helm`, `internal/core/helm.go`; `web/src/features/helm`, `features/dock/HelmPane.tsx` | 2 (C4) | BUILT |
+| Cloud discovery, GitOps, Security Center, schema validation | … | 2 (C5-C8) | PLANNED |
 | Prometheus/Mimir, DCGM, charts, Cost | `internal/metrics` | 3 | PLANNED |
 | AI providers, context builder, redaction | `internal/ai` | 4 | PLANNED |
 | WS transport, OIDC, impersonation, Vault | `internal/transport/ws`, `cmd/spar-server` | 5 | PLANNED |

@@ -14,6 +14,7 @@ import { useActionRequest } from '@/features/actions/actionStore'
 import { useClusterGuards, useNodeShellEnabled } from '@/features/actions/useClusterGuards'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { isPods, workloadSource } from '@/features/shells/kinds'
+import { useHelm } from '@/features/helm/helmStore'
 import { runNav } from '@/features/keyboard/keyActions'
 import { useDiscovery } from '@/features/nav/discovery'
 import { usePaneCluster } from '@/features/resources/useSubscription'
@@ -62,6 +63,10 @@ export function CommandPalette({
   const { readOnly } = useClusterGuards(selection?.cluster ?? cluster)
   const nodeShell = useNodeShellEnabled(selection?.cluster ?? cluster)
   const theme = useTheme((s) => s.theme)
+  const openRelease = useHelm((s) => s.selected[paneId])
+  // Only the release on screen: the pane shows releases of that cluster.
+  const release = pane?.view === 'helm-releases' && openRelease?.cluster === cluster ? openRelease : null
+  const { readOnly: helmReadOnly } = useClusterGuards(release?.cluster)
   const [query, setQuery] = useState('')
 
   const commands = useMemo(() => {
@@ -79,8 +84,23 @@ export function CommandPalette({
       rows: rows ?? [],
       selection,
       readOnly,
+      helmReadOnly,
       theme,
       run: {
+        helmReleases: cluster
+          ? () => {
+              useHelm.getState().select(paneId, null)
+              update(paneId, { cluster, view: 'helm-releases' })
+            }
+          : undefined,
+        helmCharts: () => update(paneId, { view: 'helm-charts' }),
+        helmRelease: release
+          ? {
+              name: release.name,
+              upgrade: () => useHelm.getState().open({ kind: 'upgrade', release }),
+              uninstall: () => useHelm.getState().open({ kind: 'uninstall', release }),
+            }
+          : undefined,
         activate: (id) => void clusters.getState().activate(id),
         goToType: (gvr) => {
           if (cluster) update(paneId, { cluster, view: 'resources', gvr, selection: null })
@@ -134,6 +154,8 @@ export function CommandPalette({
     selection,
     readOnly,
     nodeShell,
+    release,
+    helmReadOnly,
     theme,
     clusters,
     cluster,

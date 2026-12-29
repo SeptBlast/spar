@@ -446,6 +446,145 @@ export interface DebugInfo {
   sessions: number
 }
 
+/** helm.Release: the latest revision of one release. */
+export interface HelmRelease {
+  namespace: string
+  name: string
+  revision: number
+  status: string
+  chart: string
+  chartVersion: string
+  appVersion: string
+  updated: string
+}
+
+/** helm.ReleaseDetail. Secret values in the manifest are masked. */
+export interface HelmReleaseDetail extends HelmRelease {
+  description: string
+  notes: string
+  /** The user's own values, YAML. */
+  values: string
+  /** What the templates saw, YAML. */
+  computedValues: string
+  manifest: string
+}
+
+export interface HelmRevision extends HelmRelease {
+  description: string
+}
+
+/** One object that differs between two rendered manifests. */
+export interface HelmObjectChange {
+  apiVersion: string
+  kind: string
+  namespace: string
+  name: string
+  /** kept: left in the cluster by its helm.sh/resource-policy. */
+  change: 'added' | 'changed' | 'removed' | 'kept'
+  current: string
+  new: string
+}
+
+export interface HelmDiff {
+  from: number
+  to: number
+  fromValues: string
+  toValues: string
+  fromManifest: string
+  toManifest: string
+  changes: HelmObjectChange[] | null
+}
+
+/** helm.Plan. Risks (deletions, scale to zero) need confirmation on production. */
+export interface HelmPlan {
+  chart: string
+  chartVersion: string
+  /** version, chartDigest and revision go back with the apply. */
+  version: string
+  chartDigest: string
+  /** The release's latest revision; 0 for an install. */
+  revision: number
+  /** When that revision was deployed. */
+  revisionDeployed: string
+  current: string
+  new: string
+  changes: HelmObjectChange[] | null
+  risks: string[] | null
+  /** Not in the rendered manifest. */
+  hooks: { kind: string; name: string; events: string[] | null }[] | null
+  /** CRDs of crds/ an install creates if missing. */
+  crds: string[] | null
+}
+
+/** helm.InstallRequest; chart is "repo/name" or "oci://...". */
+export interface HelmInstallRequest {
+  cluster: string
+  namespace: string
+  release: string
+  chart: string
+  /** Empty means latest. */
+  version: string
+  values: string
+  wait: boolean
+  timeoutSeconds: number
+  rollbackOnFailure: boolean
+  createNamespace: boolean
+  confirm: string
+  /** The preview's: the action is refused if either no longer matches. */
+  chartDigest: string
+  revision: number
+  revisionDeployed: string
+}
+
+/** helm.UpgradeRequest; at most one of reuseValues and resetValues. */
+export interface HelmUpgradeRequest extends Omit<HelmInstallRequest, 'createNamespace'> {
+  reuseValues: boolean
+  resetValues: boolean
+}
+
+export interface HelmUninstallOptions {
+  keepHistory: boolean
+  confirm: string
+}
+
+export interface HelmRepoSpec {
+  name: string
+  url: string
+  username: string
+  password: string
+  caFile: string
+}
+
+export interface HelmRepo {
+  name: string
+  url: string
+  username: string
+  updated: string
+}
+
+export interface HelmChartVersion {
+  repo: string
+  name: string
+  version: string
+  appVersion: string
+  description: string
+}
+
+export interface HelmChartRef {
+  chart: string
+  version: string
+}
+
+export interface HelmChartInfo {
+  name: string
+  version: string
+  appVersion: string
+  description: string
+  readme: string
+  values: string
+  versions: string[] | null
+}
+
 /**
  * core.API as bound by the Wails adapter: one method per API method, same
  * name and arguments without ctx. Every method returns a Promise.
@@ -520,6 +659,29 @@ export interface ApiMethods {
   SaveForward(req: PortForwardRequest): Promise<SavedForward>
   DeleteSavedForward(id: string): Promise<void>
   StartSavedForward(id: string): Promise<PortForward>
+  /** namespace '' lists all namespaces. */
+  HelmReleases(cluster: string, namespace: string): Promise<HelmRelease[] | null>
+  /** revision 0 is the latest. */
+  HelmRelease(cluster: string, namespace: string, name: string, revision: number): Promise<HelmReleaseDetail>
+  HelmHistory(cluster: string, namespace: string, name: string): Promise<HelmRevision[] | null>
+  HelmDiffRevisions(cluster: string, namespace: string, name: string, from: number, to: number): Promise<HelmDiff>
+  /** Server-side dry runs: nothing changes. */
+  HelmUpgradePreview(req: HelmUpgradeRequest): Promise<HelmPlan>
+  HelmInstallPreview(req: HelmInstallRequest): Promise<HelmPlan>
+  /** The four actions return a session id; progress arrives as session events. */
+  HelmInstall(req: HelmInstallRequest): Promise<string>
+  HelmUpgrade(req: HelmUpgradeRequest): Promise<string>
+  HelmRollback(cluster: string, namespace: string, name: string, revision: number, opts: ActionOptions): Promise<string>
+  HelmUninstall(cluster: string, namespace: string, name: string, opts: HelmUninstallOptions): Promise<string>
+  HelmRepos(): Promise<HelmRepo[] | null>
+  HelmAddRepo(repo: HelmRepoSpec): Promise<void>
+  HelmRemoveRepo(name: string): Promise<void>
+  /** An empty list updates every repository. */
+  HelmUpdateRepos(names: string[]): Promise<void>
+  /** Searches the cached indexes; never fetches. */
+  HelmSearchCharts(query: string): Promise<HelmChartVersion[] | null>
+  /** Downloads the chart. */
+  HelmChartInfo(ref: HelmChartRef): Promise<HelmChartInfo>
 }
 
 export type ApiMethodName = keyof ApiMethods
@@ -578,6 +740,22 @@ export const API_METHODS = [
   'SaveForward',
   'DeleteSavedForward',
   'StartSavedForward',
+  'HelmReleases',
+  'HelmRelease',
+  'HelmHistory',
+  'HelmDiffRevisions',
+  'HelmUpgradePreview',
+  'HelmInstallPreview',
+  'HelmInstall',
+  'HelmUpgrade',
+  'HelmRollback',
+  'HelmUninstall',
+  'HelmRepos',
+  'HelmAddRepo',
+  'HelmRemoveRepo',
+  'HelmUpdateRepos',
+  'HelmSearchCharts',
+  'HelmChartInfo',
 ] as const satisfies readonly ApiMethodName[]
 
 // Compile-time check that API_METHODS lists every ApiMethods key.

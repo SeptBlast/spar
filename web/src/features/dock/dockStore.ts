@@ -1,5 +1,6 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import { isUsable, type ClusterStore } from '@/features/clusters/clusterStore'
+import { useHelm } from '@/features/helm/helmStore'
 import { RingBuffer } from '@/features/logs/ringBuffer'
 import { useAppSettings } from '@/features/settings/appSettings'
 import { useLeftoverShells } from '@/features/shells/leftovers'
@@ -64,7 +65,7 @@ export interface LogSource {
   lastSeq: number
 }
 
-export type DockKind = 'logs' | 'multilogs' | 'exec' | 'debug' | 'nodeshell' | 'drain'
+export type DockKind = 'logs' | 'multilogs' | 'exec' | 'debug' | 'nodeshell' | 'drain' | 'helm'
 
 /** The kinds shown as a terminal. */
 export const isTerminal = (kind: DockKind) => kind === 'exec' || kind === 'debug' || kind === 'nodeshell'
@@ -98,7 +99,7 @@ export interface DockTab {
   multi?: MultiSource
   /** Debug terminals only. */
   debug?: DebugOptions
-  /** Drain only: the user cancelled it. */
+  /** Drain and Helm only: the user cancelled it. */
   cancelled?: boolean
   /** Shell only: a custom command; absent runs the default shell. */
   command?: string[]
@@ -139,10 +140,12 @@ export interface DockState {
   openNodeShell(node: ObjectRef): Promise<string>
   /** Open a tab following a node drain session already started by Drain. */
   openDrain(node: ObjectRef, sessionId: string): string
+  /** Open a tab following a Helm action already started. */
+  openHelm(release: { cluster: string; namespace: string; name: string }, sessionId: string, title: string): string
   /** Open the dock on the Port forwards tab. */
   showForwards(): void
-  /** Stop a running drain; the node stays cordoned. */
-  cancelDrain(tabId: string): void
+  /** Stop a running drain (the node stays cordoned) or Helm action. */
+  cancelSession(tabId: string): void
   /** Re-open a tab's session with the same options (Reconnect). */
   reconnect(tabId: string): Promise<void>
   /** Re-open a log tab's stream with changed options; the buffer is cleared. */
@@ -209,6 +212,8 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
   const listeners = new Map<string, Set<(c: DockChunk) => void>>()
   /** sessionId → the tab and epoch it belongs to. */
   const owners = new Map<string, { tabId: string; epoch: number }>()
+  /** Sessions of closed Helm tabs that have not ended yet. */
+  const closingHelm = new Set<string>()
   /** Events for sessions whose Open* has not resolved yet. */
   const orphans = new Map<string, SparEvent[]>()
   /** Sessions we closed or saw close: their late events are dropped. */
@@ -276,8 +281,8 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
     /** (Re)open the session of tab `id` with its current options. */
     const start = async (id: string) => {
       const x = tab(id)
-      // A drain is started once, from its confirmation dialog.
-      if (!x || x.kind === 'drain') return
+      // Drains and Helm actions are started once, from their dialogs.
+      if (!x || x.kind === 'drain' || x.kind === 'helm') return
       retire(x.sessionId)
       const epoch = x.epoch + 1
       resetBuffers(x)
@@ -343,6 +348,14 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
 
     const add = (x: DockTab) => set((s) => ({ tabs: [...s.tabs, x], active: x.id, open: true }))
 
+    /** A tab for a session a dialog already started. */
+    const follow = (x: DockTab, sessionId: string) => {
+      resetBuffers(x)
+      add(x)
+      adopt(x.id, x.epoch, sessionId)
+      return x.id
+    }
+
     const open = async (x: DockTab) => {
       add(x)
       await start(x.id)
@@ -378,19 +391,25 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       openNodeShell: (node) => open(newTab('nodeshell', `node shell ${node.name} (privileged)`, node)),
       reconnect: (id) => start(id),
 
-      openDrain(node, sessionId) {
-        const x = newTab('drain', `drain ${node.name}`, node)
-        resetBuffers(x)
-        add(x)
-        adopt(x.id, x.epoch, sessionId)
-        return x.id
-      },
+      openDrain: (node, sessionId) => follow(newTab('drain', `drain ${node.name}`, node), sessionId),
+      openHelm: (release, sessionId, title) =>
+        follow(
+          newTab('helm', title, { ...release, gvr: { group: 'helm.sh', version: 'v1', resource: 'releases' } }),
+          sessionId,
+        ),
 
       showForwards: () => set({ active: FORWARDS_TAB, open: true }),
 
-      cancelDrain(id) {
+      cancelSession(id) {
         const x = tab(id)
-        if (x?.kind !== 'drain' || x.status !== 'live') return
+        if ((x?.kind !== 'drain' && x?.kind !== 'helm') || x.status !== 'live') return
+        if (x.kind === 'helm') {
+          // A Helm action ends only once the backend has recorded it (and
+          // maybe rolled back): stay until session-closed says how.
+          patch(id, { cancelled: true })
+          if (x.sessionId) t.call('CloseSession', x.sessionId).catch(() => {})
+          return
+        }
         retire(x.sessionId)
         patch(id, { sessionId: null, status: 'ended', cancelled: true })
       },
@@ -406,6 +425,9 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       close(id) {
         const x = tab(id)
         if (!x) return
+        // Closing a running Helm action stops it; release views load again
+        // when it has ended.
+        if (x.kind === 'helm' && x.status === 'live' && x.sessionId) closingHelm.add(x.sessionId)
         retire(x.sessionId)
         logBuffers.delete(id)
         sourceBuffers.delete(id)
@@ -479,9 +501,9 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
           open: s.open,
           height: s.height,
           active: s.active,
-          // A drain cannot be reopened, and reopening a debug container or node
+          // A drain or Helm action cannot be reopened, and reopening a debug container or node
           // shell creates a new one: their tabs are not saved.
-          tabs: s.tabs.filter((x) => x.kind !== 'drain' && x.kind !== 'debug' && x.kind !== 'nodeshell').map(({ id, kind, title, cluster, ref, container, containers, previous, timestamps, command, tailLines, sinceSeconds, multi }) => ({
+          tabs: s.tabs.filter((x) => x.kind !== 'drain' && x.kind !== 'helm' && x.kind !== 'debug' && x.kind !== 'nodeshell').map(({ id, kind, title, cluster, ref, container, containers, previous, timestamps, command, tailLines, sinceSeconds, multi }) => ({
             ...(tailLines !== DEFAULT_TAIL_LINES && { tailLines }),
             ...(sinceSeconds > 0 && { sinceSeconds }),
             id,
@@ -525,6 +547,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
   function deliver(ev: SparEvent) {
     if (ev.type === 'node-shell-leftover') useLeftoverShells.getState().add(ev.error.message)
     if (ev.type !== 'session-data' && ev.type !== 'session-closed') return
+    if (ev.type === 'session-closed' && closingHelm.delete(ev.sessionId)) useHelm.getState().changed()
     const owner = owners.get(ev.sessionId)
     if (!owner) {
       if (retired.has(ev.sessionId)) return
@@ -545,6 +568,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
         tabs: s.tabs.map((y) => (y.id === x.id ? { ...y, status: 'ended', sessionId: null, error: ev.error ?? null } : y)),
       }))
       notify(x.id, {})
+      if (x.kind === 'helm') useHelm.getState().changed()
       return
     }
     if (x.kind === 'multilogs' && ev.source) deliverSource(x, ev.source, ev)

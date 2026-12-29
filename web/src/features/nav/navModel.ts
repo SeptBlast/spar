@@ -9,7 +9,7 @@ import type { GVR, ResourceType } from '@/transport/types'
  */
 
 /** The cluster views a pane can show besides a resource table. */
-export type NavView = 'overview' | 'applications'
+export type NavView = 'overview' | 'applications' | 'helm-releases' | 'helm-charts'
 
 export type NavNode =
   | { kind: 'view'; id: string; label: string; view: NavView }
@@ -220,6 +220,17 @@ export function buildNav(types: ResourceType[]): NavNode[] {
     leaf('namespaces', NAMESPACES),
     leaf('events', EVENTS),
     folder('access', 'Access Control', leaves('access', ACCESS)),
+    // Releases are stored in Secrets.
+    folder(
+      'helm',
+      'Helm',
+      index.has(typeKey('', 'secrets'))
+        ? [
+            { kind: 'view', id: 'helm/releases', label: 'Releases', view: 'helm-releases' },
+            { kind: 'view', id: 'helm/charts', label: 'Charts', view: 'helm-charts' },
+          ]
+        : [],
+    ),
     folder('custom', 'Custom Resources', customGroups),
   ]
   return nodes.filter((n): n is NavNode => n !== null)

@@ -33,10 +33,11 @@ These checks are in Go, so the UI cannot skip them.
 | Read-only tag | Apply, Delete and Shell are refused. Open shells are closed when the tag is set |
 | Production delete | The delete request must carry the object's name |
 | Scale to zero | On a production cluster, needs a native dialog |
+| Helm | Install, upgrade, rollback and uninstall are refused on read-only clusters. On production, rollback and uninstall need the release name; install and upgrade need it when the rendered change deletes an object or scales a workload to zero. An apply is refused if the chart or release differs from the preview. Tagging a cluster read-only stops a running action before its next request, and no automatic rollback follows. Secret values in rendered manifests are masked; the Helm SDK's log records are not written to `spar.log`. Helm uses the connection you opened |
 | Native confirmations | Removing a Production or Read-only tag; adding a kubeconfig source; adding or changing an `exec` or `auth-provider` user; a kubeconfig edit that drops or adds a route around cluster protection |
 | Secret masking | Values are replaced by `***` unless you reveal. Informer caches for Secrets hold metadata only. An edit that still contains `***` is refused |
 | File access | Only files under configured kubeconfig sources that are kubeconfigs can be read or written. Symlinks cannot lead out of a folder source |
-| Audit | Connects, tag and settings changes, kubeconfig writes, Apply, Delete, Secret reveal, log and shell sessions, including refused and failed ones |
+| Audit | Connects, tag and settings changes, kubeconfig writes, Apply, Delete, Secret reveal, log and shell sessions, Helm actions and repository changes, including refused and failed ones. Never Helm values or manifests |
 | Limits | 64 sessions; capped log lines and batches; time limits on calls |
 
 Native dialogs are drawn by macOS, not the webview, default to **Cancel**, and deny if they cannot be shown.
@@ -70,7 +71,9 @@ No remote or inline scripts can run. Inline styles are allowed for the UI librar
 - **No tokens, certificates, kubeconfig contents or Secret values written to logs or the audit log on purpose.** API server and parser error text is reduced before it goes into the audit log. `spar.log` additionally redacts values under keys such as token, password, secret or authorization, `Bearer` values and JWT-looking strings. That redaction is best-effort, and crash reports are not redacted.
 - **No contact with a cluster without your action.**
 
-Network traffic Spar causes: requests to the API servers you connect to, whatever your credential plugins do, links you choose to open in your browser, and the update check.
+Network traffic Spar causes: requests to the API servers you connect to, whatever your credential plugins do, chart repositories and OCI registries when you use Helm, links you choose to open in your browser, and the update check.
+
+A chart repository or registry is contacted only when you add or update a repository, open a chart, preview, install or upgrade. Nothing refreshes in the background, and search reads the cached indexes. Charts are templates from their publisher: previewing or installing one renders it against your cluster (including `lookup` reads with your credentials) and installing runs its hooks. Install only charts you trust. Provenance signatures are not verified.
 
 ## Data on disk
 
@@ -82,6 +85,8 @@ Network traffic Spar causes: requests to the API servers you connect to, whateve
 | `~/.spar/config.yaml` | Sources, tags, hotbar, intervals. No credentials | `0600` |
 | `~/.spar/config.yaml.invalid-*` | Copy of a config that did not parse | `0600` |
 | `~/.spar/audit.jsonl` (`.1` to `.5`) | Audit records, including exec commands and object names | `0600` |
+| `~/.spar/helm/repositories.yaml` | Chart repositories, **including their passwords in plain text**, as the Helm CLI stores them. The Helm CLI's own files are never written; its registry credentials and Docker's are only read | `0600`, directory `0700` |
+| `~/.spar/helm/repository/`, `content/` | Cached repository indexes and downloaded charts | inside the `0700` directory |
 | `~/.spar/logs/` | `spar.log` (rotated at 10 MiB, `.1` to `.5`) and up to 10 `crash-*.log` reports with stack traces and source paths | directory `0700`, files `0600` |
 | `<kubeconfig>.bak.<time>` | Previous versions of a kubeconfig you edited in Spar, newest five. **These contain its credentials** | `0600` |
 | `~/Library/WebKit/dev.spar.Spar` and related | Window layout, theme, filters, open tab names (cluster, namespace, pod names). No log or shell content | macOS defaults |

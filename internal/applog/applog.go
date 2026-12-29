@@ -5,8 +5,10 @@
 package applog
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -50,6 +52,11 @@ func Setup(home string) (func(), error) {
 	}
 	logger := newLogger(w, level)
 	slog.SetDefault(logger)
+	// The Helm SDK reports values it cannot merge, contents included, through
+	// the log package: its records are dropped. The path of the caller, which
+	// Llongfile adds, is how they are told apart.
+	log.SetFlags(log.Llongfile)
+	log.SetOutput(dropHelm{log.Writer()})
 	// client-go logs through klog.
 	klog.SetSlogLogger(slog.New(quiet{logger.With("component", "klog").Handler()}))
 
@@ -66,6 +73,24 @@ func Setup(home string) (func(), error) {
 // newLogger returns the JSON logger writing to w, with secrets masked.
 func newLogger(w io.Writer, level slog.Level) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: redact}))
+}
+
+// dropHelm is the log package's output without the records of the Helm SDK.
+// It expects the Llongfile flag and removes the "file:line: " it adds.
+type dropHelm struct{ next io.Writer }
+
+func (d dropHelm) Write(p []byte) (int, error) {
+	file, message, found := bytes.Cut(p, []byte(": "))
+	switch {
+	case !found:
+		return d.next.Write(p)
+	case bytes.Contains(file, []byte("helm.sh/helm/")):
+		return len(p), nil
+	}
+	if _, err := d.next.Write(message); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // quiet demotes Info records to Debug. It is for klog, which reports client-go

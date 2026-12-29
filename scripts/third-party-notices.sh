@@ -10,6 +10,10 @@ NPM_LICENSES="license-checker-rseidelsohn@4.4.2"
 # Licences Spar may ship. Anything else fails the build so a new licence is a
 # deliberate decision, not a surprise in a release.
 ALLOWED="MIT;ISC;0BSD;BSD-2-Clause;BSD-3-Clause;Apache-2.0;MPL-2.0 OR Apache-2.0"
+# filepath-securejoin is partly MPL-2.0 (file-level copyleft). The Helm SDK
+# needs it and Spar ships it unmodified: accepted for this module only
+# (docs/adr/0009-helm-v4.md). It is still listed in the notices.
+MPL_EXCEPTION="github.com/cyphar/filepath-securejoin"
 
 module="$(go list -m)" # Spar's own packages are not third-party
 tmpl="$(mktemp)"
@@ -18,6 +22,7 @@ cat >"$tmpl" <<'EOF'
 {{range .}}
 ================================================================================
 {{.Name}} {{.Version}} ({{.LicenseName}})
+{{.LicenseURL}}
 ================================================================================
 {{.LicenseText}}
 {{end}}
@@ -29,7 +34,7 @@ EOF
   echo
   echo "################################ Go modules ################################"
   go run "$GO_LICENSES" report ./cmd/spar --ignore "$module" --template "$tmpl"
-  go run "$GO_LICENSES" check ./cmd/spar --ignore "$module" \
+  go run "$GO_LICENSES" check ./cmd/spar --ignore "$module" --ignore "$MPL_EXCEPTION" \
     --allowed_licenses=MIT,ISC,0BSD,BSD-2-Clause,BSD-3-Clause,Apache-2.0 >/dev/null
   echo
   echo "############################# npm packages (UI) ############################"

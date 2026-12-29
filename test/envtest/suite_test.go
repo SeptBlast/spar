@@ -26,6 +26,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/SeptBlast/spar/internal/audit"
 	"github.com/SeptBlast/spar/internal/cache"
 	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/config"
@@ -120,6 +121,8 @@ type backendOpts struct {
 	watchList bool
 	// wrap, when set, wraps the HTTP transport of the backend's clients.
 	wrap func(http.RoundTripper) http.RoundTripper
+	// audit, when set, is the audit log.
+	audit audit.Logger
 }
 
 type backend struct {
@@ -143,7 +146,7 @@ func newBackend(t testing.TB, kubeconfig, id string, o backendOpts) *backend {
 		cache.Options{Grace: o.grace, WatchList: o.watchList,
 			OnAuthError: func(cid string, conn *cluster.Conn, err error) { clusters.MarkAuthExpired(cid, conn, err.Error()) }})
 	c := core.New(core.Deps{
-		Config: cfg, ConfigDir: t.TempDir(), Clusters: clusters, Cache: informers, Emit: ev.emit,
+		Config: cfg, ConfigDir: t.TempDir(), Clusters: clusters, Cache: informers, Emit: ev.emit, Audit: o.audit,
 	})
 	t.Cleanup(func() { c.Shutdown(5 * time.Second) })
 	require.NoError(t, c.ConnectCluster(context.Background(), id))

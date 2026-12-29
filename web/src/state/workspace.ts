@@ -76,7 +76,7 @@ const optStrings = (v: unknown) => v === undefined || isStrings(v)
 // from an edited or corrupt save would otherwise crash the first render.
 function validPane(v: unknown): v is Pane {
   if (!isObj(v) || typeof v.id !== 'string' || typeof v.cluster !== 'string') return false
-  if (v.view !== 'resources' && v.view !== 'overview' && v.view !== 'applications') return false
+  if (!['resources', 'overview', 'applications', 'helm-releases', 'helm-charts'].includes(v.view as string)) return false
   if (v.gvr != null && !isGVR(v.gvr)) return false
   if (v.selection != null && !isRef(v.selection)) return false
   if (v.sort != null && !(isObj(v.sort) && typeof v.sort.column === 'string' && typeof v.sort.desc === 'boolean')) return false

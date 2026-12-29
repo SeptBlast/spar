@@ -1,0 +1,7 @@
+{{- if .Values.fail }}{{ fail .Values.fail }}{{ end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+data:
+  message: {{ .Values.message | quote }}

@@ -9,6 +9,32 @@ updates:
         patterns: ["k8s.io/*", "sigs.k8s.io/*"]
       go-minor-patch:
         update-types: [minor, patch]
+    # Helm 4.3 does not compile with client-go v0.38, so the Kubernetes
+    # libraries stay on v0.37 (docs/adr/0009-helm-v4.md). Remove these ignores
+    # when a Helm release is built against v0.38 (Helm 4.4) and Spar moves to it.
+    ignore:
+      - dependency-name: "k8s.io/api"
+        versions: [">= 0.38.0"]
+      - dependency-name: "k8s.io/apiextensions-apiserver"
+        versions: [">= 0.38.0"]
+      - dependency-name: "k8s.io/apimachinery"
+        versions: [">= 0.38.0"]
+      - dependency-name: "k8s.io/apiserver"
+        versions: [">= 0.38.0"]
+      - dependency-name: "k8s.io/cli-runtime"
+        versions: [">= 0.38.0"]
+      - dependency-name: "k8s.io/client-go"
+        versions: [">= 0.38.0"]
+      - dependency-name: "k8s.io/component-base"
+        versions: [">= 0.38.0"]
+      - dependency-name: "k8s.io/kms"
+        versions: [">= 0.38.0"]
+      - dependency-name: "k8s.io/kubectl"
+        versions: [">= 0.38.0"]
+      - dependency-name: "k8s.io/streaming"
+        versions: [">= 0.38.0"]
+      - dependency-name: "sigs.k8s.io/structured-merge-diff/v7"
+      - dependency-name: "k8s.io/kube-openapi"
     commit-message:
       prefix: build(deps)
 
