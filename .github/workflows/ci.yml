@@ -123,12 +123,16 @@ jobs:
       - name: Unit tests
         run: go test -race -coverprofile=coverage.out ./internal/...
       - name: envtest integration
-        run: make test-envtest
+        # Covers ./internal/... too: much of it (Helm, drain, reconnects) is
+        # tested against the envtest API server rather than in unit tests.
+        run: make test-envtest ENVTEST_FLAGS="-coverpkg=./internal/... -coverprofile=envtest.out"
       - name: Coverage for sonar
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: go-coverage
-          path: coverage.out
+          path: |
+            coverage.out
+            envtest.out
           retention-days: 1
 
   web:
@@ -335,7 +339,8 @@ jobs:
         with:
           fetch-depth: 0 # blame data for new-code detection
           persist-credentials: false
-      # Paths match sonar-project.properties: coverage.out and web/coverage/lcov.info.
+      # Paths match sonar-project.properties: coverage.out, envtest.out and
+      # web/coverage/lcov.info.
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: go-coverage

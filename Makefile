@@ -20,8 +20,9 @@ ENVTEST_K8S := 1.37.x
 envtest-assets:
 	@go run $(ENVTEST_PKG) use $(ENVTEST_K8S) -p path
 
+# ENVTEST_FLAGS adds go test flags; CI sets coverage of ./internal/... for Sonar.
 test-envtest:
-	KUBEBUILDER_ASSETS="$$(go run $(ENVTEST_PKG) use $(ENVTEST_K8S) -p path)" go test -tags envtest -count=1 -timeout 10m ./test/envtest/...
+	KUBEBUILDER_ASSETS="$$(go run $(ENVTEST_PKG) use $(ENVTEST_K8S) -p path)" go test -tags envtest -count=1 -timeout 10m $(ENVTEST_FLAGS) ./test/envtest/...
 
 # Needs a kind cluster: kind create cluster --config test/e2e/kind.yaml
 test-e2e:
