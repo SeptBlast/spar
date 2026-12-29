@@ -63,5 +63,12 @@ export default defineConfig({
     // color.test.ts reads the theme tokens from styles.css?raw; CSS outside
     // this list is stubbed to an empty string under Vitest.
     css: { include: [/src\/styles\.css/] },
+    // `npm run test:coverage` writes coverage/lcov.info for SonarQube Cloud.
+    coverage: {
+      provider: 'v8',
+      reporter: ['lcov', 'text-summary'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'src/wailsjs/**'],
+    },
   },
 })
