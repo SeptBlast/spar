@@ -2,6 +2,7 @@ package forward
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -340,4 +341,50 @@ func TestStalledRefusalDoesNotLeakTheSocket(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the socket was left open")
 	}
+}
+
+// The server may send SPDY frames in the same packet as its 101 response.
+func TestDialKeepsFramesSentWithTheUpgradeResponse(t *testing.T) {
+	// A SPDY/3 PING with the server's id 2, which the client must echo.
+	ping := []byte{0x80, 0x03, 0x00, 0x06, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02}
+	echoed := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodPost {
+			http.Error(w, "no websockets here", http.StatusBadRequest)
+			return
+		}
+		sock, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = sock.Close() }()
+		resp := "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: SPDY/3.1\r\n" +
+			"X-Stream-Protocol-Version: portforward.k8s.io\r\n\r\n"
+		if _, err := sock.Write(append([]byte(resp), ping...)); err != nil {
+			t.Error(err)
+			return
+		}
+		_ = sock.SetReadDeadline(time.Now().Add(3 * time.Second))
+		got := make([]byte, len(ping))
+		for {
+			// The client's own pings are the same size.
+			if _, err := io.ReadFull(buf, got); err != nil {
+				echoed <- err
+				return
+			}
+			if bytes.Equal(got, ping) {
+				echoed <- nil
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &rest.Config{Host: srv.URL}
+	kube, err := kubernetes.NewForConfig(cfg)
+	require.NoError(t, err)
+	conn, err := Dial(context.Background(), cfg, kube, "ns", "web-1")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, <-echoed, "the frame sent with the response was lost")
 }

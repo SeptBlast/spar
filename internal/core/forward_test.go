@@ -413,3 +413,22 @@ func TestCapRefusalsAreAudited(t *testing.T) {
 		assert.Equal(t, "invalid: "+msg, auditError(apierr.New(apierr.Invalid, "%s", msg)))
 	}
 }
+
+// Disconnect hooks run outside the cluster manager's lock, so one for an old
+// connection can arrive after a reconnect.
+func TestLateDisconnectHookKeepsNewForwards(t *testing.T) {
+	ctx := context.Background()
+	f := forwardFixture(t)
+	old, ok := f.core.clusters.Get("dev")
+	require.True(t, ok)
+	require.NoError(t, f.core.DisconnectCluster(ctx, "dev"))
+	require.NoError(t, f.core.ConnectCluster(ctx, "dev"))
+	fw := startForwardOK(t, f, "dev")
+
+	f.core.dropCluster("dev", old)
+
+	list, err := f.core.ListPortForwards(ctx)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, fw.ID, list[0].ID)
+}

@@ -168,10 +168,12 @@ func resolveWorkload(ctx context.Context, kube kubernetes.Interface, t Target, p
 			unready = append(unready, b)
 		}
 	}
-	if len(eligible) == 0 && portErr != nil {
+	b, err := pick(eligible, unready, prefer, "no ready pod belongs to "+t.Kind+" "+t.Name)
+	// With nothing to use, a pod lacking the port is the better explanation.
+	if err != nil && portErr != nil {
 		return Backend{}, portErr
 	}
-	return pick(eligible, unready, prefer, "no ready pod belongs to "+t.Kind+" "+t.Name)
+	return b, err
 }
 
 func podReady(p *corev1.Pod) bool {

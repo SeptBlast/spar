@@ -119,14 +119,27 @@ func (rt *socketRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 	// The caller unguards once it has read what it needs of the answer: a
 	// server may stall in a refusal's body.
 	rt.unguard = context.AfterFunc(req.Context(), func() { _ = sock.Close() })
-	resp, err := http.ReadResponse(bufio.NewReader(sock), req)
+	br := bufio.NewReader(sock)
+	resp, err := http.ReadResponse(br, req)
 	if err != nil {
 		_ = sock.Close()
 		return nil, apierr.New(apierr.Unreachable, "port-forward upgrade: %v", err)
 	}
 	rt.sock = sock
+	// The server may have sent SPDY frames along with its answer.
+	if br.Buffered() > 0 {
+		rt.sock = bufferedConn{Conn: sock, r: br}
+	}
 	return resp, nil
 }
+
+// bufferedConn is a socket that reads what was already taken off it first.
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 func dialSPDY(ctx context.Context, cfg *rest.Config, u *url.URL) (httpstream.Connection, error) {
 	tlsConfig, err := rest.TLSConfigFor(cfg)

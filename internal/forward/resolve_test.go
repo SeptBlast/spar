@@ -192,3 +192,23 @@ func TestReadinessFlapKeepsTheSamePod(t *testing.T) {
 		}
 	}
 }
+
+// A rollout pod without the named port must not displace a flapping pod that
+// still serves it.
+func TestAnotherPodsMissingPortDoesNotDropThePreferredOne(t *testing.T) {
+	old := readyPod("a", corev1.ConditionFalse)
+	old.UID = "1"
+	next := readyPod("b", corev1.ConditionFalse)
+	next.Spec.Containers[0].Ports = nil
+	kube := fake.NewClientset(old, next, &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "ns"},
+		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}},
+	})
+	target := Target{Namespace: "ns", Kind: KindDeployment, Name: "web", Port: "http"}
+	b, err := Resolve(context.Background(), kube, target, Backend{Pod: "a", UID: "1", Port: 8080})
+	require.NoError(t, err)
+	assert.Equal(t, Backend{Pod: "a", UID: "1", Port: 8080}, b)
+	// Without a pod to keep, the missing port is still the answer.
+	_, err = Resolve(context.Background(), kube, target, Backend{})
+	assert.Equal(t, apierr.Invalid, apierr.As(err).Code)
+}

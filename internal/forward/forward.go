@@ -351,7 +351,13 @@ func (m *Manager) Stop(id, reason string) (Forward, error) {
 // StopCluster ends every forward of cluster and returns them. It does not
 // wait for their goroutines, so it may be called from one.
 func (m *Manager) StopCluster(cluster, reason string) []Forward {
-	return m.stopWhere(func(f Forward) bool { return f.Cluster == cluster }, reason)
+	return m.stopWhere(func(f *running) bool { return f.snapshot().Cluster == cluster }, reason)
+}
+
+// StopOwned ends the forwards of cluster whose Upstream owns accepts, and
+// returns them, as StopCluster does.
+func (m *Manager) StopOwned(cluster string, owns func(Upstream) bool, reason string) []Forward {
+	return m.stopWhere(func(f *running) bool { return f.snapshot().Cluster == cluster && owns(f.up) }, reason)
 }
 
 // Close ends every forward and refuses new ones. Their ports are free when it
@@ -360,17 +366,17 @@ func (m *Manager) Close() []Forward {
 	m.mu.Lock()
 	m.closed = true
 	m.mu.Unlock()
-	return m.stopWhere(func(Forward) bool { return true }, "Spar is closing")
+	return m.stopWhere(func(*running) bool { return true }, "Spar is closing")
 }
 
 // Wait waits for the goroutines of a closed Manager.
 func (m *Manager) Wait() { m.wg.Wait() }
 
-func (m *Manager) stopWhere(match func(Forward) bool, reason string) []Forward {
+func (m *Manager) stopWhere(match func(*running) bool, reason string) []Forward {
 	m.mu.Lock()
 	var stop []*running
 	for _, id := range slices.Clone(m.order) {
-		if f := m.forwards[id]; match(f.snapshot()) {
+		if f := m.forwards[id]; match(f) {
 			m.removeLocked(id)
 			stop = append(stop, f)
 		}
@@ -553,8 +559,7 @@ func (f *running) run(b Backend) {
 			ae := apierr.As(err)
 			// Permission will not come back by retrying.
 			if ae.Code == apierr.Forbidden || errors.Is(err, ErrGiveUp) {
-				f.update(func(i *Forward) { i.State, i.Reason = Failed, ae.Message })
-				f.halt()
+				f.fail(ae.Message)
 				return
 			}
 			f.update(func(i *Forward) { i.State, i.Reason = Reconnecting, ae.Message })
@@ -568,7 +573,11 @@ func (f *running) run(b Backend) {
 			return
 		}
 		since := time.Now()
-		reason := f.watch(l, b)
+		reason, refused := f.watch(l, b)
+		if refused {
+			f.fail(reason)
+			return
+		}
 		closeConn(f.drop())
 		if f.ctx.Err() != nil {
 			return
@@ -611,18 +620,25 @@ func (f *running) sleep(d time.Duration) bool {
 	return f.ctx.Err() == nil
 }
 
+// fail ends the forward for good, keeping it listed with why.
+func (f *running) fail(reason string) {
+	f.update(func(i *Forward) { i.State, i.Reason = Failed, reason })
+	f.halt()
+}
+
 // watch blocks until conn to b is no longer the one to use and says why.
-func (f *running) watch(l *link, b Backend) string {
+// refused means the forward may no longer look at its backend and has to end.
+func (f *running) watch(l *link, b Backend) (reason string, refused bool) {
 	t := time.NewTicker(f.m.opts.CheckInterval)
 	defer t.Stop()
 	for {
 		select {
 		case <-f.ctx.Done():
-			return ""
+			return "", false
 		case <-l.conn.CloseChan():
-			return "lost the connection to pod " + b.Pod
+			return "lost the connection to pod " + b.Pod, false
 		case <-l.lost:
-			return f.lostReason(l, b.Pod)
+			return f.lostReason(l, b.Pod), false
 		case <-t.C:
 		case <-f.check:
 		}
@@ -630,13 +646,16 @@ func (f *running) watch(l *link, b Backend) string {
 		if err != nil {
 			// Only a definite answer drops a working connection; an API
 			// server that cannot be asked does not.
-			if ae := apierr.As(err); ae.Code == apierr.NotFound || ae.Code == apierr.Invalid {
-				return ae.Message
+			switch ae := apierr.As(err); ae.Code {
+			case apierr.Forbidden:
+				return ae.Message, true
+			case apierr.NotFound, apierr.Invalid:
+				return ae.Message, false
 			}
 			continue
 		}
 		if next != b {
-			return fmt.Sprintf("pod %s was replaced", b.Pod)
+			return fmt.Sprintf("pod %s was replaced", b.Pod), false
 		}
 	}
 }
@@ -738,11 +757,20 @@ func (f *running) createStream(conn httpstream.Connection, headers http.Header) 
 		stream httpstream.Stream
 		err    error
 	}
-	done := make(chan result, 1)
+	done := make(chan result)
+	gaveUp := make(chan struct{})
+	defer close(gaveUp)
 	h := headers.Clone()
 	go func() {
 		s, err := conn.CreateStream(h)
-		done <- result{s, err}
+		select {
+		case done <- result{s, err}:
+		case <-gaveUp:
+			// Nobody will use it, and conn may live on for other streams.
+			if err == nil {
+				discardStream(conn, s)
+			}
+		}
 	}()
 	t := time.NewTimer(f.m.opts.StreamTimeout)
 	defer t.Stop()
@@ -754,6 +782,13 @@ func (f *running) createStream(conn httpstream.Connection, headers http.Header) 
 	case <-f.ctx.Done():
 		return nil, f.ctx.Err()
 	}
+}
+
+// discardStream resets a stream that will not be used. It writes to the
+// socket, so it can block until conn is closed.
+func discardStream(conn httpstream.Connection, s httpstream.Stream) {
+	conn.RemoveStreams(s)
+	_ = s.Reset() // already broken is fine
 }
 
 // streams opens the error and data streams of one local connection.
@@ -768,6 +803,7 @@ func (f *running) streams(conn httpstream.Connection, port, id int) (errorStream
 	_ = errorStream.Close() // nothing is written to it
 	headers.Set(corev1.StreamType, corev1.StreamTypeData)
 	if data, err = f.createStream(conn, headers); err != nil {
+		go discardStream(conn, errorStream) // the caller must not wait on a stalled socket
 		return nil, nil, err
 	}
 	return errorStream, data, nil

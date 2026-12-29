@@ -181,6 +181,17 @@ func (c *Core) stopForwards(id, reason string) {
 	}
 }
 
+// stopConnForwards ends the forwards of cluster id that were started on conn.
+func (c *Core) stopConnForwards(id string, conn *cluster.Conn, reason string) {
+	onConn := func(u forward.Upstream) bool {
+		fu, ok := u.(*forwardUpstream)
+		return ok && fu.conn == conn
+	}
+	for _, f := range c.forwards.StopOwned(id, onConn, reason) {
+		c.auditForwardStop(f)
+	}
+}
+
 // ListPortForwards returns the running and failed forwards, oldest first.
 func (c *Core) ListPortForwards(_ context.Context) ([]forward.Forward, error) {
 	return c.forwards.List(), nil

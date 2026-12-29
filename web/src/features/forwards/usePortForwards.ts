@@ -19,8 +19,9 @@ export interface PortForwards {
 export function usePortForwards(): PortForwards {
   const transport = useTransport()
   const revision = useSavedRevision((s) => s.revision)
-  // A kubeconfig reload changes which cluster a saved forward belongs to.
-  const clusterIds = useStore(useClusterStore(), (s) => s.clusters.map((c) => c.id).join('\n'))
+  // A kubeconfig reload changes which cluster a saved forward belongs to; it
+  // is bound by file and context name, which can change under the same ID.
+  const bindings = useStore(useClusterStore(), (s) => JSON.stringify(s.clusters.map((c) => [c.id, c.file, c.name])))
   const [forwards, setForwards] = useState<PortForward[]>([])
   const [saved, setSaved] = useState<SavedForward[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -65,7 +66,7 @@ export function usePortForwards(): PortForwards {
     return () => {
       cancelled = true
     }
-  }, [transport, revision, clusterIds])
+  }, [transport, revision, bindings])
 
   return { forwards, saved, error: error ?? savedError }
 }

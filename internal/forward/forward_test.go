@@ -550,3 +550,22 @@ func TestCloseDoesNotWaitForAStuckCall(t *testing.T) {
 	close(u.release)
 	m.Wait()
 }
+
+func TestForbiddenReresolveEndsAnActiveForward(t *testing.T) {
+	m, r := newTestManager(t)
+	u := upstreamFor("a")
+	f := start(t, m, u)
+	r.waitFor(t, activeOn("a"))
+	u.set(func(u *fakeUpstream) { u.err = apierr.New(apierr.Forbidden, "no get pods") })
+	got := r.waitFor(t, func(e Forward) bool { return e.State == Failed })
+	assert.Equal(t, "no get pods", got.Reason)
+	require.Eventually(t, func() bool {
+		select {
+		case <-u.last().closed:
+		default:
+			return false
+		}
+		_, err := roundTrip(f.Address)
+		return err != nil
+	}, time.Second, 5*time.Millisecond, "listener or upstream still held")
+}

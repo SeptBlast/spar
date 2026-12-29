@@ -181,6 +181,19 @@ describe('port forwards tab', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 
+  it('reads saved forwards again when a cluster id moves to another kubeconfig file', async () => {
+    let file = '/a'
+    const r = await render({
+      ListClusters: async () => [clusterInfo('c1', { file })],
+      ListSavedForwards: async () => [saved({ file, cluster: 'c1' })],
+    })
+    await show(r)
+    expect(await screen.findByTitle(/\/a/)).toBeInTheDocument()
+    file = '/b'
+    await act(() => r.clusters.getState().refresh())
+    expect(await screen.findByTitle(/\/b/)).toBeInTheDocument()
+  })
+
   it('starts a saved forward only when clicked, and deletes it', async () => {
     let list = [saved()]
     const r = await render({

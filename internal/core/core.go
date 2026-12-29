@@ -213,7 +213,7 @@ func (c *Core) dropCluster(id string, conn *cluster.Conn) {
 	}
 	c.stopCleanup(id)
 	c.sessions.CloseCluster(id)
-	c.stopForwards(id, reason.Message)
+	c.stopConnForwards(id, conn, reason.Message)
 	c.hub.DropCluster(id, conn, reason)
 	c.cache.StopCluster(id, conn)
 	c.releaseCRDWatchesFor(id, conn)
