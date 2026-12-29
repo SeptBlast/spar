@@ -39,7 +39,7 @@ const mainEnv = [
   { name: 'NCCL_DEBUG', value: 'WARN' },
   { name: 'CUDA_VISIBLE_DEVICES', value: '0' },
   { name: 'OMP_NUM_THREADS', value: '4' },
-  { name: 'OTEL_EXPORTER_OTLP_ENDPOINT', value: 'http://otel-collector.observability:4317' },
+  { name: 'OTEL_EXPORTER_OTLP_ENDPOINT', value: 'https://otel-collector.observability:4317' },
   { name: 'OTEL_SERVICE_NAME', value: 'inference-api' },
   { name: 'HF_TOKEN', valueFrom: { secretKeyRef: { name: 'hf-credentials', key: 'token' } } },
   { name: 'API_KEY', valueFrom: { secretKeyRef: { name: 'inference-api-keys', key: 'primary', optional: false } } },
