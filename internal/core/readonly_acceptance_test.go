@@ -27,7 +27,7 @@ var nonMutatingAPI = []string{
 	"ListClusters", "ConnectCluster", "DisconnectCluster", "SetClusterTags",
 	"GetHotbar", "SetHotbar", "ListResourceTypes",
 	"Subscribe", "SubscribeObject", "Unsubscribe", "Get", "Events",
-	"OpenLogs", "SessionInput", "SessionResize", "CloseSession",
+	"OpenLogs", "OpenMultiLogs", "FrontendReady", "SessionInput", "SessionResize", "CloseSession",
 	"NodeResources", "PodResources", "ClusterSummary", "PodMetrics", "Debug",
 	"GetSettings", "SaveSettings", "ListKubeconfigFiles", "ReadKubeconfig",
 	"WriteKubeconfig", "RenameContext", "DeleteContext", "SetContextNamespace",
@@ -82,6 +82,14 @@ func TestReadOnlyClusterRefusesEveryMutation(t *testing.T) {
 		}},
 		"Drain": {verb: "drain", call: func(ctx context.Context, api API) error {
 			_, err := api.Drain(ctx, node, DrainOptions{Confirm: node.Name})
+			return err
+		}},
+		"OpenDebug": {verb: "debug", call: func(ctx context.Context, api API) error {
+			_, err := api.OpenDebug(ctx, ops.DebugRequest{Cluster: "ro", Namespace: "default", Pod: "p1"})
+			return err
+		}},
+		"OpenNodeShell": {verb: "node-shell", call: func(ctx context.Context, api API) error {
+			_, err := api.OpenNodeShell(ctx, node)
 			return err
 		}},
 		"OpenExec": {verb: "exec", call: func(ctx context.Context, api API) error {

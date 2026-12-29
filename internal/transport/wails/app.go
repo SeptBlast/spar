@@ -299,6 +299,26 @@ func (a *App) OpenExec(req ops.ExecRequest) (string, error) {
 	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.OpenExec(ctx, req) })
 }
 
+// OpenMultiLogs binds core.API.OpenMultiLogs.
+func (a *App) OpenMultiLogs(req ops.MultiLogsRequest) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.OpenMultiLogs(ctx, req) })
+}
+
+// OpenDebug binds core.API.OpenDebug.
+func (a *App) OpenDebug(req ops.DebugRequest) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.OpenDebug(ctx, req) })
+}
+
+// FrontendReady binds core.API.FrontendReady.
+func (a *App) FrontendReady() error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.FrontendReady(ctx) })
+}
+
+// OpenNodeShell binds core.API.OpenNodeShell.
+func (a *App) OpenNodeShell(ref stream.ObjectRef) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.OpenNodeShell(ctx, ref) })
+}
+
 // SessionInput binds core.API.SessionInput.
 func (a *App) SessionInput(id string, data string) error {
 	return call0(a, func(ctx context.Context, api core.API) error { return api.SessionInput(ctx, id, data) })

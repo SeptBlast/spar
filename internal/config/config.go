@@ -20,6 +20,8 @@ const fileName = "config.yaml"
 type ClusterTags struct {
 	Production bool `json:"production"`
 	ReadOnly   bool `json:"readOnly"`
+	// NodeShell allows privileged node shells on this cluster.
+	NodeShell bool `json:"nodeShell,omitempty"`
 	// Color overrides the cluster's derived avatar colour (any CSS colour).
 	Color string `json:"color,omitempty"`
 	// File and Context bind a stored entry to one kubeconfig context: the
@@ -54,6 +56,10 @@ type Config struct {
 	LogBufferLines int `json:"logBufferLines,omitempty"`
 	// MetricsPollSeconds is the metrics-server polling interval; zero means the default.
 	MetricsPollSeconds int `json:"metricsPollSeconds,omitempty"`
+	// DebugImage and NodeShellImage are the images of debug containers and
+	// node shell pods; empty means the default.
+	DebugImage     string `json:"debugImage,omitempty"`
+	NodeShellImage string `json:"nodeShellImage,omitempty"`
 
 	// dir is where Load read the config from; see Persist.
 	dir string

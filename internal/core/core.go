@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -58,6 +59,8 @@ type Deps struct {
 type (
 	logsFunc func(ctx context.Context, kube kubernetes.Interface, req ops.LogsRequest, emitLines func([]string), opts ops.LogOptions) error
 	execFunc func(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, req ops.ExecRequest, s *ops.Session, out func([]byte)) error
+
+	multiLogsFunc func(ctx context.Context, kube kubernetes.Interface, req ops.MultiLogsRequest, selector string, emit func(ops.MultiLog), opts ops.MultiOptions) error
 )
 
 // Core implements API.
@@ -75,12 +78,39 @@ type Core struct {
 	// configError is Deps.ConfigError until settings are saved.
 	configError atomic.Pointer[string]
 
+	// page counts the UI's pages. pageMu makes registering a session of one
+	// page and closing those of earlier pages exclude each other.
+	pageMu sync.RWMutex
+	page   uint64
+
 	// ctx scopes sessions to the Core's lifetime rather than a UI call.
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	logsFn logsFunc
-	execFn execFunc
+	logsFn      logsFunc
+	execFn      execFunc
+	multiLogsFn multiLogsFunc
+	attachFn    execFunc
+	// shellPoll and shellStartTimeout pace the wait for a debug container
+	// or node shell to run; tests shorten them.
+	shellPoll         time.Duration
+	shellStartTimeout time.Duration
+	// shellMu (a leaf) guards liveShells, the node shell pods this process
+	// has open, which orphan cleanup must leave alone; pendingShells, those
+	// still to delete; and cleanups, the running orphan cleanups.
+	shellMu       sync.Mutex
+	liveShells    map[string]bool
+	pendingShells map[pendingShell]*shellRemoval
+	cleanups      map[string]context.CancelFunc
+	// shellRetry is shellRetryDelays; tests shorten it.
+	shellRetry []time.Duration
+
+	// instanceMu (a leaf) guards this process's id and its held lock file.
+	instanceMu   sync.Mutex
+	instance     string
+	instanceLock *os.File
+	// probeMu (a leaf) serialises instanceGone.
+	probeMu sync.Mutex
 	// drainRetryDelay is drainRetryDelay; tests shorten it.
 	drainRetryDelay time.Duration
 
@@ -125,6 +155,15 @@ func New(deps Deps) *Core {
 		logsFn:   ops.StreamLogs,
 		execFn:   ops.Exec,
 
+		multiLogsFn:       ops.StreamMultiLogs,
+		attachFn:          ops.Attach,
+		shellPoll:         shellPoll,
+		shellStartTimeout: shellStartTimeout,
+		liveShells:        map[string]bool{},
+		pendingShells:     map[pendingShell]*shellRemoval{},
+		cleanups:          map[string]context.CancelFunc{},
+		shellRetry:        shellRetryDelays,
+
 		drainRetryDelay: drainRetryDelay,
 		confirmFn:       deps.Confirm,
 	}
@@ -144,6 +183,7 @@ func New(deps Deps) *Core {
 	// event), the cache (stop informers) and the sessions.
 	// Registered here, so no manager lock is held when they run.
 	c.clusters.OnDisconnect(c.dropCluster)
+	c.clusters.OnConnect(c.flushPendingShells)
 	return c
 }
 
@@ -159,6 +199,7 @@ func (c *Core) dropCluster(id string, conn *cluster.Conn) {
 			reason = apierr.New(apierr.Unreachable, "cluster %q is unreachable; reconnect to continue", id)
 		}
 	}
+	c.stopCleanup(id)
 	c.sessions.CloseCluster(id)
 	c.hub.DropCluster(id, conn, reason)
 	c.cache.StopCluster(id, conn)
@@ -201,8 +242,14 @@ func (c *Core) ListClusters(_ context.Context) ([]cluster.Info, error) {
 // ConnectCluster connects to id. It is the only call that dials a cluster.
 func (c *Core) ConnectCluster(ctx context.Context, id string) (err error) {
 	defer func() { c.record("connect", stream.ObjectRef{Cluster: id}, err) }()
-	_, err = c.clusters.Connect(ctx, id)
-	return wrap(err)
+	conn, err := c.clusters.Connect(ctx, id)
+	if err != nil {
+		return wrap(err)
+	}
+	// Node shell pods this install could not delete (a crash, a lost
+	// connection) are removed now that the user has connected again.
+	c.startCleanup(id, conn)
+	return nil
 }
 
 // DisconnectCluster ends a cluster's connection at the user's request: its
@@ -216,6 +263,7 @@ func (c *Core) DisconnectCluster(_ context.Context, id string) (err error) {
 	if !found {
 		return apierr.New(apierr.NotFound, "cluster %q not found", id)
 	}
+	c.stopCleanup(id)
 	c.sessions.CloseCluster(id)
 	if conn != nil {
 		c.hub.DropCluster(id, conn, apierr.New(apierr.Unreachable, "cluster %q was disconnected; connect to continue", id))
@@ -229,8 +277,8 @@ func (c *Core) DisconnectCluster(_ context.Context, id string) (err error) {
 // SetClusterTags records and persists the guard tags of a cluster, then
 // emits its updated cluster-state. The cluster manager owns the tags and
 // serialises every read and write under its own lock. Clearing readOnly or
-// production needs the user's confirmation; setting readOnly closes the
-// cluster's shells.
+// production, or enabling the node shell, needs the user's confirmation;
+// setting readOnly closes the cluster's shells.
 func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterTags) (err error) {
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
@@ -244,6 +292,12 @@ func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterT
 	if clearsGuard(prev, tags) {
 		if err := c.confirm("Remove cluster protection?",
 			fmt.Sprintf("Cluster %q: %s", id, tagChange(prev, tags))); err != nil {
+			return err
+		}
+	}
+	if enablesNodeShell(prev, tags) {
+		if err := c.confirm("Enable node shell?",
+			fmt.Sprintf("Cluster %q: %s\n\n%s", id, tagChange(prev, tags), nodeShellWarning)); err != nil {
 			return err
 		}
 	}
@@ -264,16 +318,41 @@ func clearsGuard(prev, next config.ClusterTags) bool {
 	return prev.ReadOnly && !next.ReadOnly || prev.Production && !next.Production
 }
 
-func tagChange(prev, next config.ClusterTags) string {
-	return fmt.Sprintf("readOnly %t->%t, production %t->%t", prev.ReadOnly, next.ReadOnly, prev.Production, next.Production)
+// enablesNodeShell reports whether going from prev to next allows privileged
+// node shells.
+func enablesNodeShell(prev, next config.ClusterTags) bool {
+	return !prev.NodeShell && next.NodeShell
 }
 
-// closeReadOnlyShells ends the shells and drains of id if it is now
-// read-only. Log sessions only read and stay.
-func (c *Core) closeReadOnlyShells(id string) {
-	if c.tags(id).ReadOnly {
-		c.sessions.CloseCluster(id, "exec", "drain")
+func tagChange(prev, next config.ClusterTags) string {
+	s := fmt.Sprintf("readOnly %t->%t, production %t->%t", prev.ReadOnly, next.ReadOnly, prev.Production, next.Production)
+	if prev.NodeShell != next.NodeShell {
+		s += fmt.Sprintf(", nodeShell %t->%t", prev.NodeShell, next.NodeShell)
 	}
+	return s
+}
+
+// closeReadOnlyShells ends the shells, debug terminals, node shells and
+// drains of id if it is now read-only, and its node shells if they are no
+// longer enabled. Log sessions only read and stay.
+func (c *Core) closeReadOnlyShells(id string) {
+	switch tags := c.tags(id); {
+	case tags.ReadOnly:
+		c.sessions.CloseCluster(id, ops.KindExec, "drain", ops.KindDebug, ops.KindNodeShell)
+	case !tags.NodeShell:
+		c.sessions.CloseCluster(id, ops.KindNodeShell)
+	}
+}
+
+// FrontendReady is called by each new page of the UI. The log, shell, debug
+// and node shell sessions of an earlier page (a webview reload) have no tab
+// any more and are closed. Drains run on.
+func (c *Core) FrontendReady(_ context.Context) error {
+	c.pageMu.Lock()
+	defer c.pageMu.Unlock()
+	c.page++
+	c.sessions.CloseKinds("logs", ops.KindExec, ops.KindDebug, ops.KindNodeShell)
+	return nil
 }
 
 // GetHotbar returns the pinned cluster IDs in order. It may include IDs of
@@ -372,6 +451,7 @@ func (c *Core) Shutdown(timeout time.Duration) {
 		case <-time.After(timeout):
 			slog.Error("core: sessions did not close in time", "timeout", timeout)
 		}
+		c.releaseInstance()
 		c.cancel()
 		c.hub.Close()
 		c.releaseCRDWatches()

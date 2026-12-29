@@ -16,8 +16,19 @@ import (
 // MaxSessions caps the live sessions of a Registry.
 const MaxSessions = 64
 
-// Session is a single long-running operation. Kind is "logs", "exec" or
-// "drain".
+// The session kinds that are interactive terminals.
+const (
+	KindExec      = "exec"
+	KindDebug     = "debug"
+	KindNodeShell = "nodeshell"
+)
+
+func interactive(kind string) bool {
+	return kind == KindExec || kind == KindDebug || kind == KindNodeShell
+}
+
+// Session is a single long-running operation. Kind is "logs", "drain" or one
+// of the terminal kinds "exec", "debug" and "nodeshell".
 type Session struct {
 	ID      string
 	Kind    string
@@ -28,9 +39,12 @@ type Session struct {
 	mu     sync.Mutex
 	input  func([]byte) error
 	resize func(cols, rows uint16) error
-	// pending is exec input received before an input handler was set: the
-	// UI may type as soon as OpenExec returns, before the stream starts.
+	// pending is terminal input received before an input handler was set:
+	// the UI may type as soon as Open* returns, before the stream starts.
 	pending []byte
+	// size is the last terminal size received before a resize handler was
+	// set; a debug container or node shell may take a while to start.
+	size *[2]uint16
 }
 
 // maxPendingInput bounds input buffered before a shell is ready.
@@ -43,10 +57,20 @@ func (s *Session) SetInput(f func([]byte) error) {
 	s.mu.Unlock()
 }
 
-// SetResize installs the handler that receives terminal resizes.
+// SetResize installs the handler that receives terminal resizes, after
+// giving it the size buffered before it.
 func (s *Session) SetResize(f func(cols, rows uint16) error) {
+	// The handler is published only once nothing is buffered: a Resize in
+	// the meantime is buffered too, so an older size never follows a newer.
 	s.mu.Lock()
-	s.resize = f
+	for f != nil && s.size != nil {
+		size := *s.size
+		s.size = nil
+		s.mu.Unlock()
+		_ = f(size[0], size[1]) // only the terminal size: nothing to report
+		s.mu.Lock()
+	}
+	s.resize, s.size = f, nil
 	s.mu.Unlock()
 }
 
@@ -61,14 +85,14 @@ func (s *Session) TakeInput(f func([]byte) error) []byte {
 	return p
 }
 
-// write sends b to the input handler, or buffers it for an exec session
+// write sends b to the input handler, or buffers it for a terminal session
 // whose handler is not installed yet.
 func (s *Session) write(b []byte) error {
 	s.mu.Lock()
 	f := s.input
 	if f == nil {
 		defer s.mu.Unlock()
-		if s.Kind != "exec" {
+		if !interactive(s.Kind) {
 			return apierr.New(apierr.Invalid, "session does not accept input")
 		}
 		if len(s.pending)+len(b) > maxPendingInput {
@@ -121,15 +145,20 @@ func newID() (string, error) {
 
 // Start registers a session of cluster, runs run in a goroutine and returns
 // the ID. When run returns, the session is removed and session-closed is
-// emitted. It fails with invalid once MaxSessions are live. After CloseAll,
-// run is never called: the session is closed at once with an internal
-// "shutting down" error.
+// emitted. It fails with invalid once MaxSessions are live, and with an
+// internal "shutting down" error after CloseAll; run is then never called, so
+// a caller must not make changes that rely on it.
 func (r *Registry) Start(parent context.Context, cluster, kind string, run func(ctx context.Context, s *Session) error) (string, error) {
 	ctx, cancel := context.WithCancel(parent)
 	s := &Session{Kind: kind, Cluster: cluster, cancel: cancel}
 
 	r.mu.Lock()
-	if !r.closed && len(r.sessions) >= MaxSessions {
+	if r.closed {
+		r.mu.Unlock()
+		cancel()
+		return "", apierr.New(apierr.Internal, "shutting down")
+	}
+	if len(r.sessions) >= MaxSessions {
 		r.mu.Unlock()
 		cancel()
 		return "", apierr.New(apierr.Invalid, "too many open sessions")
@@ -145,14 +174,6 @@ func (r *Registry) Start(parent context.Context, cluster, kind string, run func(
 			s.ID = id
 			break
 		}
-	}
-	if r.closed {
-		r.mu.Unlock()
-		cancel()
-		// Emitted asynchronously so the caller learns the ID first.
-		go r.emit(event.Event{Type: "session-closed", SessionID: s.ID,
-			Error: apierr.New(apierr.Internal, "shutting down")})
-		return s.ID, nil
 	}
 	r.sessions[s.ID] = s
 	r.wg.Add(1)
@@ -174,6 +195,19 @@ func (r *Registry) Start(parent context.Context, cluster, kind string, run func(
 		r.emit(ev)
 	}()
 	return s.ID, nil
+}
+
+// CloseKinds cancels the sessions of every cluster whose kind is one of
+// kinds; session-closed follows asynchronously.
+func (r *Registry) CloseKinds(kinds ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, s := range r.sessions {
+		if slices.Contains(kinds, s.Kind) {
+			delete(r.sessions, id)
+			s.cancel()
+		}
+	}
 }
 
 // CloseCluster cancels the sessions of cluster whose kind is one of kinds
@@ -225,10 +259,17 @@ func (r *Registry) Resize(id string, cols, rows uint16) error {
 	if err != nil {
 		return err
 	}
-	f := s.resizeFn()
+	s.mu.Lock()
+	f := s.resize
 	if f == nil {
-		return apierr.New(apierr.Invalid, "session does not support resize")
+		defer s.mu.Unlock()
+		if s.Kind != KindDebug && s.Kind != KindNodeShell {
+			return apierr.New(apierr.Invalid, "session does not support resize")
+		}
+		s.size = &[2]uint16{cols, rows}
+		return nil
 	}
+	s.mu.Unlock()
 	return f(cols, rows)
 }
 
@@ -243,7 +284,7 @@ func (r *Registry) Close(id string) error {
 }
 
 // CloseAll cancels every session and waits for all goroutines to exit.
-// Sessions started afterwards close immediately.
+// Starting a session afterwards fails.
 func (r *Registry) CloseAll() {
 	r.mu.Lock()
 	r.closed = true

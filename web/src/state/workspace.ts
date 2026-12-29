@@ -85,6 +85,9 @@ function validPane(v: unknown): v is Pane {
   return v.locked === undefined || typeof v.locked === 'boolean'
 }
 
+const isMultiSource = (v: unknown) =>
+  isObj(v) && typeof v.resource === 'string' && typeof v.name === 'string' && typeof v.selector === 'string'
+
 function validDock(v: unknown): v is DockSnapshot {
   return (
     isObj(v) &&
@@ -94,7 +97,7 @@ function validDock(v: unknown): v is DockSnapshot {
       (t) =>
         isObj(t) &&
         typeof t.id === 'string' &&
-        (t.kind === 'logs' || t.kind === 'exec') &&
+        (t.kind === 'logs' || t.kind === 'exec' || (t.kind === 'multilogs' && isMultiSource(t.multi))) &&
         typeof t.title === 'string' &&
         typeof t.cluster === 'string' &&
         typeof t.container === 'string' &&

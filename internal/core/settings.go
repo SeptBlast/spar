@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/cluster"
@@ -30,6 +31,10 @@ const (
 	maxLogLines     = 1_000_000
 	minPollSeconds  = 5
 	maxPollSeconds  = 600
+
+	// defaultShellImage is the image of debug containers and node shells.
+	defaultShellImage = "busybox"
+	maxImageRef       = 512
 )
 
 // Settings is the user configuration edited in the Settings dialog. The
@@ -44,6 +49,10 @@ type Settings struct {
 	InformerGraceSeconds int                           `json:"informerGraceSeconds"`
 	LogBufferLines       int                           `json:"logBufferLines"`
 	MetricsPollSeconds   int                           `json:"metricsPollSeconds"`
+	// DebugImage and NodeShellImage are the images of debug containers and
+	// node shell pods; empty saves the default.
+	DebugImage     string `json:"debugImage"`
+	NodeShellImage string `json:"nodeShellImage"`
 	// ConfigError is read-only: set when config.yaml could not be parsed and
 	// defaults are in use.
 	ConfigError string `json:"configError,omitempty"`
@@ -57,6 +66,21 @@ func orDefault(v, d int) int {
 		return d
 	}
 	return v
+}
+
+func imageOrDefault(v string) string {
+	if v == "" {
+		return defaultShellImage
+	}
+	return v
+}
+
+// validImage refuses text that cannot be an image reference.
+func validImage(s string) error {
+	if len(s) > maxImageRef || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }) {
+		return apierr.New(apierr.Invalid, "not a container image reference")
+	}
+	return nil
 }
 
 func nonNil(s []string) []string {
@@ -87,6 +111,8 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 		InformerGraceSeconds: orDefault(cfg.InformerGraceSeconds, DefaultInformerGraceSeconds),
 		LogBufferLines:       orDefault(cfg.LogBufferLines, DefaultLogBufferLines),
 		MetricsPollSeconds:   orDefault(cfg.MetricsPollSeconds, DefaultMetricsPollSeconds),
+		DebugImage:           imageOrDefault(cfg.DebugImage),
+		NodeShellImage:       imageOrDefault(cfg.NodeShellImage),
 	}, nil
 }
 
@@ -94,8 +120,8 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 // live: changed kubeconfig sources reload the cluster list (and the file
 // watcher), the informer grace applies to informers released from now on,
 // and tag changes are pushed as cluster-state events. Nothing reconnects.
-// Adding a source or clearing a readOnly or production tag needs the user's
-// confirmation. Every attempt is audited.
+// Adding a source, clearing a readOnly or production tag, enabling a node
+// shell or changing the node shell image needs the user's confirmation. Every attempt is audited.
 func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
@@ -122,6 +148,12 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 		}
 	}
 
+	for _, image := range []string{s.DebugImage, s.NodeShellImage} {
+		if err := validImage(image); err != nil {
+			return err
+		}
+	}
+
 	prev := c.clusters.Config()
 	// Save would refuse too; do not ask the user to confirm first.
 	if err := prev.Writable(); err != nil {
@@ -135,7 +167,18 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	next.InformerGraceSeconds = s.InformerGraceSeconds
 	next.LogBufferLines = s.LogBufferLines
 	next.MetricsPollSeconds = s.MetricsPollSeconds
+	next.DebugImage = storedImage(s.DebugImage)
+	next.NodeShellImage = storedImage(s.NodeShellImage)
 	changes := diffSettings(prev, sources, s.Clusters)
+	if old, cur := imageOrDefault(prev.DebugImage), imageOrDefault(next.DebugImage); old != cur {
+		changes.debugImage = fmt.Sprintf("debug image %q->%q", old, cur)
+	}
+	if old, cur := imageOrDefault(prev.NodeShellImage), imageOrDefault(next.NodeShellImage); old != cur {
+		changes.nodeShellImage = fmt.Sprintf("node shell image %q->%q", old, cur)
+		// The new image first and whole: it is what the user approves.
+		changes.nodeShellDialog = fmt.Sprintf("Change the image that runs privileged on nodes.\nNew image: %q\nPrevious: %s",
+			cur, clip(fmt.Sprintf("%q", old), maxDetailLen))
+	}
 	detail = changes.detail()
 	if msg := changes.confirmation(); msg != "" {
 		if err := c.confirm("Apply these settings?", msg); err != nil {
@@ -159,10 +202,22 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	return nil
 }
 
+// storedImage is how config.yaml keeps an image: the default is not written.
+func storedImage(s string) string {
+	if s == defaultShellImage {
+		return ""
+	}
+	return s
+}
+
 // settingsChanges is what a save changes that is confirmed or audited.
 type settingsChanges struct {
 	added, removed []string // kubeconfig sources
 	tags, cleared  []string // one line per cluster; cleared removes a guard
+	shells         []string // clusters that get node shells enabled
+
+	debugImage, nodeShellImage string // "" when unchanged
+	nodeShellDialog            string
 }
 
 func diffSettings(prev *config.Config, sources []string, clusters map[string]config.ClusterTags) settingsChanges {
@@ -198,6 +253,9 @@ func diffSettings(prev *config.Config, sources []string, clusters map[string]con
 		if clearsGuard(old, cur) {
 			d.cleared = append(d.cleared, line)
 		}
+		if enablesNodeShell(old, cur) {
+			d.shells = append(d.shells, line)
+		}
 	}
 	return d
 }
@@ -210,7 +268,13 @@ func (d settingsChanges) detail() string {
 	if len(d.removed) > 0 {
 		parts = append(parts, fmt.Sprintf("sources removed %q", d.removed))
 	}
-	return strings.Join(append(parts, d.tags...), "; ")
+	parts = append(parts, d.tags...)
+	for _, image := range []string{d.debugImage, d.nodeShellImage} {
+		if image != "" {
+			parts = append(parts, image)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // confirmation is the dialog text, or "" when nothing needs approval.
@@ -221,6 +285,13 @@ func (d settingsChanges) confirmation() string {
 	}
 	if len(d.cleared) > 0 {
 		parts = append(parts, "Remove cluster protection:\n"+strings.Join(d.cleared, "\n"))
+	}
+	if len(d.shells) > 0 {
+		parts = append(parts, "Enable privileged node shells:\n"+strings.Join(d.shells, "\n")+"\n"+nodeShellWarning)
+	}
+	if d.nodeShellDialog != "" {
+		// Before the lists, which may be long.
+		parts = append([]string{d.nodeShellDialog}, parts...)
 	}
 	return strings.Join(parts, "\n\n")
 }

@@ -41,6 +41,8 @@ export type ClusterState =
 export interface ClusterTags {
   production: boolean
   readOnly: boolean
+  /** Privileged node shells are allowed; absent means no. */
+  nodeShell?: boolean
   /** Avatar colour override (any CSS colour); absent means derived. */
   color?: string
 }
@@ -209,6 +211,34 @@ export interface ExecRequest {
   command: string[]
 }
 
+/** ops.MultiLogsRequest: a workload (resource, name) or a label selector. */
+export interface MultiLogsRequest {
+  cluster: string
+  namespace: string
+  /** deployments, statefulsets, daemonsets, replicasets, jobs or services; '' uses selector. */
+  resource: string
+  name: string
+  selector: string
+  /** '' means every container. */
+  container: string
+  follow: boolean
+  timestamps: boolean
+  tailLines?: number
+  sinceSeconds?: number
+}
+
+/** ops.DebugRequest */
+export interface DebugRequest {
+  cluster: string
+  namespace: string
+  pod: string
+  /** The container whose process namespace is shared; '' for none. */
+  target: string
+  /** '' uses the configured debug image. */
+  image: string
+  command: string[]
+}
+
 /** core.GetOptions */
 export interface GetOptions {
   revealSecret: boolean
@@ -342,6 +372,9 @@ export interface Settings {
   informerGraceSeconds: number
   logBufferLines: number
   metricsPollSeconds: number
+  /** Debug container and node shell images; '' saves the default. */
+  debugImage?: string
+  nodeShellImage?: string
   /** Read-only: why config.yaml was not loaded and defaults are in use. */
   configError?: string
   /** Read-only: what was odd about config.yaml; empty after a save. */
@@ -430,6 +463,14 @@ export interface ApiMethods {
   RenameContext(path: string, oldName: string, newName: string): Promise<void>
   DeleteContext(path: string, name: string): Promise<void>
   SetContextNamespace(path: string, name: string, namespace: string): Promise<void>
+  /** Logs of every pod of a workload or selector; session-data names its source. */
+  OpenMultiLogs(req: MultiLogsRequest): Promise<string>
+  /** Adds an ephemeral debug container and attaches a terminal to it. */
+  OpenDebug(req: DebugRequest): Promise<string>
+  /** A privileged pod on the node; deleted when the session ends. */
+  OpenNodeShell(ref: ObjectRef): Promise<string>
+  /** Called by each new page: closes the sessions an earlier page left open. */
+  FrontendReady(): Promise<void>
 }
 
 export type ApiMethodName = keyof ApiMethods
@@ -477,6 +518,10 @@ export const API_METHODS = [
   'RenameContext',
   'DeleteContext',
   'SetContextNamespace',
+  'OpenMultiLogs',
+  'OpenDebug',
+  'OpenNodeShell',
+  'FrontendReady',
 ] as const satisfies readonly ApiMethodName[]
 
 // Compile-time check that API_METHODS lists every ApiMethods key.
@@ -529,12 +574,19 @@ export interface ObjectDeletedEvent {
   subId: string
 }
 
-/** Logs send `lines`; exec sends `data`. */
+/** A state of one source of a multi-pod log session. */
+export type LogSourceState = 'streaming' | 'reconnecting' | 'ended' | 'skipped' | 'error'
+
+/** Logs send `lines`; terminals send `data`. */
 export interface SessionDataEvent {
   type: 'session-data'
   sessionId: string
   lines?: string[]
   data?: string
+  /** Multi-pod logs: "pod/container" of the lines or of the state. */
+  source?: string
+  sourceState?: LogSourceState
+  error?: ApiError
 }
 
 export interface SessionClosedEvent {
@@ -543,7 +595,14 @@ export interface SessionClosedEvent {
   error?: ApiError
 }
 
+/** A privileged node shell pod could not be deleted. */
+export interface NodeShellLeftoverEvent {
+  type: 'node-shell-leftover'
+  error: ApiError
+}
+
 export type SparEvent =
+  | NodeShellLeftoverEvent
   | ClusterStateEvent
   | SnapshotEvent
   | ResyncEvent

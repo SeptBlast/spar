@@ -1,5 +1,7 @@
 import { actionsFor, WORKLOAD_ACTIONS, type WorkloadAction } from '@/features/actions/workloadActions'
+import { NODE_SHELL_DISABLED } from '@/features/actions/useClusterGuards'
 import { isMac } from '@/features/catalog/keyboard'
+import { hasMultiLogs, isNodes, isPods, MULTI_LOGS_LABEL } from '@/features/shells/kinds'
 import { THEMES, type Theme } from '@/features/theme/theme'
 import type { IntentAction } from '@/state/intents'
 import type { NavAction } from '@/features/keyboard/keyActions'
@@ -30,6 +32,8 @@ export interface CommandContext {
   selection: ObjectRef | null
   /** The selection's cluster is read-only. */
   readOnly: boolean
+  /** The selection's cluster has node shells enabled. */
+  nodeShell?: boolean
   theme: Theme
   run: {
     activate(clusterId: string): void
@@ -38,6 +42,12 @@ export interface CommandContext {
     action(a: IntentAction): void
     /** Scale, rollout, CronJob and node actions on the selection. */
     workload?(a: WorkloadAction): void
+    /** Logs of every pod of the selected workload or Service. */
+    multiLogs?(): void
+    /** Logs of every pod matching the focused pane's label selector. */
+    selectorLogs?: { selector: string; open(): void }
+    debug?(): void
+    nodeShell?(): void
     nav?(a: NavAction): void
     setTheme(t: Theme): void
     toggleDock(): void
@@ -73,7 +83,6 @@ export const SHORTCUTS = {
 
 const READ_ONLY = 'Cluster is read-only'
 
-const isPods = (g: GVR) => g.group === '' && g.resource === 'pods'
 const isSecrets = (g: GVR) => g.group === '' && g.resource === 'secrets'
 
 /**
@@ -147,6 +156,12 @@ export function buildCommands(ctx: CommandContext): Command[] {
         shortcut: undefined,
       })
     out.push(action('delete', 'Delete…', ro))
+    const extra = (id: string, title: string, fn: (() => void) | undefined, disabled?: string) => {
+      if (fn) out.push({ id: `action:${id}`, title, group: 'Actions', keywords: [sel.name], disabled, run: fn })
+    }
+    if (hasMultiLogs(sel.gvr)) extra('multilogs', MULTI_LOGS_LABEL, run.multiLogs)
+    if (isPods(sel.gvr)) extra('debug', 'Debug…', run.debug, ro)
+    if (isNodes(sel.gvr)) extra('node-shell', 'Shell (privileged node shell)', run.nodeShell, ro ?? (ctx.nodeShell ? undefined : NODE_SHELL_DISABLED))
     const workload = run.workload
     if (workload) {
       for (const a of actionsFor(sel.gvr)) {
@@ -179,6 +194,10 @@ export function buildCommands(ctx: CommandContext): Command[] {
       keywords: ['compare', 'merge', 'clusters'],
       run: run.compare,
     })
+  }
+  if (run.selectorLogs) {
+    const { selector, open } = run.selectorLogs
+    out.push({ id: 'view:selector-logs', title: `Logs (all pods matching ${selector})`, group: 'View', keywords: ['selector', 'logs'], run: open })
   }
   if (run.split) {
     const split = run.split

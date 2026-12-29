@@ -8,6 +8,8 @@ import { cn } from '@/lib/utils'
 import { toSparError } from '@/transport/transport'
 import { compileSearch, type LogMatcher } from './logSearch'
 import type { RingBuffer } from './ringBuffer'
+import { SourceDot } from './SourceDot'
+import { SourceLegend } from './SourceLegend'
 
 const LINE_HEIGHT = 18
 /** History choices (spec §5.1); 0 means no limit. */
@@ -21,6 +23,8 @@ const SINCE_OPTIONS = [
 /** Pixels from the bottom that still count as "at the latest line". */
 const BOTTOM_SLACK = 24
 
+const NONE_HIDDEN: ReadonlySet<string> = new Set()
+
 /**
  * MatchIndex keeps the sequence numbers of matching lines. It is extended
  * incrementally as lines arrive and rebuilt only when the query or the
@@ -33,17 +37,17 @@ interface MatchIndex {
   seqs: number[]
 }
 
-function updateMatches(ix: MatchIndex, buffer: RingBuffer<string>, matcher: LogMatcher | null) {
-  const key = matcher?.key ?? null
+/** `key` names the test: a new one rebuilds the index; null indexes nothing. */
+function updateIndex(ix: MatchIndex, buffer: RingBuffer<string>, key: string | null, test: (seq: number) => boolean) {
   if (ix.buffer !== buffer || ix.key !== key) {
     ix.buffer = buffer
     ix.key = key
     ix.next = buffer.firstSeq
     ix.seqs = []
   }
-  if (!matcher) return
+  if (key === null) return
   for (let s = Math.max(ix.next, buffer.firstSeq); s < buffer.nextSeq; s++) {
-    if (matcher.test(buffer.atSeq(s)!)) ix.seqs.push(s)
+    if (test(s)) ix.seqs.push(s)
   }
   ix.next = buffer.nextSeq
   let drop = 0
@@ -78,7 +82,8 @@ function Highlighted({ text, matcher }: { text: string; matcher: LogMatcher | nu
  * the tab's RingBuffer with a toolbar (container, follow, previous,
  * timestamps, wrap, search with regex and matching-only, download). Log
  * text is always rendered as React text, never as HTML. Scrolling up
- * pauses follow; "Jump to latest" resumes it.
+ * pauses follow; "Jump to latest" resumes it. A multi-pod tab prefixes each
+ * line with its source, marked by the source's colour, and filters by source.
  */
 export function LogsPane({ tab }: { tab: DockTab }) {
   const dock = useDockStore()
@@ -92,15 +97,32 @@ export function LogsPane({ tab }: { tab: DockTab }) {
   const [matchingOnly, setMatchingOnly] = useState(true)
   const scrollRef = useRef<HTMLDivElement>(null)
   const ix = useRef<MatchIndex>({ buffer: null, key: null, next: 0, seqs: [] })
+  const view = useRef<MatchIndex>({ buffer: null, key: null, next: 0, seqs: [] })
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(NONE_HIDDEN)
+  const multi = tab.kind === 'multilogs'
 
   useEffect(() => dock.getState().subscribeData(tab.id, bump), [dock, tab.id])
 
   const { matcher, error: searchError } = useMemo(() => compileSearch(query, regex), [query, regex])
   const buffer = dock.getState().logs(tab.id)
-  updateMatches(ix.current, buffer, matcher)
-  const filtered = matcher !== null && matchingOnly
-  const count = filtered ? ix.current.seqs.length : buffer.length
-  const seqAt = (i: number) => (filtered ? ix.current.seqs[i] : buffer.firstSeq + i)
+  // The source buffer moves in step with the lines: same sequence numbers.
+  const sourceBuffer = multi ? dock.getState().logSources(tab.id) : null
+  const sourceAt = (seq: number) => sourceBuffer?.atSeq(seq) ?? ''
+  const shown = (seq: number) => !hidden.size || !hidden.has(sourceAt(seq))
+  const hiddenKey = [...hidden].join(' ')
+  updateIndex(ix.current, buffer, matcher && `${matcher.key} ${hiddenKey}`, (s) => shown(s) && matcher!.test(buffer.atSeq(s)!))
+  // Hiding sources without "matching only" needs its own index of visible lines.
+  const matching = matcher !== null && matchingOnly
+  updateIndex(view.current, buffer, !matching && hidden.size ? hiddenKey : null, shown)
+  const index = matching ? ix.current : hidden.size ? view.current : null
+  const count = index ? index.seqs.length : buffer.length
+  const seqAt = (i: number) => (index ? index.seqs[i] : buffer.firstSeq + i)
+  const toggleSource = (source: string) =>
+    setHidden((h) => {
+      const next = new Set(h)
+      if (!next.delete(source)) next.add(source)
+      return next
+    })
 
   const virtualizer = useVirtualizer({
     count,
@@ -132,10 +154,12 @@ export function LogsPane({ tab }: { tab: DockTab }) {
 
   const download = async () => {
     setSaveError(null)
-    const lines = buffer.toArray()
+    let lines = buffer.toArray()
+    if (multi) lines = lines.map((l, i) => `[${sourceAt(buffer.firstSeq + i)}] ${l}`)
+    const name = multi ? `${tab.multi?.name || 'selector'}-all-pods.log` : `${tab.ref.name}-${tab.container}.log`
     try {
       // Resolves false when the user cancels: nothing to report.
-      await transport.saveTextFile(`${tab.ref.name}-${tab.container}.log`, lines.length ? `${lines.join('\n')}\n` : '')
+      await transport.saveTextFile(name, lines.length ? `${lines.join('\n')}\n` : '')
     } catch (e) {
       setSaveError(toSparError(e).message)
     }
@@ -184,6 +208,7 @@ export function LogsPane({ tab }: { tab: DockTab }) {
           value={tab.container}
           onChange={(e) => restart({ container: e.target.value })}
         >
+          {multi && <option value="">All containers</option>}
           {tab.containers.map((c) => (
             <option key={c.name} value={c.name}>
               {c.kind === 'main' ? c.name : `${c.name} (${c.kind})`}
@@ -218,7 +243,7 @@ export function LogsPane({ tab }: { tab: DockTab }) {
           ))}
         </select>
         <Toggle label="Follow" checked={follow} onChange={(v) => (v ? jump() : setFollow(false))} />
-        <Toggle label="Previous" checked={tab.previous} onChange={(v) => restart({ previous: v })} />
+        {!multi && <Toggle label="Previous" checked={tab.previous} onChange={(v) => restart({ previous: v })} />}
         <Toggle label="Timestamps" checked={tab.timestamps} onChange={(v) => restart({ timestamps: v })} />
         <Toggle label="Wrap" checked={wrap} onChange={setWrap} />
         <input
@@ -248,6 +273,7 @@ export function LogsPane({ tab }: { tab: DockTab }) {
         </Button>
       </div>
       {banner}
+      {multi && <SourceLegend sources={dock.getState().sources(tab.id)} hidden={hidden} onToggle={toggleSource} />}
       <div
         ref={scrollRef}
         data-testid="log-scroller"
@@ -264,6 +290,12 @@ export function LogsPane({ tab }: { tab: DockTab }) {
               className={cn('absolute left-0 w-full px-2', wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}
               style={{ transform: `translateY(${v.start}px)`, minHeight: LINE_HEIGHT }}
             >
+              {multi && (
+                <span className="mr-2 font-semibold">
+                  <SourceDot source={sourceAt(seqAt(v.index))} className="mr-1 inline-block" />
+                  {sourceAt(seqAt(v.index))}
+                </span>
+              )}
               <Highlighted text={buffer.atSeq(seqAt(v.index)) ?? ''} matcher={matcher} />
             </div>
           ))}

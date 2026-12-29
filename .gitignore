@@ -3,6 +3,7 @@ bin/
 build/bin/
 *.test
 coverage.out
+web/coverage/
 
 # Frontend
 node_modules/

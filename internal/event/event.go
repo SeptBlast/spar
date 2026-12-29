@@ -18,7 +18,11 @@ type Event struct {
 	Cluster   any            `json:"cluster,omitempty"`
 	Data      string         `json:"data,omitempty"`
 	Lines     []string       `json:"lines,omitempty"`
-	Error     *apierr.Error  `json:"error,omitempty"`
+	// Source names the "pod/container" the Lines of a multi-pod log session
+	// come from, or the source SourceState reports on.
+	Source      string        `json:"source,omitempty"`
+	SourceState string        `json:"sourceState,omitempty"`
+	Error       *apierr.Error `json:"error,omitempty"`
 }
 
 // Emitter delivers an Event to the UI.

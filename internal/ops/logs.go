@@ -2,6 +2,7 @@ package ops
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/clock"
 
@@ -35,6 +37,8 @@ type LogsRequest struct {
 	Timestamps   bool   `json:"timestamps"`
 	TailLines    *int64 `json:"tailLines,omitempty"`
 	SinceSeconds *int64 `json:"sinceSeconds,omitempty"`
+	// sinceTime, when set, resumes a broken stream of a multi-pod session.
+	sinceTime time.Time
 }
 
 // LogOptions tunes batching. Zero values select the defaults.
@@ -43,13 +47,35 @@ type LogOptions struct {
 	MaxBatch      int           // default 500
 	Clock         clock.WithTicker
 
-	// open overrides how the log stream is opened (tests inject it).
+	// open overrides how the log stream is opened.
 	open func(ctx context.Context) (io.ReadCloser, error)
+	// fragment, when set, receives a line the stream did not end, after the
+	// complete ones; otherwise it is emitted with them.
+	fragment func(line string)
 }
 
 type logItem struct {
 	line string
-	err  error
+	// partial marks a line without its newline: the stream may have broken
+	// in the middle of it.
+	partial bool
+	err     error
+}
+
+func openLogs(ctx context.Context, kube kubernetes.Interface, req LogsRequest) (io.ReadCloser, error) {
+	var since *metav1.Time
+	if !req.sinceTime.IsZero() {
+		since = &metav1.Time{Time: req.sinceTime}
+	}
+	return kube.CoreV1().Pods(req.Namespace).GetLogs(req.Pod, &corev1.PodLogOptions{
+		SinceTime:    since,
+		Container:    req.Container,
+		Follow:       req.Follow,
+		Previous:     req.Previous,
+		Timestamps:   req.Timestamps,
+		TailLines:    req.TailLines,
+		SinceSeconds: req.SinceSeconds,
+	}).Stream(ctx)
 }
 
 // StreamLogs streams pod logs to emitLines in batches until EOF (nil),
@@ -69,16 +95,7 @@ func StreamLogs(ctx context.Context, kube kubernetes.Interface, req LogsRequest,
 	}
 	open := opts.open
 	if open == nil {
-		open = func(ctx context.Context) (io.ReadCloser, error) {
-			return kube.CoreV1().Pods(req.Namespace).GetLogs(req.Pod, &corev1.PodLogOptions{
-				Container:    req.Container,
-				Follow:       req.Follow,
-				Previous:     req.Previous,
-				Timestamps:   req.Timestamps,
-				TailLines:    req.TailLines,
-				SinceSeconds: req.SinceSeconds,
-			}).Stream(ctx)
-		}
+		open = func(ctx context.Context) (io.ReadCloser, error) { return openLogs(ctx, kube, req) }
 	}
 	stream, err := open(ctx)
 	if err != nil {
@@ -124,6 +141,11 @@ func StreamLogs(ctx context.Context, kube kubernetes.Interface, req LogsRequest,
 				}
 				return apierr.FromK8s(it.err)
 			}
+			if it.partial && opts.fragment != nil {
+				flush()
+				opts.fragment(it.line)
+				continue
+			}
 			if batchBytes+len(it.line) > maxBatchBytes {
 				flush()
 			}
@@ -150,9 +172,9 @@ func readLogLines(r io.Reader, out chan<- logItem, done <-chan struct{}) {
 	}
 	br := bufio.NewReaderSize(r, 64<<10)
 	for {
-		line, err := readCappedLine(br)
+		line, complete, err := readCappedLine(br)
 		if line != nil {
-			if !send(logItem{line: *line}) {
+			if !send(logItem{line: *line, partial: !complete}) {
 				return
 			}
 		}
@@ -167,22 +189,21 @@ func readLogLines(r io.Reader, out chan<- logItem, done <-chan struct{}) {
 
 // readCappedLine returns the next line (without \n or trailing \r). Lines
 // longer than maxLogLine keep their first maxLogLine bytes plus a suffix; the
-// remainder is discarded. A nil line with io.EOF means no more data.
-func readCappedLine(br *bufio.Reader) (*string, error) {
+// remainder is discarded. complete reports that the line's newline was read:
+// a line cut off by EOF or a failed read is returned with its error. A nil
+// line with io.EOF means no more data.
+func readCappedLine(br *bufio.Reader) (line *string, complete bool, err error) {
 	var sb strings.Builder
 	truncated := false
 	read := false
 	for {
-		chunk, isPrefix, err := br.ReadLine()
-		if err != nil {
-			if read {
-				// Mid-line failure (including EOF): emit what we have, then report.
-				s := finishLine(&sb, truncated)
-				return &s, err
-			}
-			return nil, err
+		// Not ReadLine: it drops the error that cut a line short.
+		chunk, err := br.ReadSlice('\n')
+		read = read || len(chunk) > 0
+		complete = err == nil
+		if complete {
+			chunk = bytes.TrimSuffix(chunk[:len(chunk)-1], []byte{'\r'})
 		}
-		read = true
 		if room := maxLogLine - sb.Len(); room > 0 {
 			if len(chunk) > room {
 				chunk = chunk[:room]
@@ -192,9 +213,13 @@ func readCappedLine(br *bufio.Reader) (*string, error) {
 		} else if len(chunk) > 0 {
 			truncated = true
 		}
-		if !isPrefix {
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
+		case !read:
+			return nil, false, err
+		default:
 			s := finishLine(&sb, truncated)
-			return &s, nil
+			return &s, complete, err
 		}
 	}
 }

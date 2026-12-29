@@ -6,6 +6,9 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 
 ### Added
 - Workload and node actions: scale, rollout restart/pause/resume/undo with a revision picker, CronJob trigger and suspend, cordon/uncordon, and drain with a preview of evictions and PodDisruptionBudget blockers. They are guarded, audited, and available from the detail panel, the row menu and ⌘K.
+- Logs (all pods) for Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and Services (and a label selector from ⌘K): one tab with a colour per pod and container, new pods joining during a rollout, a source filter, search and download. At most 50 containers stream at once.
+- Debug containers: add an ephemeral container (`busybox` by default) to a pod and open a terminal in it. Guarded and audited.
+- Node shell: a privileged shell on a node, off until you enable it per cluster (with a macOS confirmation). The pod is deleted when the tab closes; pods left by a crash are removed the next time you connect. Guarded and audited.
 - Bulk delete is confirmed in the backend: on production clusters you type `delete <count>`, and failures are reported per object.
 - Apache License 2.0, `NOTICE`, `SECURITY.md`, and third-party licence notices bundled in the app.
 - Signed and notarized macOS releases (universal DMG) and a Homebrew cask.

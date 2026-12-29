@@ -55,6 +55,26 @@ function NumberField({
   )
 }
 
+function TextField({ label, value, onChange, hint }: { label: string; value: string; onChange(v: string): void; hint: string }) {
+  const hintId = useId()
+  return (
+    <div className="grid gap-1">
+      <label className="grid gap-1">
+        <span className="font-medium">{label}</span>
+        <input
+          aria-describedby={hintId}
+          className="w-80 rounded border bg-background px-2 py-1 font-mono"
+          value={value}
+          onChange={(e) => onChange(e.target.value.trim())}
+        />
+      </label>
+      <span id={hintId} className="text-muted-foreground">
+        {hint}
+      </span>
+    </div>
+  )
+}
+
 function Section({ children }: { children: ReactNode }) {
   return <div className="grid content-start gap-3 overflow-auto p-1 text-xs">{children}</div>
 }
@@ -299,6 +319,18 @@ export function SettingsDialog({
                   value={settings.metricsPollSeconds}
                   onChange={(v) => patch({ metricsPollSeconds: v })}
                 />
+                <TextField
+                  label="Debug container image"
+                  hint="Used by Debug on a pod. Empty means busybox."
+                  value={settings.debugImage ?? ''}
+                  onChange={(v) => patch({ debugImage: v })}
+                />
+                <TextField
+                  label="Node shell image"
+                  hint="Runs privileged on the node; changing it asks for confirmation. Empty means busybox."
+                  value={settings.nodeShellImage ?? ''}
+                  onChange={(v) => patch({ nodeShellImage: v })}
+                />
                 <UpdateSettings />
                 <DiagnosticsSettings onError={setError} />
               </Section>
@@ -352,6 +384,15 @@ export function SettingsDialog({
                             onChange={(e) => setTags(c.id, { readOnly: e.target.checked })}
                           />
                           Read-only
+                        </label>
+                        <label className="inline-flex items-center gap-1" title="Allow privileged node shells on this cluster">
+                          <input
+                            type="checkbox"
+                            aria-label={`${c.name} node shell`}
+                            checked={!!tags.nodeShell}
+                            onChange={(e) => setTags(c.id, { nodeShell: e.target.checked })}
+                          />
+                          Node shell
                         </label>
                         <input
                           aria-label={`${c.name} colour`}
