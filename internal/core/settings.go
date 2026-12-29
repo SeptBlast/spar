@@ -189,13 +189,13 @@ func diffSettings(prev *config.Config, sources []string, clusters map[string]con
 	ids := slices.AppendSeq(slices.Collect(maps.Keys(prev.Clusters)), maps.Keys(clusters))
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
-		old, new := prev.Clusters[id], clusters[id]
-		if old == new {
+		old, cur := prev.Clusters[id], clusters[id]
+		if old == cur {
 			continue
 		}
-		line := fmt.Sprintf("cluster %q: %s", id, tagChange(old, new))
+		line := fmt.Sprintf("cluster %q: %s", id, tagChange(old, cur))
 		d.tags = append(d.tags, line)
-		if clearsGuard(old, new) {
+		if clearsGuard(old, cur) {
 			d.cleared = append(d.cleared, line)
 		}
 	}

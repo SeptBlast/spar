@@ -83,7 +83,7 @@ func (m *Manager) allowedPath(path string) (target string, content []byte, cfg *
 	if target, err = m.resolveTarget(clean); err != nil {
 		return "", nil, nil, err
 	}
-	if content, err = os.ReadFile(target); err != nil {
+	if content, err = os.ReadFile(target); err != nil { //nolint:gosec // target is a configured kubeconfig source, checked above
 		return "", nil, nil, apierr.New(apierr.Internal, "read %s: %v", clean, err)
 	}
 	// The parse error is not reported: it can quote the file's content.

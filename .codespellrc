@@ -1,0 +1,4 @@
+[codespell]
+skip = .git,*.sum,package-lock.json,*.svg,./web/node_modules,./web/dist,./web/src/wailsjs,./docs/research
+# Kubernetes/provider names, test inputs and identifiers that are not typos.
+ignore-words-list = aks,afterall,doubleclick,conditionsof,notin,unparseable,specfield,runn,ist

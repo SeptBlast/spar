@@ -94,7 +94,7 @@ func Dir() (string, error) {
 		return "", apierr.New(apierr.Internal, "create config dir: %v", err)
 	}
 	// MkdirAll leaves the mode of an existing directory alone.
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a directory needs the execute bit; 0700 is owner-only
 		return "", apierr.New(apierr.Internal, "restrict config dir: %v", err)
 	}
 	return dir, nil

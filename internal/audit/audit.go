@@ -69,7 +69,7 @@ func NewFileLogger(path string) (*FileLogger, error) {
 }
 
 func open(path string) (*os.File, int64, error) {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // audit log path under SPAR_HOME
 	if err != nil {
 		return nil, 0, err
 	}

@@ -1,10 +1,18 @@
-.PHONY: test lint envtest-assets test-envtest test-e2e perf web dev build notices release-dry
+.PHONY: test lint lint-all spell envtest-assets test-envtest test-e2e perf web dev build notices release-dry
 
 test:
 	go test ./internal/...
 
 lint:
 	golangci-lint run ./...
+
+# Every finding, including the stricter linters' backlog in existing code.
+lint-all:
+	golangci-lint run --new-from-merge-base= ./...
+
+# Typos; config in .codespellrc.
+spell:
+	uvx codespell
 
 ENVTEST_PKG := sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.2
 ENVTEST_K8S := 1.37.x

@@ -1,12 +1,55 @@
 version: "2"
+
+# Only code changed since the merge base with origin/main is reported. The
+# baseline linters are clean on the whole tree; the stricter set (modelled on
+# NetBird's config) still has 7 findings in existing code (gosec on file paths
+# and integer conversions, plus one each from nilerr and revive), cleaned up
+# separately.
+# `make lint-all` lists them. CI fetches full history so the merge base
+# resolves; on pushes to main nothing is new, so the PR run is the gate.
 linters:
   default: none
   enable:
+    # baseline
     - errcheck
     - govet
     - staticcheck
     - unused
     - ineffassign
+    # stricter, new code only
+    - bodyclose
+    - dupword
+    - durationcheck
+    - forbidigo
+    - gocritic
+    - gosec
+    - mirror
+    - misspell
+    - nilerr
+    - nilnil
+    - predeclared
+    - revive
+    - wastedassign
+  settings:
+    forbidigo:
+      forbid:
+        # Use the logger; stray prints end up in the desktop app's stdout.
+        - pattern: ^(fmt\.Print(|f|ln)|print|println)$
+  exclusions:
+    rules:
+      # Wails bindings and k8s handler signatures fix parameter lists.
+      - linters: [revive]
+        text: "unused-parameter"
+      # Tests read and write temp files by variable path and use helper
+      # signatures for readability; gosec and revive style add only noise there.
+      - path: _test\.go
+        linters: [gosec, revive]
+
+issues:
+  new-from-merge-base: origin/main
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
 formatters:
   enable:
     - gofmt

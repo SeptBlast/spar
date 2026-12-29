@@ -186,10 +186,12 @@ kind delete cluster --name spar-e2e
 
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
 
-- **go:** golangci-lint (pinned v2.15.0, the same checks as `make lint`), `go test -race ./internal/...`, `make test-envtest`.
-- **web:** `npm ci`, `npm test`, `npm run build`.
+- **go:** golangci-lint (pinned v2.15.0, the same checks as `make lint`; the stricter linters report only code new since `origin/main`, `make lint-all` shows the rest), codespell, `go test -race ./internal/...`, `make test-envtest`.
+- **web:** `npm ci`, `npm run lint` (oxlint), `npm test`, `npm run build`.
 - **e2e:** a kind cluster, `make test-e2e`, then the Playwright smoke test under `xvfb` on Linux.
 - **build:** `wails build` on macOS, with the app uploaded as an artifact.
+
+Other pull-request checks: `security.yml` (govulncheck, npm audit, CodeQL), `pr-title.yml` (title format), `licenses.yml` (dependency licence allow-list), `sonar.yml` (SonarQube Cloud with Go coverage), plus CodeRabbit review (`.coderabbit.yaml`, advisory). Dependabot (`.github/dependabot.yml`) groups weekly Go, npm and Actions updates; all actions are pinned to commit SHAs. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Live measurements (read-only)
 

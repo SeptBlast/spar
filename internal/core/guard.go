@@ -122,7 +122,7 @@ func (c *Core) confirmCredentialPlugins(path, content string) error {
 	}
 	next, err := clientcmd.Load([]byte(content))
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // unparseable content is refused by the write itself
 	}
 	prev, err := clientcmd.Load([]byte(current))
 	if err != nil {

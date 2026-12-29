@@ -133,7 +133,7 @@ func loadConfig(dir string) (*config.Config, string, error) {
 		return nil, "", lerr
 	}
 	path := filepath.Join(dir, "config.yaml")
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // config.yaml under SPAR_HOME
 	if err != nil {
 		return nil, "", apierr.New(apierr.Internal, "read config: %v", err)
 	}
