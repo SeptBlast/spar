@@ -124,4 +124,4 @@ For maintainers:
 - Data on disk: `internal/config/config.go`, `web/src/state/workspace.ts`, `packaging/homebrew/spar.rb.tmpl`
 - Login shell: `internal/shellenv/shellenv.go`
 - Diagnostic logs, crash reports and update check: the `DiagnosticsInfo` and `CheckForUpdates` bindings in `internal/transport/wails/` and the packages they call
-- Releases: `scripts/release/`, `.github/workflows/release.yml`
+- Releases: `scripts/release/`, `.github/workflows/ci.yml` (release stage)

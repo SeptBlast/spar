@@ -185,14 +185,31 @@ kind delete cluster --name spar-e2e
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+One workflow, `.github/workflows/ci.yml`, runs everything in three stages:
 
-- **go:** golangci-lint (pinned v2.15.0, the same checks as `make lint`; the stricter linters report only code new since `origin/main`, `make lint-all` shows the rest), codespell, `go test -race ./internal/...`, `make test-envtest`.
-- **web:** `npm ci`, `npm run lint` (oxlint), `npm test`, `npm run build`.
-- **e2e:** a kind cluster, `make test-e2e`, then the Playwright smoke test under `xvfb` on Linux.
-- **build:** `wails build` on macOS, with the app uploaded as an artifact.
+1. **Checks**, in parallel:
+   - **title:** pull-request title format (pull requests only).
+   - **go:** golangci-lint (pinned v2.15.0, the same checks as `make lint`; the stricter linters report only code new since `origin/main`, `make lint-all` shows the rest), codespell, `go test -race ./internal/...` with coverage, `make test-envtest`.
+   - **web:** `npm ci`, `npm run lint` (oxlint), `npm run test:coverage`, `npm run build`.
+   - **govulncheck**, **npm-audit** (production dependencies) and **licences** (dependency licence allow-list).
+   - **codeql** (Go, JS/TS), while the repository is public.
+2. **Integrate**, after go and web:
+   - **e2e:** a kind cluster, `make test-e2e`, then the Playwright smoke test under `xvfb` on Linux.
+   - **build:** `wails build` on macOS, with the app uploaded as an artifact.
+   - **sonar:** SonarQube Cloud, using the Go and web coverage from stage 1.
+3. **Release**, for a `vX.Y.Z` tag only (see [Releasing](#releasing-macos)).
 
-Other pull-request checks: `security.yml` (govulncheck, npm audit, CodeQL), `pr-title.yml` (title format), `licenses.yml` (dependency licence allow-list), `sonar.yml` (SonarQube Cloud with Go coverage), plus CodeRabbit review (`.coderabbit.yaml`, advisory). Dependabot (`.github/dependabot.yml`) groups weekly Go, npm and Actions updates; all actions are pinned to commit SHAs. See [CONTRIBUTING.md](CONTRIBUTING.md).
+| Event | Runs |
+|---|---|
+| Pull request | stages 1 and 2 |
+| Push to `main` | stages 1 and 2, without title |
+| Tag `vX.Y.Z` | go, web, e2e, govulncheck, npm-audit, licences, then release; a failing check stops the release |
+| Weekly (Mondays) | govulncheck, npm-audit, codeql |
+| Manual run | stages 1 and 2; with `release_version` set, also an unsigned release DMG |
+
+Editing a pull-request title does not re-run the pipeline. Re-run the title job after fixing a title.
+
+CodeRabbit reviews pull requests (`.coderabbit.yaml`, advisory). Dependabot (`.github/dependabot.yml`) groups weekly Go, npm and Actions updates; all actions are pinned to commit SHAs. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Live measurements (read-only)
 
@@ -206,13 +223,13 @@ It only issues GET, LIST and WATCH requests, plus the SelfSubjectAccessReviews t
 
 ### Releasing (macOS)
 
-A tag `vX.Y.Z` on `main` runs `.github/workflows/release.yml` on a macOS runner:
+A tag `vX.Y.Z` on `main` runs the release stage of `.github/workflows/ci.yml` on a macOS runner, once the checks pass:
 
 1. `scripts/release/macos.sh` builds the universal app with the version linked in, bundles `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`, signs it with the Developer ID and the hardened runtime, notarizes and staples the app, then builds, signs, notarizes and staples the DMG.
 2. The workflow publishes a GitHub Release with the DMG, `SHA256SUMS`, an SPDX SBOM and the third-party notices. Tags with a suffix (`v0.2.0-rc.1`) become pre-releases.
 3. For final releases it renders `packaging/homebrew/spar.rb.tmpl` and pushes `Casks/spar.rb` to `<owner>/homebrew-tap`, where `<owner>` is the account that holds this repository.
 
-One-time setup: `scripts/release/setup-secrets.sh` walks you through the Developer ID certificate, the App Store Connect API key for notarization and the tap token, and stores them as GitHub secrets. `make release-dry` (or a manual run of the Release workflow) builds the same DMG unsigned. Add user-visible changes to `CHANGELOG.md`.
+One-time setup: `scripts/release/setup-secrets.sh` walks you through the Developer ID certificate, the App Store Connect API key for notarization and the tap token, and stores them as GitHub secrets. `make release-dry` (or a manual run of the CI workflow with `release_version` set) builds the same DMG unsigned. Add user-visible changes to `CHANGELOG.md`.
 
 ### Preview app (local only)
 

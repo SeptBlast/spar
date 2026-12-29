@@ -89,7 +89,7 @@ flowchart LR
     class kapi,execp,kcfg,home,msrv,keych,prom,ai,idp,vault ext
 ```
 
-- **Spar desktop is BUILT** as a deliverable: `cmd/spar` embeds the React bundle (`web` package) and binds `core.API` through `internal/transport/wails`. `make build` produces `Spar.app`; a `vX.Y.Z` tag builds a signed, notarized universal DMG (`.github/workflows/release.yml`). Phase 1 is complete (§15).
+- **Spar desktop is BUILT** as a deliverable: `cmd/spar` embeds the React bundle (`web` package) and binds `core.API` through `internal/transport/wails`. `make build` produces `Spar.app`; a `vX.Y.Z` tag builds a signed, notarized universal DMG (release stage of `.github/workflows/ci.yml`). Phase 1 is complete (§15).
 - Desktop mode has **no TCP listener** (spec §8.6). Credentials stay in-process.
 - The kube-apiserver and the credential plugins are contacted only after the user clicks, expands, uses the hotbar, or presses Connect/Retry (§5).
 - metrics-server is read through the cluster's aggregated API (`metrics.k8s.io/v1beta1`) by `core.PodMetrics`; it is not a separate connection.
@@ -1133,7 +1133,7 @@ All Phase 1 tasks are merged. Still open before v1: the final whole-codebase rev
 | Settings and in-app kubeconfig editing | `web/src/features/settings`, `internal/core`, `cluster` | 1 (T33) | BUILT |
 | Split panes, compare, cross-cluster diff | `web/src/features/compare`, `state/`, `app/` | 1 (T26) | BUILT |
 | kind e2e, Playwright, CI | `test/e2e`, `web/e2e`, `.github/workflows` | 1 (T23) | BUILT |
-| Security hardening, signed releases | `internal/*`, `web/`, `.github/workflows/release.yml` | Phase 0 | BUILT |
+| Security hardening, signed releases | `internal/*`, `web/`, `.github/workflows/ci.yml` (release stage) | Phase 0 | BUILT |
 | Workload and node actions, drain with preview, backend bulk delete | `internal/core/actions.go`, `rollout.go`, `drain.go`; `web/src/features/actions` | 2 (C1) | BUILT |
 | Port-forward with reconnect and saved forwards | `internal/forward`, `internal/core/forward.go`; `web/src/features/forwards` | 2 (C3) | BUILT |
 | Helm, multi-pod logs, debug containers, node shell, cloud discovery, GitOps, Security Center | `internal/helm`, `internal/ops`, … | 2 (C2-C8) | PLANNED |
