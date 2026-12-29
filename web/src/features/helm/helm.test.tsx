@@ -1,84 +1,16 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { Suspense } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { FIRST_PANE, usePanes } from '@/state/panes'
-import { clusterInfo, renderWithSpar } from '@/test/spar'
+import { calls, plan, release, renderHelm, resetHelm } from '@/test/helm'
+import { usePanes } from '@/state/panes'
 import type { MemoryHandlers } from '@/transport/memory'
-import type { HelmPlan, HelmRelease, HelmReleaseDetail, HelmUpgradeRequest } from '@/transport/types'
-import HelmActionHost from './HelmActionHost'
+import type { HelmUpgradeRequest } from '@/transport/types'
 import { useHelm } from './helmStore'
-import ReleasesView from './ReleasesView'
 
 vi.mock('@/lib/monaco', () => import('@/test/monacoMock'))
 
-const release: HelmRelease = {
-  namespace: 'team-a',
-  name: 'web',
-  revision: 2,
-  status: 'deployed',
-  chart: 'site',
-  chartVersion: '1.2.0',
-  appVersion: '3.0',
-  updated: '2026-01-02T03:04:05Z',
-}
-const detail: HelmReleaseDetail = {
-  ...release,
-  description: 'Upgrade complete',
-  notes: 'Enjoy.',
-  values: 'replicas: 2\n',
-  computedValues: 'replicas: 2\nimage: x\n',
-  manifest: 'kind: Deployment\n',
-}
-const plan = (risks: string[]): HelmPlan => ({
-  chart: 'site',
-  chartVersion: '1.3.0',
-  version: 'v1.3.0',
-  chartDigest: 'sha256:abc',
-  revision: 2,
-  revisionDeployed: '2026-01-02T03:04:05Z',
-  current: '',
-  new: '',
-  changes: [
-    { apiVersion: 'apps/v1', kind: 'Deployment', namespace: 'team-a', name: 'web', change: 'changed', current: 'replicas: 2', new: 'replicas: 0' },
-  ],
-  risks,
-  hooks: [{ kind: 'Job', name: 'migrate', events: ['pre-upgrade'] }],
-  crds: [],
-})
+const render = (over: MemoryHandlers = {}, tags = { production: false, readOnly: false }) => renderHelm('releases', over, tags)
 
-const handlers = (over: MemoryHandlers = {}): MemoryHandlers => ({
-  HelmReleases: async () => [release],
-  HelmRelease: async () => detail,
-  HelmSearchCharts: async () => [{ repo: 'local', name: 'site', version: '1.3.0', appVersion: '3.1', description: '' }],
-  HelmUpgradePreview: async () => plan([]),
-  HelmUpgrade: async () => 'session-1',
-  HelmRollback: async () => 'session-2',
-  ...over,
-})
-
-function Harness() {
-  const request = useHelm((s) => !!s.request)
-  return (
-    <Suspense>
-      <ReleasesView paneId={FIRST_PANE} />
-      {request && <HelmActionHost />}
-    </Suspense>
-  )
-}
-
-async function render(over: MemoryHandlers = {}, tags = { production: false, readOnly: false }) {
-  const user = userEvent.setup()
-  const r = await renderWithSpar(<Harness />, {
-    ListClusters: async () => [clusterInfo('c1', { tags })],
-    ...handlers(over),
-  })
-  return { ...r, user }
-}
-
-const calls = (t: { calls: unknown[][] }, method: string) => t.calls.filter((c) => c[0] === method)
-
-beforeEach(() => useHelm.setState({ selected: {}, request: null, version: 0 }))
+beforeEach(resetHelm)
 
 describe('Helm releases', () => {
   it('lists releases of all namespaces and loads again on Refresh', async () => {
