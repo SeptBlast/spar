@@ -25,6 +25,7 @@ var logSources = map[string]string{
 // selector, as one session; each session-data event names its "pod/container"
 // source. Reads are allowed on read-only clusters. Every call is audited.
 func (c *Core) OpenMultiLogs(ctx context.Context, req ops.MultiLogsRequest) (id string, err error) {
+	page := c.pageGen()
 	selector := req.Selector
 	defer func() {
 		ref := stream.ObjectRef{Cluster: req.Cluster, GVR: podsGVR, Namespace: req.Namespace, Name: req.Name}
@@ -47,14 +48,14 @@ func (c *Core) OpenMultiLogs(ctx context.Context, req ops.MultiLogsRequest) (id 
 	if err != nil {
 		return "", err
 	}
-	id, err = c.sessions.Start(c.ctx, req.Cluster, "logs", func(sctx context.Context, s *ops.Session) error {
+	id, err = c.startSession(page, req.Cluster, "logs", func(sctx context.Context, s *ops.Session) error {
 		err := c.multiLogsFn(sctx, conn.Kube, req, selector, func(m ops.MultiLog) {
 			if m.Err != nil && authFailure(m.Err, conn.ExecAuth) {
 				// Ends this session with the others of the cluster.
 				_ = c.apiError(req.Cluster, conn, m.Err)
 			}
 			c.emit(event.Event{Type: "session-data", SessionID: s.ID, Source: m.Source, Lines: m.Lines, SourceState: m.State, Error: m.Err})
-		}, ops.MultiOptions{})
+		}, ops.MultiOptions{AuthFailure: func(err error) bool { return authFailure(err, conn.ExecAuth) }})
 		return c.sessionError(sctx, req.Cluster, conn, err)
 	})
 	if err != nil {

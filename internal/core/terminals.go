@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -25,25 +26,50 @@ const (
 	exitedTailLines = 5000
 )
 
-// openGated registers a terminal session of kind before prepare changes the
-// cluster, so the session cap and a concurrent guard change apply to it. run
-// is the session; prepared reports that prepare succeeded. guard is checked
-// again after registration: a concurrent tag change either is seen there or
-// finds the session to close.
-func (c *Core) openGated(clusterID, kind string, conn *cluster.Conn, guard, prepare func() error,
+// openGated registers a terminal session of kind, opened by page, before
+// prepare changes the cluster, so the session cap and a concurrent guard
+// change apply to it. run is the session; prepared reports that prepare
+// succeeded. prepare's context ends with the request or the session, and it
+// calls recheck right before its write. guard is checked again after
+// registration: a concurrent tag change either is seen there or finds the
+// session to close.
+func (c *Core) openGated(ctx context.Context, page uint64, clusterID, kind string, conn *cluster.Conn, guard func() error,
+	prepare func(ctx context.Context, recheck func() error) error,
 	run func(ctx context.Context, s *ops.Session, prepared bool) error,
 ) (string, error) {
 	ready := make(chan bool, 1)
+	sessionCtx := make(chan context.Context, 1)
 	prepared := false
 	defer func() { ready <- prepared }()
-	id, err := c.sessions.Start(c.ctx, clusterID, kind, func(sctx context.Context, s *ops.Session) error {
+	id, err := c.startSession(page, clusterID, kind, func(sctx context.Context, s *ops.Session) error {
+		sessionCtx <- sctx
 		return run(sctx, s, <-ready)
 	})
 	if err != nil {
 		return "", wrap(err)
 	}
-	if err := prepare(); err != nil {
-		return "", err
+	sctx := <-sessionCtx
+	pctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(sctx, cancel)()
+	recheck := func() error {
+		if err := guard(); err != nil {
+			return err
+		}
+		if cur, ok := c.clusters.Get(clusterID); !ok || cur != conn {
+			return apierr.New(apierr.Unreachable, "cluster %q was disconnected", clusterID)
+		}
+		if sctx.Err() != nil {
+			return apierr.New(apierr.Invalid, "the session was closed")
+		}
+		return ctx.Err()
+	}
+	if err := prepare(pctx, recheck); err != nil {
+		// A guard that closed the session also cancelled the write.
+		if guardErr := guard(); guardErr != nil {
+			return "", guardErr
+		}
+		return "", wrap(err)
 	}
 	prepared = true
 	if err := guard(); err != nil {
@@ -64,28 +90,64 @@ func (c *Core) attachSession(ctx context.Context, conn *cluster.Conn, req ops.Ex
 	var exited *exitedError
 	switch {
 	case errors.As(err, &exited):
-		// A short command: show what it printed, as kubectl debug does.
-		if logErr := c.showLogs(ctx, conn, req, s); logErr != nil {
-			err = exited.apiError()
-		} else {
-			line := fmt.Sprintf("The container exited: %s (exit code %d).", exited.reason, exited.code)
-			// A container that never started has no log: the message says why.
-			if exited.message != "" {
-				line += " " + exited.message
-			}
-			say("%s", line)
-			err = nil
-		}
+		err = c.showExit(ctx, conn, req, s, exited)
 	case err == nil:
 		say("Attached. Press Enter if you do not see a prompt.")
+		var printed atomic.Bool
 		err = c.attachFn(ctx, conn.REST, conn.Kube, req, s, func(chunk []byte) {
+			printed.Store(true)
 			c.emit(event.Event{Type: "session-data", SessionID: s.ID, Data: string(chunk)})
 		})
+		// A short command may end between the poll and the attach. Nothing
+		// was printed then, and its log has it all.
+		if err != nil && !printed.Load() && ctx.Err() == nil && !authFailure(err, conn.ExecAuth) {
+			switch state := c.containerExit(ctx, conn, req); {
+			case errors.As(state, &exited):
+				err = c.showExit(ctx, conn, req, s, exited)
+			case state != nil && authFailure(state, conn.ExecAuth):
+				err = c.apiError(req.Cluster, conn, state)
+			}
+		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	return c.sessionError(ctx, req.Cluster, conn, err)
+}
+
+// showExit shows the output of a container that ended before the terminal
+// attached, as kubectl debug does.
+func (c *Core) showExit(ctx context.Context, conn *cluster.Conn, req ops.ExecRequest, s *ops.Session, exited *exitedError) error {
+	if err := c.showLogs(ctx, conn, req, s); err != nil {
+		if authFailure(err, conn.ExecAuth) {
+			return c.apiError(req.Cluster, conn, err)
+		}
+		return exited.apiError()
+	}
+	line := fmt.Sprintf("The container exited: %s (exit code %d).", exited.reason, exited.code)
+	// A container that never started has no log: the message says why.
+	if exited.message != "" {
+		line += " " + exited.message
+	}
+	c.emit(event.Event{Type: "session-data", SessionID: s.ID, Data: line + "\r\n"})
+	return nil
+}
+
+// containerExit reads the pod once: an *exitedError if req's container has
+// ended, the read's error if it failed, else nil.
+func (c *Core) containerExit(ctx context.Context, conn *cluster.Conn, req ops.ExecRequest) error {
+	ctx, cancel := context.WithTimeout(ctx, confirmedApplyTimeout)
+	defer cancel()
+	pod, err := conn.Kube.CoreV1().Pods(req.Namespace).Get(ctx, req.Pod, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	for _, st := range slices.Concat(pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses) {
+		if t := st.State.Terminated; st.Name == req.Container && t != nil {
+			return &exitedError{reason: t.Reason, code: t.ExitCode, message: firstLine(t.Message)}
+		}
+	}
+	return nil
 }
 
 // showLogs writes the container's log to the terminal.
@@ -128,7 +190,10 @@ func (c *Core) waitRunning(ctx context.Context, conn *cluster.Conn, req ops.Exec
 		pod, err := conn.Kube.CoreV1().Pods(req.Namespace).Get(callCtx, req.Pod, metav1.GetOptions{})
 		cancel()
 		switch {
-		case apierrors.IsNotFound(err), apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
+		case err != nil && authFailure(err, conn.ExecAuth):
+			// Polling again would run a credential plugin again.
+			return c.apiError(req.Cluster, conn, err)
+		case apierrors.IsNotFound(err), apierrors.IsForbidden(err):
 			return apierr.FromK8s(err)
 		case err != nil:
 			last = "the pod cannot be read"

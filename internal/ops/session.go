@@ -57,16 +57,21 @@ func (s *Session) SetInput(f func([]byte) error) {
 	s.mu.Unlock()
 }
 
-// SetResize installs the handler that receives terminal resizes.
+// SetResize installs the handler that receives terminal resizes, after
+// giving it the size buffered before it.
 func (s *Session) SetResize(f func(cols, rows uint16) error) {
+	// The handler is published only once nothing is buffered: a Resize in
+	// the meantime is buffered too, so an older size never follows a newer.
 	s.mu.Lock()
-	s.resize = f
-	size := s.size
-	s.size = nil
-	s.mu.Unlock()
-	if size != nil && f != nil {
+	for f != nil && s.size != nil {
+		size := *s.size
+		s.size = nil
+		s.mu.Unlock()
 		_ = f(size[0], size[1]) // only the terminal size: nothing to report
+		s.mu.Lock()
 	}
+	s.resize, s.size = f, nil
+	s.mu.Unlock()
 }
 
 // TakeInput installs the input handler and returns the input buffered

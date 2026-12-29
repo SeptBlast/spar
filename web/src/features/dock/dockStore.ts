@@ -57,6 +57,8 @@ export interface DebugOptions {
 export interface LogSource {
   state: LogSourceState
   error?: ApiError
+  /** Sequence number of its latest line in logSources(); -1 before one. */
+  lastSeq: number
 }
 
 export type DockKind = 'logs' | 'multilogs' | 'exec' | 'debug' | 'nodeshell' | 'drain'
@@ -158,7 +160,10 @@ export interface DockState {
   logs(tabId: string): RingBuffer<string>
   /** Multi-pod logs: the source of each line of logs(), in step with it. */
   logSources(tabId: string): RingBuffer<string>
-  /** Multi-pod logs: the sources seen, in order of appearance. */
+  /**
+   * Multi-pod logs: the sources seen, in order of appearance. An ended one
+   * leaves once its lines have left the buffer.
+   */
   sources(tabId: string): ReadonlyMap<string, LogSource>
   /** Shell output not yet trimmed, for a terminal that mounts late. */
   execBacklog(tabId: string): string
@@ -193,6 +198,8 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
   const logBuffers = new Map<string, RingBuffer<string>>()
   const sourceBuffers = new Map<string, RingBuffer<string>>()
   const sourceStates = new Map<string, Map<string, LogSource>>()
+  /** tabId → no ended source can be evicted before the buffer drops this line. */
+  const evictAfter = new Map<string, number>()
   const execOut = new Map<string, { chunks: string[]; size: number }>()
   const listeners = new Map<string, Set<(c: DockChunk) => void>>()
   /** sessionId → the tab and epoch it belongs to. */
@@ -228,6 +235,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       if (x.kind === 'multilogs') {
         sourceBuffers.set(x.id, new RingBuffer<string>(logCapacity()))
         sourceStates.set(x.id, new Map())
+        evictAfter.delete(x.id)
       }
     }
 
@@ -395,6 +403,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
         logBuffers.delete(id)
         sourceBuffers.delete(id)
         sourceStates.delete(id)
+        evictAfter.delete(id)
         execOut.delete(id)
         listeners.delete(id)
         set((s) => {
@@ -545,12 +554,34 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
     }
   }
 
+  /** Forget the ended sources whose lines have all left the buffer. */
+  function evictEnded(tabId: string, known: Map<string, LogSource>, firstSeq: number) {
+    if (firstSeq <= (evictAfter.get(tabId) ?? Infinity)) return
+    let next = Infinity
+    for (const [source, { state, lastSeq }] of known) {
+      if (state !== 'ended') continue
+      if (lastSeq < firstSeq) known.delete(source)
+      else next = Math.min(next, lastSeq)
+    }
+    evictAfter.set(tabId, next)
+  }
+
   /** Record a multi-pod log source's state and the source of its lines. */
   function deliverSource(x: DockTab, source: string, ev: SparEvent & { type: 'session-data' }) {
     const known = store.getState().sources(x.id) as Map<string, LogSource>
-    if (ev.lines?.length) store.getState().logSources(x.id).push(new Array<string>(ev.lines.length).fill(source))
+    const lines = store.getState().logSources(x.id)
+    let entry = known.get(source)
+    if (ev.lines?.length) {
+      lines.push(new Array<string>(ev.lines.length).fill(source))
+      if (entry) entry.lastSeq = lines.nextSeq - 1
+    }
+    if (ev.sourceState) {
+      entry = { state: ev.sourceState, ...(ev.error && { error: ev.error }), lastSeq: entry?.lastSeq ?? -1 }
+      known.set(source, entry)
+      if (entry.state === 'ended') evictAfter.set(x.id, Math.min(entry.lastSeq, evictAfter.get(x.id) ?? Infinity))
+    }
+    evictEnded(x.id, known, lines.firstSeq)
     if (!ev.sourceState) return
-    known.set(source, { state: ev.sourceState, ...(ev.error && { error: ev.error }) })
     // The container picker offers every name seen, also after narrowing it.
     const name = source.slice(source.indexOf('/') + 1)
     if (!x.containers.some((c) => c.name === name)) {

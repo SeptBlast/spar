@@ -78,6 +78,11 @@ type Core struct {
 	// configError is Deps.ConfigError until settings are saved.
 	configError atomic.Pointer[string]
 
+	// page counts the UI's pages. pageMu makes registering a session of one
+	// page and closing those of earlier pages exclude each other.
+	pageMu sync.RWMutex
+	page   uint64
+
 	// ctx scopes sessions to the Core's lifetime rather than a UI call.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -95,7 +100,7 @@ type Core struct {
 	// still to delete; and cleanups, the running orphan cleanups.
 	shellMu       sync.Mutex
 	liveShells    map[string]bool
-	pendingShells map[pendingShell]bool
+	pendingShells map[pendingShell]*shellRemoval
 	cleanups      map[string]context.CancelFunc
 	// shellRetry is shellRetryDelays; tests shorten it.
 	shellRetry []time.Duration
@@ -155,7 +160,7 @@ func New(deps Deps) *Core {
 		shellPoll:         shellPoll,
 		shellStartTimeout: shellStartTimeout,
 		liveShells:        map[string]bool{},
-		pendingShells:     map[pendingShell]bool{},
+		pendingShells:     map[pendingShell]*shellRemoval{},
 		cleanups:          map[string]context.CancelFunc{},
 		shellRetry:        shellRetryDelays,
 
@@ -343,6 +348,9 @@ func (c *Core) closeReadOnlyShells(id string) {
 // and node shell sessions of an earlier page (a webview reload) have no tab
 // any more and are closed. Drains run on.
 func (c *Core) FrontendReady(_ context.Context) error {
+	c.pageMu.Lock()
+	defer c.pageMu.Unlock()
+	c.page++
 	c.sessions.CloseKinds("logs", ops.KindExec, ops.KindDebug, ops.KindNodeShell)
 	return nil
 }

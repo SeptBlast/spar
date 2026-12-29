@@ -1,10 +1,11 @@
 import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { useActionRequest } from '@/features/actions/actionStore'
 import { NODE_SHELL_DISABLED } from '@/features/actions/useClusterGuards'
 import { WorkloadActionHost } from '@/features/actions/WorkloadActionHost'
 import { DetailActions } from '@/features/details/overviews/DetailActions'
+import { useAppSettings } from '@/features/settings/appSettings'
 import { Dock } from '@/features/dock/Dock'
 import { buildCommands, type CommandContext } from '@/features/palette/commands'
 import { LeftoverShellBanner } from './LeftoverShellBanner'
@@ -88,6 +89,38 @@ describe('logs of all pods', () => {
     expect(callsOf(t, 'OpenMultiLogs').at(-1)).toEqual([expect.objectContaining({ container: 'app' })])
   })
 
+  it('keeps the legend bounded: skipped sources are counted, ended ones leave with their lines', async () => {
+    useAppSettings.setState({ logBufferLines: 2 })
+    onTestFinished(() => useAppSettings.setState(useAppSettings.getInitialState()))
+    const { t } = await setup(DEPLOY, {}, { OpenMultiLogs: async () => 's1' })
+    await userEvent.click(screen.getByRole('button', { name: 'Logs (all pods)' }))
+    act(() => {
+      t.emit(data({ source: 'api-1/app', sourceState: 'streaming' }))
+      t.emit(data({ source: 'api-1/app', lines: ['old'] }))
+      t.emit(data({ source: 'api-1/app', sourceState: 'ended' }))
+      t.emit(data({ source: 'api-9/app', sourceState: 'skipped' }))
+      t.emit(data({ source: 'api-2/app', sourceState: 'streaming' }))
+    })
+    const legend = screen.getByRole('group', { name: 'Log sources' })
+    expect(within(legend).getAllByRole('button').map((b) => b.textContent)).toEqual(['api-1/app(ended)', 'api-2/app'])
+    expect(legend).toHaveTextContent('1 source not shown')
+
+    act(() => t.emit(data({ source: 'api-2/app', lines: ['a', 'b'] })))
+    expect(within(legend).getAllByRole('button').map((b) => b.textContent)).toEqual(['api-2/app'])
+  })
+
+  it('writes source names in the text colour, with the source colour as an accent', async () => {
+    const { t } = await setup(DEPLOY, {}, { OpenMultiLogs: async () => 's1' })
+    await userEvent.click(screen.getByRole('button', { name: 'Logs (all pods)' }))
+    act(() => {
+      t.emit(data({ source: 'api-1/app', sourceState: 'streaming' }))
+      t.emit(data({ source: 'api-1/app', lines: ['boot'] }))
+    })
+    const name = within(screen.getByTestId('log-line')).getByText('api-1/app')
+    expect(name.style.color).toBe('')
+    expect((name.querySelector('[aria-hidden]') as HTMLElement).style.background).not.toBe('')
+  })
+
   it('stays available on a read-only cluster', async () => {
     await setup(DEPLOY, { readOnly: true })
     expect(screen.getByRole('button', { name: 'Logs (all pods)' })).toBeEnabled()
@@ -110,6 +143,20 @@ describe('debug container', () => {
     expect(dock.getState().tabs.map((x) => [x.kind, x.status])).toEqual([['debug', 'live']])
     // Its tab is not restored: reopening would add another container.
     expect(dock.getState().serialize().tabs).toEqual([])
+  })
+
+  it('sends a quoted command as the shell would split it', async () => {
+    const { t } = await setup(POD, {}, { OpenDebug: async () => 'd1' })
+    await userEvent.click(screen.getByRole('button', { name: 'Debug' }))
+    const dialog = await screen.findByRole('dialog')
+    const command = within(dialog).getByRole('textbox', { name: 'Command (optional)' })
+    const start = within(dialog).getByRole('button', { name: 'Start debug container' })
+    await userEvent.type(command, "printf '%s\\n' 'hello world")
+    expect(start).toBeDisabled()
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Close the quote')
+    await userEvent.type(command, "'")
+    await userEvent.click(start)
+    expect(callsOf(t, 'OpenDebug')).toEqual([[expect.objectContaining({ command: ['printf', '%s\\n', 'hello world'] })]])
   })
 
   it('is disabled on a read-only cluster', async () => {

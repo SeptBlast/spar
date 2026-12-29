@@ -16,6 +16,7 @@ var podsGVR = resources.GVR{Version: "v1", Resource: "pods"}
 // OpenLogs starts a log stream session; lines arrive as session-data events.
 // Every call is audited.
 func (c *Core) OpenLogs(ctx context.Context, req ops.LogsRequest) (id string, err error) {
+	page := c.pageGen()
 	defer func() {
 		e := auditEntry("open-logs", stream.ObjectRef{Cluster: req.Cluster, GVR: podsGVR, Namespace: req.Namespace, Name: req.Pod})
 		e.Container = req.Container
@@ -25,7 +26,7 @@ func (c *Core) OpenLogs(ctx context.Context, req ops.LogsRequest) (id string, er
 	if err != nil {
 		return "", err
 	}
-	id, err = c.sessions.Start(c.ctx, req.Cluster, "logs", func(sctx context.Context, s *ops.Session) error {
+	id, err = c.startSession(page, req.Cluster, "logs", func(sctx context.Context, s *ops.Session) error {
 		err := c.logsFn(sctx, conn.Kube, req, func(lines []string) {
 			c.emit(event.Event{Type: "session-data", SessionID: s.ID, Lines: lines})
 		}, ops.LogOptions{})
@@ -48,6 +49,26 @@ func (c *Core) sessionError(ctx context.Context, id string, conn *cluster.Conn, 
 	return c.apiError(id, conn, err)
 }
 
+// pageGen is the current page of the UI. An Open call reads it when it
+// begins and hands it to startSession.
+func (c *Core) pageGen() uint64 {
+	c.pageMu.RLock()
+	defer c.pageMu.RUnlock()
+	return c.page
+}
+
+// startSession registers a session opened by page. A page that has reloaded
+// since has no tab for it, and FrontendReady may already have run: the
+// session is refused and run is never called.
+func (c *Core) startSession(page uint64, clusterID, kind string, run func(context.Context, *ops.Session) error) (string, error) {
+	c.pageMu.RLock()
+	defer c.pageMu.RUnlock()
+	if page != c.page {
+		return "", apierr.New(apierr.Invalid, "the page was reloaded")
+	}
+	return c.sessions.Start(c.ctx, clusterID, kind, run)
+}
+
 // keepSession closes a just-started session whose cluster was disconnected
 // or replaced before the session was registered, when CloseCluster could not
 // see it.
@@ -62,6 +83,7 @@ func (c *Core) keepSession(id, clusterID string, conn *cluster.Conn) (string, er
 // OpenExec starts an interactive shell session; output arrives as
 // session-data events. Every call is audited.
 func (c *Core) OpenExec(ctx context.Context, req ops.ExecRequest) (id string, err error) {
+	page := c.pageGen()
 	defer func() {
 		e := auditEntry("exec", stream.ObjectRef{Cluster: req.Cluster, GVR: podsGVR, Namespace: req.Namespace, Name: req.Pod})
 		e.Container, e.Command = req.Container, req.Command
@@ -80,7 +102,7 @@ func (c *Core) OpenExec(ctx context.Context, req ops.ExecRequest) (id string, er
 	if conn.REST == nil {
 		return "", apierr.New(apierr.Internal, "cluster %q has no REST config", req.Cluster)
 	}
-	id, err = c.sessions.Start(c.ctx, req.Cluster, "exec", func(sctx context.Context, s *ops.Session) error {
+	id, err = c.startSession(page, req.Cluster, "exec", func(sctx context.Context, s *ops.Session) error {
 		err := c.execFn(sctx, conn.REST, conn.Kube, req, s, func(chunk []byte) {
 			c.emit(event.Event{Type: "session-data", SessionID: s.ID, Data: string(chunk)})
 		})

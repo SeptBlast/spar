@@ -1,15 +1,17 @@
 package ops
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"io"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
@@ -42,6 +44,9 @@ const (
 	// healthyWatch is how long a watch lasts before its end is routine
 	// (the server closes every watch) rather than a failure to back off.
 	healthyWatch = 10 * time.Second
+	// previousTail bounds the log read of an ended run when the session set
+	// no tail.
+	previousTail = int64(500)
 )
 
 // MultiLogsRequest selects the pods whose logs are merged: the pods of the
@@ -78,6 +83,11 @@ type MultiLog struct {
 type MultiOptions struct {
 	Log LogOptions
 
+	// AuthFailure reports that the cluster rejected the credentials, or the
+	// plugin that makes them failed. Listing and watching then stop: trying
+	// again would run the plugin again.
+	AuthFailure func(error) bool
+
 	// open overrides how one container's stream is opened (tests).
 	open func(ctx context.Context, req LogsRequest) (io.ReadCloser, error)
 	// retryDelay is the first delay before listing again (tests).
@@ -102,6 +112,46 @@ type sourceRun struct {
 	skipped bool // reported as over the cap and not yet started
 	at      cursor
 	delay   time.Duration // before the last reopen
+	output  *gate         // of the running stream
+	// superseded: a newer run streams; this one only drains its stream and
+	// holds no slot.
+	superseded bool
+	// tailDue: the run ended before its log was read to the end.
+	tailDue bool
+}
+
+// gate lets a stream forward its lines until it is shut. A stream whose
+// request has not been answered when its run is superseded may still reach
+// the new run, so it is shut; an answered one reads the old run's log.
+type gate struct {
+	mu          sync.Mutex
+	established bool
+	shut        bool
+}
+
+func (g *gate) forward(f func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.shut {
+		f()
+	}
+}
+
+// establish records the answer to the stream's request. It reports false if
+// the gate was shut first.
+func (g *gate) establish() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.established = !g.shut
+	return g.established
+}
+
+// closeUnlessEstablished shuts the gate of a stream that has no answer yet.
+func (g *gate) closeUnlessEstablished() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.shut = !g.established
+	return g.shut
 }
 
 // cursor is where a stream got to: the last line's timestamp and how many
@@ -109,6 +159,23 @@ type sourceRun struct {
 type cursor struct {
 	last time.Time
 	n    int
+}
+
+// fragment handles a line the stream did not end. It is shown, but the cursor
+// stays before it, so that a resumed stream delivers the whole line again.
+func (c *cursor) fragment(resumed cursor, keep bool, line string) (string, bool) {
+	stamp, rest, ok := strings.Cut(line, " ")
+	ts, err := time.Parse(time.RFC3339Nano, stamp)
+	if !ok || err != nil {
+		return line, true
+	}
+	if ts.Before(resumed.last) {
+		return "", false
+	}
+	if !keep {
+		line = rest
+	}
+	return line, true
 }
 
 // filter advances c over lines read with timestamps, drops those before the
@@ -146,10 +213,25 @@ func (c *cursor) filter(resumed cursor, keep bool) func([]string) []string {
 }
 
 type sourceEnd struct {
-	key sourceKey
-	err error
-	at  cursor
-	got bool // the stream delivered lines
+	key   sourceKey
+	err   error
+	at    cursor
+	got   bool // the stream delivered lines
+	stale bool // not reopened: the name now stands for another run
+}
+
+// skippedRun is a run waiting for a slot.
+type skippedRun struct {
+	source string
+	key    sourceKey
+}
+
+func (a skippedRun) compare(b skippedRun) int {
+	return cmp.Or(
+		strings.Compare(a.source, b.source),
+		strings.Compare(string(a.key.pod), string(b.key.pod)),
+		cmp.Compare(a.key.restarts, b.key.restarts),
+	)
 }
 
 type multiStream struct {
@@ -166,6 +248,8 @@ type multiStream struct {
 	pods   map[types.UID]*corev1.Pod
 	runs   map[sourceKey]*sourceRun
 	active int
+	// skipped holds the runs over the cap, in the order they get a slot.
+	skipped []skippedRun
 }
 
 // StreamMultiLogs merges the logs of the pods matching selector (in
@@ -211,7 +295,7 @@ func (m *multiStream) list(initial bool) (string, error) {
 	defer cancel()
 	list, err := m.kube.CoreV1().Pods(m.req.Namespace).List(ctx, metav1.ListOptions{LabelSelector: m.selector})
 	if err != nil {
-		return "", apierr.FromK8s(err)
+		return "", m.classify(err)
 	}
 	seen := make(map[types.UID]bool, len(list.Items))
 	// Name order: which sources fall over the cap does not depend on chance.
@@ -244,7 +328,7 @@ func (m *multiStream) follow(version string) error {
 	start := func() error {
 		w, err := m.kube.CoreV1().Pods(m.req.Namespace).Watch(m.ctx, metav1.ListOptions{LabelSelector: m.selector, ResourceVersion: version})
 		if err != nil {
-			return apierr.FromK8s(err)
+			return m.classify(err)
 		}
 		watcher, events, started = w, w.ResultChan(), time.Now()
 		return nil
@@ -283,6 +367,11 @@ func (m *multiStream) follow(version string) error {
 				again()
 			}
 		case ev, ok := <-events:
+			if ok && ev.Type == watch.Error {
+				if err := m.classify(apierrors.FromObject(ev.Object)); permanent(err) {
+					return err
+				}
+			}
 			if !ok || ev.Type == watch.Error {
 				if time.Since(started) > healthyWatch {
 					delay = m.opts.retryDelay
@@ -304,6 +393,14 @@ func (m *multiStream) follow(version string) error {
 			}
 		}
 	}
+}
+
+// classify converts the error of a list or a watch.
+func (m *multiStream) classify(err error) error {
+	if m.opts.AuthFailure != nil && m.opts.AuthFailure(err) {
+		return apierr.New(apierr.AuthExpired, "%s", err.Error())
+	}
+	return apierr.FromK8s(err)
 }
 
 // permanent reports an error that listing again cannot fix.
@@ -341,17 +438,102 @@ func (m *multiStream) update(pod *corev1.Pod, initial bool) {
 	}
 }
 
-// supersede drops the older runs of key's container that are not streaming:
-// its log is the newest run's.
+// supersede drops the older runs of key's container: its log is the newest
+// run's. An established stream drains what is left of its own run. One still
+// waiting for its answer is cancelled, as it may reach the new run, and what
+// it or a waiting run had left to read is fetched from the previous log.
 func (m *multiStream) supersede(key sourceKey) {
 	for k, run := range m.runs {
-		if k.pod != key.pod || k.container != key.container || k.restarts >= key.restarts || run.cancel != nil {
+		if k.pod != key.pod || k.container != key.container || k.restarts >= key.restarts || run.superseded {
 			continue
 		}
-		if run.waiting {
+		tail := run.waiting || run.tailDue
+		if run.cancel != nil {
+			m.active--
+			if !run.output.closeUnlessEstablished() {
+				run.superseded = true
+				// A dead container's log ends at once; this bounds a stream
+				// that turns out to follow something else.
+				time.AfterFunc(deletedDrain, run.cancel)
+				continue
+			}
+			run.cancel()
+			tail = true
+		} else if run.waiting {
 			m.active--
 		}
-		delete(m.runs, k)
+		// The previous log is that of the run just before the newest only.
+		if tail && k.restarts+1 == key.restarts {
+			m.previous(k, run.source, run.initial, run.at)
+		}
+		m.forget(k, run)
+	}
+}
+
+// previous reads once, from the point at, what is left of the log of key's
+// run, which has been replaced by the next one.
+func (m *multiStream) previous(key sourceKey, source string, initial bool, at cursor) {
+	pod := m.pods[key.pod]
+	if pod == nil {
+		return
+	}
+	tail := previousTail
+	if m.req.TailLines != nil {
+		tail = *m.req.TailLines
+	}
+	req := LogsRequest{
+		Namespace: m.req.Namespace, Pod: pod.Name, Container: key.container,
+		Previous: true, Timestamps: true, TailLines: &tail, sinceTime: at.last,
+	}
+	if initial && at.last.IsZero() {
+		req.SinceSeconds = m.req.SinceSeconds
+	}
+	opts := m.opts.Log
+	if open := m.opts.open; open != nil {
+		opts.open = func(ctx context.Context) (io.ReadCloser, error) { return open(ctx, req) }
+	}
+	resumed := at
+	filter := at.filter(resumed, m.req.Timestamps)
+	m.wg.Go(func() {
+		ctx, cancel := context.WithTimeout(m.ctx, listTimeout)
+		defer cancel()
+		err := StreamLogs(ctx, m.kube, req, func(lines []string) {
+			if lines = filter(lines); len(lines) > 0 {
+				m.emit(MultiLog{Source: source, Lines: lines})
+			}
+		}, opts)
+		// No previous log is no news; rejected credentials are.
+		if err != nil && m.opts.AuthFailure != nil && m.opts.AuthFailure(err) {
+			m.emit(MultiLog{Source: source, Err: apierr.As(err)})
+		}
+	})
+}
+
+// forget drops a run that will not stream any more.
+func (m *multiStream) forget(key sourceKey, run *sourceRun) {
+	m.unqueue(key, run)
+	delete(m.runs, key)
+}
+
+// queue reports run as over the cap and lines it up for a slot.
+func (m *multiStream) queue(key sourceKey, run *sourceRun) {
+	if run.skipped {
+		return
+	}
+	run.skipped = true
+	entry := skippedRun{run.source, key}
+	i, _ := slices.BinarySearchFunc(m.skipped, entry, skippedRun.compare)
+	m.skipped = slices.Insert(m.skipped, i, entry)
+	m.emit(MultiLog{Source: run.source, State: SourceSkipped})
+}
+
+func (m *multiStream) unqueue(key sourceKey, run *sourceRun) {
+	if !run.skipped {
+		return
+	}
+	run.skipped = false
+	if i, found := slices.BinarySearchFunc(m.skipped, skippedRun{run.source, key}, skippedRun.compare); found {
+		m.skipped = slices.Delete(m.skipped, i, i+1)
 	}
 }
 
@@ -361,21 +543,20 @@ func (m *multiStream) start(key sourceKey, pod string, run *sourceRun) {
 		return
 	}
 	if m.active >= MaxLogSources {
-		if !run.skipped {
-			run.skipped = true
-			m.emit(MultiLog{Source: run.source, State: SourceSkipped})
-		}
+		m.queue(key, run)
 		return
 	}
 	m.active++
-	run.skipped = false
-	m.launch(key, pod, run)
+	m.unqueue(key, run)
+	m.launch(key, pod, run, false)
 }
 
-// launch opens the stream of a run that holds a slot.
-func (m *multiStream) launch(key sourceKey, pod string, run *sourceRun) {
+// launch opens the stream of a run that holds a slot. A reopened one is only
+// read if it still is the same run.
+func (m *multiStream) launch(key sourceKey, pod string, run *sourceRun, reopen bool) {
 	ctx, cancel := context.WithCancel(m.ctx)
-	run.cancel, run.waiting = cancel, false
+	output := &gate{}
+	run.cancel, run.waiting, run.output = cancel, false, output
 	m.emit(MultiLog{Source: run.source, State: SourceStreaming})
 	req := LogsRequest{
 		Namespace: m.req.Namespace, Pod: pod, Container: key.container,
@@ -389,41 +570,94 @@ func (m *multiStream) launch(key sourceKey, pod string, run *sourceRun) {
 		req.TailLines, req.SinceSeconds = m.req.TailLines, m.req.SinceSeconds
 	}
 	opts := m.opts.Log
-	if m.opts.open != nil {
-		opts.open = func(ctx context.Context) (io.ReadCloser, error) { return m.opts.open(ctx, req) }
+	open := m.opts.open
+	if open == nil {
+		open = func(ctx context.Context, req LogsRequest) (io.ReadCloser, error) { return openLogs(ctx, m.kube, req) }
+	}
+	stale := false
+	opts.open = func(ctx context.Context) (io.ReadCloser, error) {
+		r, err := open(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		if reopen {
+			// Checked after opening, so that a restart in between is seen.
+			same, err := m.sameRun(ctx, pod, key)
+			if err != nil || !same {
+				_ = r.Close()
+				if err == nil {
+					stale, err = true, errStaleRun
+				}
+				return nil, err
+			}
+		}
+		if !output.establish() {
+			_ = r.Close()
+			return nil, context.Canceled
+		}
+		return r, nil
 	}
 	source := run.source
 	at := resumed
 	filter := func(lines []string) []string { return lines }
+	got := false
+	forward := func(lines []string) {
+		if len(lines) == 0 {
+			return
+		}
+		output.forward(func() {
+			got = true
+			m.emit(MultiLog{Source: source, Lines: lines})
+		})
+	}
 	if m.req.Follow { // only a followed stream is ever resumed
 		filter = at.filter(resumed, m.req.Timestamps)
+		opts.fragment = func(line string) {
+			if line, ok := at.fragment(resumed, m.req.Timestamps, line); ok {
+				forward([]string{line})
+			}
+		}
 	}
 	m.wg.Go(func() {
 		defer cancel()
-		got := false
-		err := StreamLogs(ctx, m.kube, req, func(lines []string) {
-			if lines = filter(lines); len(lines) > 0 {
-				got = true
-				m.emit(MultiLog{Source: source, Lines: lines})
-			}
-		}, opts)
+		err := StreamLogs(ctx, m.kube, req, func(lines []string) { forward(filter(lines)) }, opts)
 		if ctx.Err() != nil {
 			err = nil // cancelled: the pod is gone, or the session ends
 		}
 		select {
-		case m.ends <- sourceEnd{key: key, err: err, at: at, got: got}:
+		case m.ends <- sourceEnd{key: key, err: err, at: at, got: got, stale: stale}:
 		case <-m.ctx.Done():
 		}
 	})
 }
 
+var errStaleRun = errors.New("the container restarted")
+
+// sameRun reads whether pod still is the run of key.
+func (m *multiStream) sameRun(ctx context.Context, pod string, key sourceKey) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
+	p, err := m.kube.CoreV1().Pods(m.req.Namespace).Get(ctx, pod, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return p.UID == key.pod && runStatus(p, key) != nil, nil
+}
+
 // status is the latest reported status of key's run; nil once the pod is gone
 // or the container has restarted.
 func (m *multiStream) status(key sourceKey) *corev1.ContainerStatus {
-	pod := m.pods[key.pod]
-	if pod == nil {
-		return nil
+	if pod := m.pods[key.pod]; pod != nil {
+		return runStatus(pod, key)
 	}
+	return nil
+}
+
+// runStatus is pod's status of key's container while it is in key's run.
+func runStatus(pod *corev1.Pod, key sourceKey) *corev1.ContainerStatus {
 	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
 		for i := range statuses {
 			if statuses[i].Name == key.container && statuses[i].RestartCount == key.restarts {
@@ -438,6 +672,22 @@ func (m *multiStream) status(key sourceKey) *corev1.ContainerStatus {
 // after a backoff, any other is complete.
 func (m *multiStream) finish(end sourceEnd) {
 	run := m.runs[end.key]
+	if run == nil {
+		return // superseded and cancelled
+	}
+	if run.superseded {
+		delete(m.runs, end.key)
+		if end.err != nil { // the drain broke off
+			m.previous(end.key, run.source, run.initial, end.at)
+		}
+		return
+	}
+	if end.stale {
+		// The watch brings the new run, which fetches this one's tail.
+		run.at, run.tailDue = end.at, true
+		m.complete(end.key, run, nil)
+		return
+	}
 	run.cancel, run.at = nil, end.at
 	if end.got {
 		run.delay = 0
@@ -456,6 +706,7 @@ func (m *multiStream) finish(end sourceEnd) {
 		}
 	}
 	if !more {
+		run.tailDue = st == nil && end.err != nil
 		m.complete(end.key, run, end.err)
 		return
 	}
@@ -481,16 +732,17 @@ func (m *multiStream) resume(key sourceKey) {
 		return
 	}
 	if m.status(key) == nil {
+		run.tailDue = true
 		m.complete(key, run, nil)
 		return
 	}
-	m.launch(key, m.pods[key.pod].Name, run)
+	m.launch(key, m.pods[key.pod].Name, run, true)
 }
 
 // open reports whether another run of source still streams or will.
 func (m *multiStream) open(key sourceKey, source string) bool {
 	for k, run := range m.runs {
-		if k != key && run.source == source && (run.cancel != nil || run.waiting || run.skipped) {
+		if k != key && !run.superseded && run.source == source && (run.cancel != nil || run.waiting || run.skipped) {
 			return true
 		}
 	}
@@ -516,14 +768,12 @@ func (m *multiStream) complete(key sourceKey, run *sourceRun, err error) {
 	if m.pods[key.pod] == nil {
 		delete(m.runs, key)
 	}
-	waiting := slices.SortedFunc(maps.Keys(m.runs), func(a, b sourceKey) int {
-		return strings.Compare(m.runs[a].source, m.runs[b].source)
-	})
-	for _, k := range waiting {
-		if r := m.runs[k]; r.skipped && m.active < MaxLogSources {
-			if pod := m.pods[k.pod]; pod != nil {
-				m.start(k, pod.Name, r)
-			}
+	for i := 0; i < len(m.skipped) && m.active < MaxLogSources; {
+		next := m.skipped[i].key
+		if pod := m.pods[next.pod]; pod != nil {
+			m.start(next, pod.Name, m.runs[next]) // takes it off the queue
+		} else {
+			i++ // of a pod that remove is forgetting
 		}
 	}
 }
@@ -540,10 +790,11 @@ func (m *multiStream) remove(uid types.UID) {
 		case run.waiting:
 			m.complete(key, run, nil)
 		default:
-			if run.skipped {
+			skipped := run.skipped
+			m.forget(key, run)
+			if skipped {
 				m.report(key, run.source, nil)
 			}
-			delete(m.runs, key)
 		}
 	}
 }

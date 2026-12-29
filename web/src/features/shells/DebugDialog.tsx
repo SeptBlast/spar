@@ -5,6 +5,7 @@ import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { useObjectSubscription } from '@/features/details/useObjectSubscription'
 import { podTarget } from '@/features/dock/podTarget'
 import type { ObjectRef } from '@/transport/types'
+import { parseCommand } from './parseCommand'
 
 const FIELD = 'w-full rounded border bg-background px-2 py-1 font-mono text-xs'
 
@@ -34,11 +35,14 @@ export function DebugDialog({ target, onClose }: { target: ObjectRef; onClose():
     )
   }, [t])
 
+  const argv = parseCommand(command)
+
   const start = () => {
+    if (!argv) return
     void dock.getState().openDebug(target, {
       target: chosen,
       image: image.trim(),
-      command: command.trim() ? command.trim().split(/\s+/) : [],
+      command: argv,
     })
     onClose()
   }
@@ -47,10 +51,11 @@ export function DebugDialog({ target, onClose }: { target: ObjectRef; onClose():
     <ActionShell
       title={`Debug ${target.name}`}
       description="Adds an ephemeral container to the pod and opens a terminal in it."
-      error={null}
+      error={argv ? null : 'Close the quote, or remove the backslash at the end of the command.'}
       busy={false}
       readOnly={readOnly}
       confirmLabel="Start debug container"
+      confirmDisabled={!argv}
       onConfirm={start}
       onClose={onClose}
     >

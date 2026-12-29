@@ -24,6 +24,7 @@ const debugContainerPrefix = "spar-debug-"
 // attached to it; output arrives as session-data events. The container stays
 // in the pod spec until the pod is deleted. Every call is audited.
 func (c *Core) OpenDebug(ctx context.Context, req ops.DebugRequest) (id string, err error) {
+	page := c.pageGen()
 	image := req.Image
 	if image == "" {
 		image = imageOrDefault(c.clusters.Config().DebugImage)
@@ -56,8 +57,10 @@ func (c *Core) OpenDebug(ctx context.Context, req ops.DebugRequest) (id string, 
 	}
 	container := debugContainerPrefix + utilrand.String(5)
 	exec := ops.ExecRequest{Cluster: req.Cluster, Namespace: req.Namespace, Pod: req.Pod, Container: container}
-	return c.openGated(req.Cluster, ops.KindDebug, conn, guard,
-		func() error { return c.addDebugContainer(ctx, conn, req, container, image) },
+	return c.openGated(ctx, page, req.Cluster, ops.KindDebug, conn, guard,
+		func(ctx context.Context, recheck func() error) error {
+			return c.addDebugContainer(ctx, conn, req, container, image, recheck)
+		},
 		func(sctx context.Context, s *ops.Session, prepared bool) error {
 			if !prepared {
 				return nil
@@ -67,7 +70,7 @@ func (c *Core) OpenDebug(ctx context.Context, req ops.DebugRequest) (id string, 
 }
 
 // addDebugContainer appends the container through pods/ephemeralcontainers.
-func (c *Core) addDebugContainer(ctx context.Context, conn *cluster.Conn, req ops.DebugRequest, name, image string) error {
+func (c *Core) addDebugContainer(ctx context.Context, conn *cluster.Conn, req ops.DebugRequest, name, image string, recheck func() error) error {
 	pods := conn.Kube.CoreV1().Pods(req.Namespace)
 	pod, err := pods.Get(ctx, req.Pod, metav1.GetOptions{})
 	if err != nil {
@@ -88,6 +91,9 @@ func (c *Core) addDebugContainer(ctx context.Context, conn *cluster.Conn, req op
 	}}}})
 	if err != nil {
 		return apierr.New(apierr.Internal, "encode patch: %v", err)
+	}
+	if err := recheck(); err != nil {
+		return err
 	}
 	_, err = pods.Patch(ctx, req.Pod, types.StrategicMergePatchType, patch, metav1.PatchOptions{}, "ephemeralcontainers")
 	if err != nil {

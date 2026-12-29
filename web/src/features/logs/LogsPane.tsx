@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { toSparError } from '@/transport/transport'
 import { compileSearch, type LogMatcher } from './logSearch'
 import type { RingBuffer } from './ringBuffer'
-import { sourceColor } from './sourceColor'
+import { SourceDot } from './SourceDot'
 import { SourceLegend } from './SourceLegend'
 
 const LINE_HEIGHT = 18
@@ -83,7 +83,7 @@ function Highlighted({ text, matcher }: { text: string; matcher: LogMatcher | nu
  * timestamps, wrap, search with regex and matching-only, download). Log
  * text is always rendered as React text, never as HTML. Scrolling up
  * pauses follow; "Jump to latest" resumes it. A multi-pod tab prefixes each
- * line with its source in the source's colour and filters by source.
+ * line with its source, marked by the source's colour, and filters by source.
  */
 export function LogsPane({ tab }: { tab: DockTab }) {
   const dock = useDockStore()
@@ -291,7 +291,8 @@ export function LogsPane({ tab }: { tab: DockTab }) {
               style={{ transform: `translateY(${v.start}px)`, minHeight: LINE_HEIGHT }}
             >
               {multi && (
-                <span className="mr-2 font-semibold" style={{ color: sourceColor(sourceAt(seqAt(v.index))) }}>
+                <span className="mr-2 font-semibold">
+                  <SourceDot source={sourceAt(seqAt(v.index))} className="mr-1 inline-block" />
                   {sourceAt(seqAt(v.index))}
                 </span>
               )}

@@ -147,16 +147,16 @@ A tab keeps at most the log buffer size (100,000 lines by default); older lines 
 
 **Logs (all pods)** is on Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and Services: in the detail panel, the row menu and ⌘K. On the Pods table, with a label selector set and one namespace chosen, ⌘K offers **Logs (all pods matching …)**. It works on read-only clusters.
 
-- One tab merges every init and main container. Each line starts with `pod/container` in that source's colour.
-- Pods created while the tab is open (a rollout, a scale-up) join, and finished sources are marked **ended**.
+- One tab merges every init and main container. Each line starts with `pod/container`, marked with that source's colour.
+- Pods created while the tab is open (a rollout, a scale-up) join, and finished sources are marked **ended**; they leave the legend once their lines have left the log buffer.
 - Click a source in the legend to hide or show its lines. **Container** narrows the tab to one container name. Search covers all sources; **Download** prefixes every line with `[pod/container]`.
 - A stream that breaks while its container runs is reopened from the last line received; the source shows **reconnecting** meanwhile.
-- At most 50 sources stream at once. Others are listed as **not shown** and start when one ends.
+- At most 50 sources stream at once. Others are counted as **not shown** and start when one ends.
 - **Tail** and **Since** apply to the pods there when the tab opened (100 lines each by default). Later pods are read from their start.
 
 ## Debug containers
 
-**Debug** on a pod (detail panel, row menu, ⌘K) adds an ephemeral container and opens a terminal attached to it. Pick the container whose processes to share, the image (default `busybox`, set in Settings) and optionally a command. This works for distroless pods with no shell of their own.
+**Debug** on a pod (detail panel, row menu, ⌘K) adds an ephemeral container and opens a terminal attached to it. Pick the container whose processes to share, the image (default `busybox`, set in Settings) and optionally a command (quotes and backslashes group arguments as in a shell; nothing is expanded). This works for distroless pods with no shell of their own.
 
 A command that ends before the terminal attaches shows its log instead. Reloading the window closes open log, shell, debug and node shell sessions.
 

@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
 
 	"github.com/SeptBlast/spar/internal/apierr"
@@ -32,6 +33,9 @@ const (
 	ownerFile      = "owner-id"
 	// instanceLabel holds the id of the process that made the pod.
 	instanceLabel = "spar.dev/instance"
+	// attemptAnnotation is unique to one create call: after an ambiguous
+	// error it tells that the pod under the name is the one that call made.
+	attemptAnnotation = "spar.dev/attempt"
 
 	nodeShellDeadline = int64(3600)
 	nodeShellTimeout  = 30 * time.Second
@@ -67,6 +71,7 @@ func (c *Core) nodeShellGuard(id string) error {
 // attached to it. The pod is deleted when the session ends. Every call is
 // audited.
 func (c *Core) OpenNodeShell(ctx context.Context, ref stream.ObjectRef) (id string, err error) {
+	page := c.pageGen()
 	image := imageOrDefault(c.clusters.Config().NodeShellImage)
 	name := nodeShellPrefix + utilrand.String(5)
 	defer func() {
@@ -95,15 +100,22 @@ func (c *Core) OpenNodeShell(ctx context.Context, ref stream.ObjectRef) (id stri
 		return "", err
 	}
 	exec := ops.ExecRequest{Cluster: ref.Cluster, Namespace: nodeShellNamespace, Pod: name, Container: "shell"}
-	// attempted: the pod may exist. It is written before openGated releases
-	// the session, which reads it.
+	// attempted: the pod may exist, with uid when the create answered. Both
+	// are written before openGated releases the session, which reads them.
 	attempted := false
-	prepare := func() error {
+	var uid types.UID
+	attempt := utilrand.String(16)
+	prepare := func(ctx context.Context, recheck func() error) error {
 		if _, err := conn.Kube.CoreV1().Nodes().Get(ctx, ref.Name, metav1.GetOptions{}); err != nil {
 			return c.apiError(ref.Cluster, conn, err)
 		}
+		if err := recheck(); err != nil {
+			return err
+		}
 		c.setLiveShell(name, true)
-		_, err := conn.Kube.CoreV1().Pods(nodeShellNamespace).Create(ctx, nodeShellPod(name, ref.Name, image, owner, instance), metav1.CreateOptions{})
+		pod := nodeShellPod(name, ref.Name, image, owner, instance)
+		pod.Annotations[attemptAnnotation] = attempt
+		created, err := conn.Kube.CoreV1().Pods(nodeShellNamespace).Create(ctx, pod, metav1.CreateOptions{})
 		// An error that is not the API server's answer may follow a create.
 		var status apierrors.APIStatus
 		attempted = err == nil || !errors.As(err, &status)
@@ -113,12 +125,13 @@ func (c *Core) OpenNodeShell(ctx context.Context, ref stream.ObjectRef) (id stri
 			}
 			return c.apiError(ref.Cluster, conn, err)
 		}
+		uid = created.UID
 		return nil
 	}
-	return c.openGated(ref.Cluster, ops.KindNodeShell, conn, guard, prepare,
+	return c.openGated(ctx, page, ref.Cluster, ops.KindNodeShell, conn, guard, prepare,
 		func(sctx context.Context, s *ops.Session, prepared bool) error {
 			if attempted {
-				defer c.deleteNodeShell(ref.Cluster, conn, name)
+				defer c.deleteNodeShell(pendingShell{ref.Cluster, name}, conn, shellRemoval{uid: uid, attempt: attempt, verb: "node-shell-delete"})
 			}
 			if !prepared {
 				return nil
@@ -164,15 +177,47 @@ func (c *Core) setLiveShell(name string, live bool) {
 	}
 }
 
-func (c *Core) isLiveShell(name string) bool {
-	c.shellMu.Lock()
-	defer c.shellMu.Unlock()
-	return c.liveShells[name]
+// pendingShell names a node shell pod that is still to delete.
+type pendingShell struct{ cluster, name string }
+
+// shellRemoval is the deletion of one node shell pod. It stays in
+// pendingShells until the pod is gone. At most one goroutine owns it at a
+// time; the others hand it a newer connection through conn, gen and wake.
+type shellRemoval struct {
+	// uid is the pod to delete, never another one under the same name.
+	// Empty after an ambiguous create: attempt then identifies the pod.
+	// Only the owner changes it.
+	uid     types.UID
+	attempt string
+	verb    string // for the audit log
+	conn    *cluster.Conn
+	gen     uint64 // counts the connections handed over
+	owned   bool
+	wake    chan struct{}
 }
 
-// pendingShell is a node shell pod whose delete failed; it is tried again
-// when its cluster connects.
-type pendingShell struct{ cluster, name string }
+// claimShell hands the removal of p, to be tried on conn, to the caller. If
+// another goroutine owns it, that one is told to try on conn now instead.
+// The caller holds shellMu.
+func (c *Core) claimShell(p pendingShell, conn *cluster.Conn, fresh shellRemoval) (*shellRemoval, bool) {
+	r := c.pendingShells[p]
+	if r == nil {
+		r = &fresh
+		r.wake = make(chan struct{}, 1)
+		c.pendingShells[p] = r
+	}
+	r.conn = conn
+	r.gen++
+	if r.owned {
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
+		return r, false
+	}
+	r.owned = true
+	return r, true
+}
 
 // mayDelete reports whether a delete on conn may be sent without running a
 // credential plugin unasked: with expired credentials, or an exec plugin's
@@ -188,86 +233,154 @@ func (c *Core) mayDelete(clusterID string, conn *cluster.Conn) bool {
 
 // deleteNodeShell removes the pod of an ended session. A failed delete is
 // retried, without holding the session open, then left pending.
-func (c *Core) deleteNodeShell(clusterID string, conn *cluster.Conn, name string) {
-	p := pendingShell{clusterID, name}
-	if !c.mayDelete(clusterID, conn) {
-		c.leaveShell(p, apierr.New(apierr.Unreachable, "the cluster is not reachable"))
-		return
+func (c *Core) deleteNodeShell(p pendingShell, conn *cluster.Conn, fresh shellRemoval) {
+	c.shellMu.Lock()
+	delete(c.liveShells, p.name)
+	r, mine := c.claimShell(p, conn, fresh)
+	c.shellMu.Unlock()
+	if mine {
+		c.removeShell(c.ctx, p, r)
 	}
-	err := c.deleteShellPod(c.ctx, conn, name)
-	if err == nil {
-		c.shellDeleted("node-shell-delete", p)
-		return
-	}
-	go c.retryShellDelete(p, conn, err)
 }
 
-// retryShellDelete tries again with backoff while conn is current.
-func (c *Core) retryShellDelete(p pendingShell, conn *cluster.Conn, err error) {
-	for _, delay := range c.shellRetry {
-		select {
-		case <-c.ctx.Done():
-			return // cleanupNodeShells of a later run finds it
-		case <-time.After(delay):
+// shellTry is the outcome of one delete.
+type shellTry struct {
+	gen   uint64 // the connection it used
+	final bool   // trying that connection again is no use
+	err   error
+}
+
+// tryShellDelete deletes the pod of a removal the caller owns, on the latest
+// connection handed to it. A retry is only sent while that connection is the
+// cluster's; a first try also on one just disconnected.
+func (c *Core) tryShellDelete(ctx context.Context, p pendingShell, r *shellRemoval, retry bool) shellTry {
+	c.shellMu.Lock()
+	conn, out, uid := r.conn, shellTry{gen: r.gen}, r.uid
+	select {
+	case <-r.wake: // this try serves it
+	default:
+	}
+	c.shellMu.Unlock()
+	if cur, ok := c.clusters.Get(p.cluster); (retry && (!ok || cur != conn)) || !c.mayDelete(p.cluster, conn) {
+		out.final, out.err = true, apierr.New(apierr.Unreachable, "the cluster is not reachable")
+		return out
+	}
+	uid, err := c.deleteShellPod(ctx, conn, p.name, uid, r.attempt)
+	c.shellMu.Lock()
+	r.uid = uid
+	c.shellMu.Unlock()
+	if err != nil {
+		if authFailure(err, conn.ExecAuth) {
+			out.final = true
 		}
-		if cur, ok := c.clusters.Get(p.cluster); !ok || cur != conn {
-			break
+		out.err = c.apiError(p.cluster, conn, err)
+	}
+	return out
+}
+
+// removeShell tries once for the caller and leaves what is left to retries.
+func (c *Core) removeShell(ctx context.Context, p pendingShell, r *shellRemoval) {
+	try := c.tryShellDelete(ctx, p, r, false)
+	switch {
+	case try.err == nil:
+		c.shellDeleted(r.verb, p)
+	case try.final && c.leaveShell(p, r, try):
+	default:
+		go c.retryShellDelete(p, r, try)
+	}
+}
+
+// retryShellDelete tries again with backoff, and at once when a connect hands
+// over a connection.
+func (c *Core) retryShellDelete(p pendingShell, r *shellRemoval, try shellTry) {
+	for i := 0; ; {
+		switch {
+		case !try.final && i < len(c.shellRetry):
+			select {
+			case <-c.ctx.Done():
+				return // cleanupNodeShells of a later run finds it
+			case <-time.After(c.shellRetry[i]):
+				i++
+			case <-r.wake:
+				i = 0
+			}
+		case c.leaveShell(p, r, try):
+			return
+		default:
+			i = 0 // a connect handed over a connection meanwhile
 		}
-		if err = c.deleteShellPod(c.ctx, conn, p.name); err == nil {
-			c.shellDeleted("node-shell-delete", p)
+		if try = c.tryShellDelete(c.ctx, p, r, true); try.err == nil {
+			c.shellDeleted(r.verb, p)
 			return
 		}
 	}
-	c.leaveShell(p, err)
 }
 
-// leaveShell keeps a pod that could not be deleted for the next connect, and
-// tells the user.
-func (c *Core) leaveShell(p pendingShell, cause error) {
+// leaveShell gives up a removal until the next connect, and tells the user.
+// It reports false, keeping the caller as owner, if a connect handed over a
+// connection since try.
+func (c *Core) leaveShell(p pendingShell, r *shellRemoval, try shellTry) bool {
 	c.shellMu.Lock()
-	c.pendingShells[p] = true
-	delete(c.liveShells, p.name)
+	if r.gen != try.gen {
+		c.shellMu.Unlock()
+		return false
+	}
+	r.owned = false
 	c.shellMu.Unlock()
-	slog.Error("core: node shell pod not deleted", "cluster", p.cluster, "pod", p.name, "err", cause)
-	c.record("node-shell-delete", shellRef(p), cause)
-	c.emit(event.Event{Type: leftoverEvent, Error: apierr.New(apierr.As(cause).Code,
+	slog.Error("core: node shell pod not deleted", "cluster", p.cluster, "pod", p.name, "err", try.err)
+	c.record(r.verb, shellRef(p), try.err)
+	c.emit(event.Event{Type: leftoverEvent, Error: apierr.New(apierr.As(try.err).Code,
 		"The privileged node shell pod %s/%s on cluster %q could not be deleted. Spar tries again when the cluster reconnects; until then delete it yourself.",
 		nodeShellNamespace, p.name, p.cluster)})
+	return true
 }
 
 // flushPendingShells is the cluster manager's connect hook: a cluster is
 // Ready again, by the user or by the manager's own retry.
 func (c *Core) flushPendingShells(id string, conn *cluster.Conn) {
 	c.shellMu.Lock()
-	var due []pendingShell
+	defer c.shellMu.Unlock()
 	for p := range c.pendingShells {
-		if p.cluster == id {
-			due = append(due, p)
-			delete(c.pendingShells, p)
+		if p.cluster != id {
+			continue
 		}
-	}
-	c.shellMu.Unlock()
-	for _, p := range due {
-		go func() {
-			if err := c.deleteShellPod(c.ctx, conn, p.name); err != nil {
-				c.retryShellDelete(p, conn, err)
-				return
-			}
-			c.shellDeleted("node-shell-delete", p)
-		}()
+		if r, mine := c.claimShell(p, conn, shellRemoval{}); mine {
+			go c.removeShell(c.ctx, p, r)
+		}
 	}
 }
 
-// deleteShellPod force-deletes one node shell pod; a missing one is deleted.
-func (c *Core) deleteShellPod(ctx context.Context, conn *cluster.Conn, name string) error {
+// deleteShellPod force-deletes the node shell pod uid; a missing or replaced
+// one is deleted. Without a uid, the pod under name is adopted only if it
+// carries attempt. It returns the uid and the API's error as it is.
+func (c *Core) deleteShellPod(ctx context.Context, conn *cluster.Conn, name string, uid types.UID, attempt string) (types.UID, error) {
 	ctx, cancel := context.WithTimeout(ctx, nodeShellTimeout)
 	defer cancel()
-	grace := int64(0)
-	err := conn.Kube.CoreV1().Pods(nodeShellNamespace).Delete(ctx, name, metav1.DeleteOptions{GracePeriodSeconds: &grace})
-	if err == nil || apierrors.IsNotFound(err) {
-		return nil
+	pods := conn.Kube.CoreV1().Pods(nodeShellNamespace)
+	if uid == "" {
+		pod, err := pods.Get(ctx, name, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+			return "", nil
+		case err != nil:
+			return "", err
+		case pod.Annotations[attemptAnnotation] != attempt:
+			return "", nil
+		}
+		uid = pod.UID
 	}
-	return apierr.FromK8s(err)
+	grace := int64(0)
+	err := pods.Delete(ctx, name, metav1.DeleteOptions{GracePeriodSeconds: &grace, Preconditions: &metav1.Preconditions{UID: &uid}})
+	switch {
+	case apierrors.IsNotFound(err):
+		return uid, nil
+	case apierrors.IsConflict(err):
+		// The precondition: another pod has the name now.
+		if pod, getErr := pods.Get(ctx, name, metav1.GetOptions{}); apierrors.IsNotFound(getErr) || (getErr == nil && pod.UID != uid) {
+			return uid, nil
+		}
+	}
+	return uid, err
 }
 
 func shellRef(p pendingShell) stream.ObjectRef {
@@ -278,7 +391,6 @@ func shellRef(p pendingShell) stream.ObjectRef {
 func (c *Core) shellDeleted(verb string, p pendingShell) {
 	c.shellMu.Lock()
 	delete(c.pendingShells, p)
-	delete(c.liveShells, p.name)
 	c.shellMu.Unlock()
 	c.record(verb, shellRef(p), nil)
 }
@@ -320,6 +432,9 @@ func (c *Core) cleanupNodeShells(ctx context.Context, clusterID string, conn *cl
 		LabelSelector: nodeShellLabel + "=true," + ownerLabel + "=" + owner,
 	})
 	if err != nil {
+		if ctx.Err() == nil {
+			err = c.apiError(clusterID, conn, err) // expired credentials end here
+		}
 		slog.Warn("core: look for orphaned node shells", "cluster", clusterID, "err", err)
 		return
 	}
@@ -332,19 +447,23 @@ func (c *Core) cleanupNodeShells(ctx context.Context, clusterID string, conn *cl
 			return
 		}
 		// The labels again: never delete what another install owns.
-		if p.Labels[ownerLabel] != owner || c.isLiveShell(p.Name) {
+		if p.Labels[ownerLabel] != owner {
 			continue
 		}
 		if inst := p.Labels[instanceLabel]; inst != "" && inst != own && !c.instanceGone(inst) {
 			continue
 		}
 		pending := pendingShell{clusterID, p.Name}
-		if err := c.deleteShellPod(ctx, conn, p.Name); err != nil {
-			slog.Error("core: delete orphaned node shell pod", "cluster", clusterID, "pod", p.Name, "err", err)
-			c.record("node-shell-cleanup", shellRef(pending), err)
+		c.shellMu.Lock()
+		if c.liveShells[p.Name] {
+			c.shellMu.Unlock()
 			continue
 		}
-		c.shellDeleted("node-shell-cleanup", pending)
+		r, mine := c.claimShell(pending, conn, shellRemoval{uid: p.UID, attempt: p.Annotations[attemptAnnotation], verb: "node-shell-cleanup"})
+		c.shellMu.Unlock()
+		if mine {
+			c.removeShell(ctx, pending, r)
+		}
 	}
 	c.sweepInstances()
 }

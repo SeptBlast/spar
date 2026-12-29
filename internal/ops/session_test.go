@@ -316,3 +316,26 @@ func TestInputAndSizeBeforeADebugShellStarts(t *testing.T) {
 	}
 	r.CloseAll()
 }
+
+// A resize that arrives while the buffered size is being delivered wins.
+func TestSetResizeDeliversTheNewestSizeLast(t *testing.T) {
+	r := NewRegistry(func(event.Event) {})
+	defer r.CloseAll()
+	ready := make(chan *Session, 1)
+	id := start(t, r, context.Background(), "c1", KindDebug, func(ctx context.Context, s *Session) error {
+		ready <- s
+		<-ctx.Done()
+		return nil
+	})
+	s := <-ready
+	require.NoError(t, r.Resize(id, 80, 24))
+	var got []uint16
+	s.SetResize(func(cols, _ uint16) error {
+		if cols == 80 {
+			require.NoError(t, r.Resize(id, 120, 40))
+		}
+		got = append(got, cols)
+		return nil
+	})
+	assert.Equal(t, []uint16{80, 120}, got)
+}

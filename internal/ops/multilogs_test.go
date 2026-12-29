@@ -128,6 +128,14 @@ func (r *multiRec) end(source string) {
 // follow starts a following session over objs and returns once it watches.
 func follow(t *testing.T, req MultiLogsRequest, objs ...runtime.Object) (*kubefake.Clientset, *multiRec) {
 	t.Helper()
+	return followWith(t, req, nil, objs...)
+}
+
+type openFunc = func(context.Context, LogsRequest) (io.ReadCloser, error)
+
+// followWith is follow with wrap around the recorder's opener.
+func followWith(t *testing.T, req MultiLogsRequest, wrap func(openFunc) openFunc, objs ...runtime.Object) (*kubefake.Clientset, *multiRec) {
+	t.Helper()
 	kube := kubefake.NewClientset(objs...)
 	watching := make(chan struct{}, 8)
 	kube.PrependWatchReactor("pods", func(a k8stesting.Action) (bool, watch.Interface, error) {
@@ -136,11 +144,15 @@ func follow(t *testing.T, req MultiLogsRequest, objs ...runtime.Object) (*kubefa
 		return true, w, err
 	})
 	rec := &multiRec{open: map[string]*io.PipeWriter{}, requests: map[string]LogsRequest{}}
+	open := rec.opener
+	if wrap != nil {
+		open = wrap(open)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	req.Namespace, req.Follow = "ns", true
 	go func() {
-		done <- StreamMultiLogs(ctx, kube, req, "app=web", rec.emit, MultiOptions{open: rec.opener, retryDelay: time.Millisecond, Log: LogOptions{FlushInterval: time.Millisecond}})
+		done <- StreamMultiLogs(ctx, kube, req, "app=web", rec.emit, MultiOptions{open: open, retryDelay: time.Millisecond, Log: LogOptions{FlushInterval: time.Millisecond}})
 	}()
 	t.Cleanup(func() {
 		cancel()
