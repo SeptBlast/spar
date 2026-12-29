@@ -2,6 +2,7 @@ import { ArrowRightLeft, FileText, SquareChevronRight, SquareTerminal } from 'lu
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { GuardedButton } from '@/features/actions/GuardedButton'
+import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
 import { containerColor, containerTitle } from '@/features/resources/cells/ContainerDots'
 import { isAccelerator } from '@/lib/accelerators'
 import { cn } from '@/lib/utils'
@@ -11,8 +12,9 @@ import { containerState, count, describeState, envFromSource, envReference, shel
 import { ProbeChips } from './ProbeChips'
 import { Chip, Prop, PropertiesTable } from './PropertiesTable'
 
-/** Tooltip of the disabled port Forward… button until Phase 2. */
-export const FORWARD_TOOLTIP = 'Port-forward arrives in Phase 2'
+/** Why a port's Forward… button is disabled, besides a read-only cluster. */
+export const TCP_ONLY_TOOLTIP = 'Only TCP ports can be forwarded'
+export const NO_POD_TOOLTIP = 'A template has no pod to forward to'
 
 const DOT_CLASS = {
   green: 'bg-status-ok',
@@ -55,7 +57,7 @@ const PROBES: [string, string][] = [
 /**
  * ContainerSection is one container of the Pod detail (spec §6.6): a
  * status circle (the table's colour rules), status and last status, image,
- * ports with a Forward… button (disabled until Phase 2), environment and
+ * ports with a Forward… button (TCP only; a mutate action), environment and
  * mounts (collapsed, with counts), probe chips, command, arguments,
  * requests and limits (accelerators marked), and a metrics slot. Logs and
  * Shell open this container in the dock (Shell is a mutate action).
@@ -68,6 +70,7 @@ export function ContainerSection({
   readOnly,
   onLogs,
   onShell,
+  onForward,
 }: {
   spec: Obj
   status: Obj | undefined
@@ -78,6 +81,8 @@ export function ContainerSection({
   onLogs?(container: string): void
   /** Opens a shell; `command` runs instead of the default shell. */
   onShell?(container: string, command?: string[]): void
+  /** Opens the port-forward dialog with `port` (name or number) chosen. */
+  onForward?(port: string): void
 }) {
   const name = str(spec.name)
   const cs = containerState(spec, status, init)
@@ -183,11 +188,24 @@ export function ContainerSection({
                 const port = `${num(p.containerPort, 0)}/${str(p.protocol) || 'TCP'}`
                 const host = p.hostPort ? ` (host ${num(p.hostPort, 0)})` : ''
                 const text = `${str(p.name) ? `${str(p.name)}: ` : ''}${port}${host}`
+                const refusal = !onForward
+                  ? NO_POD_TOOLTIP
+                  : (str(p.protocol) || 'TCP') !== 'TCP'
+                    ? TCP_ONLY_TOOLTIP
+                    : readOnly
+                      ? READ_ONLY_TOOLTIP
+                      : undefined
                 return (
                   <li key={text} className="flex items-center gap-2">
                     <span className="font-mono">{text}</span>
-                    <span className="inline-flex" title={FORWARD_TOOLTIP}>
-                      <Button size="xs" variant="outline" disabled aria-label={`Forward… ${text}`}>
+                    <span className="inline-flex" title={refusal}>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={!!refusal}
+                        aria-label={`Forward… ${text}`}
+                        onClick={() => onForward?.(str(p.name) || String(num(p.containerPort, 0)))}
+                      >
                         <ArrowRightLeft aria-hidden />
                         Forward…
                       </Button>

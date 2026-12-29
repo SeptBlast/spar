@@ -115,6 +115,7 @@ export function CommandPalette({
         nav: runNav,
         setTheme: (t) => useTheme.getState().setTheme(t),
         toggleDock: () => dock.getState().toggle(),
+        showForwards: () => dock.getState().showForwards(),
         toggleDebug: onToggleDebug,
         openSettings: onOpenSettings,
         zoom: (d) => useTheme.getState().zoom(d),

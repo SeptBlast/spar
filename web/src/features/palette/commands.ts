@@ -51,6 +51,7 @@ export interface CommandContext {
     nav?(a: NavAction): void
     setTheme(t: Theme): void
     toggleDock(): void
+    showForwards?(): void
     toggleDebug(): void
     openSettings?(): void
     zoom?(dir: 1 | -1 | 0): void
@@ -253,6 +254,15 @@ export function buildCommands(ctx: CommandContext): Command[] {
       run: run.toggleDebug,
     },
   )
+  if (run.showForwards) {
+    out.push({
+      id: 'view:port-forwards',
+      title: 'Port forwards',
+      group: 'View',
+      keywords: ['forward', 'tunnel', 'saved'],
+      run: run.showForwards,
+    })
+  }
   if (run.openSettings) {
     out.push({
       id: 'view:settings',

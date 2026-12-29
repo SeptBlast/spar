@@ -10,6 +10,7 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/forward"
 )
 
 const (
@@ -49,6 +50,8 @@ var ownInvalidMessages = []string{
 	"resourceVersion is required",
 	"secret values are masked; reveal the secret before editing",
 	"too many open sessions",
+	forward.TooManyForwards,
+	forward.TooManySaved,
 }
 
 // auditError is what the audit log stores for err: the code and a message

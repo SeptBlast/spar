@@ -70,12 +70,13 @@ Phases follow spec §11. ✅ = working on the branch, 🚧 = in progress, the re
 ## Architecture at a glance
 
 ```
-React UI ── transport (Wails events | WebSocket, Phase 5) ── core.API (Go, 32 methods)
+React UI ── transport (Wails events | WebSocket, Phase 5) ── core.API (Go, 52 methods)
                                                                ├─ cluster    kubeconfig, health, connect on user action only
                                                                ├─ cache      dynamic informers, ref-counted, gzip LIST sync
                                                                ├─ stream     filter → rows → 150 ms diff batches
                                                                ├─ resources  discovery, columns, accelerators, pod status
-                                                               ├─ ops        logs, exec (port-forward in Phase 2)
+                                                               ├─ ops        logs, exec
+                                                               ├─ forward    port-forwards, saved forwards
                                                                ├─ audit · config
                                                                └─ helm · metrics · ai (Phases 2–4)
 ```

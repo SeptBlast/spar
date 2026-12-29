@@ -12,6 +12,7 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/utils/clock"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/audit"
@@ -20,6 +21,7 @@ import (
 	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/config"
 	"github.com/SeptBlast/spar/internal/event"
+	"github.com/SeptBlast/spar/internal/forward"
 	"github.com/SeptBlast/spar/internal/ops"
 	"github.com/SeptBlast/spar/internal/stream"
 )
@@ -87,10 +89,15 @@ type Core struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	logsFn      logsFunc
-	execFn      execFunc
-	multiLogsFn multiLogsFunc
-	attachFn    execFunc
+	logsFn        logsFunc
+	execFn        execFunc
+	multiLogsFn   multiLogsFunc
+	attachFn      execFunc
+	forwardDialFn forwardDialFunc
+	forwards      *forward.Manager
+	savedForwards *forward.Store
+	// forwardClock times port-forward outages; tests replace it.
+	forwardClock clock.PassiveClock
 	// shellPoll and shellStartTimeout pace the wait for a debug container
 	// or node shell to run; tests shorten them.
 	shellPoll         time.Duration
@@ -163,14 +170,19 @@ func New(deps Deps) *Core {
 		pendingShells:     map[pendingShell]*shellRemoval{},
 		cleanups:          map[string]context.CancelFunc{},
 		shellRetry:        shellRetryDelays,
-
-		drainRetryDelay: drainRetryDelay,
-		confirmFn:       deps.Confirm,
+		forwardDialFn:     forward.Dial,
+		savedForwards:     forward.NewStore(deps.ConfigDir),
+		forwardClock:      clock.RealClock{},
+		drainRetryDelay:   drainRetryDelay,
+		confirmFn:         deps.Confirm,
 	}
 	if deps.ConfigError != "" {
 		c.configError.Store(&deps.ConfigError)
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
+	c.forwards = forward.NewManager(func(f forward.Forward) {
+		emit(event.Event{Type: "port-forward", Forward: f})
+	}, forward.Options{})
 	if c.sessions == nil {
 		c.sessions = ops.NewRegistry(emit)
 	}
@@ -201,6 +213,7 @@ func (c *Core) dropCluster(id string, conn *cluster.Conn) {
 	}
 	c.stopCleanup(id)
 	c.sessions.CloseCluster(id)
+	c.stopForwards(id, reason.Message)
 	c.hub.DropCluster(id, conn, reason)
 	c.cache.StopCluster(id, conn)
 	c.releaseCRDWatchesFor(id, conn)
@@ -255,8 +268,8 @@ func (c *Core) ConnectCluster(ctx context.Context, id string) (err error) {
 // DisconnectCluster ends a cluster's connection at the user's request: its
 // table and object subscriptions end with an unreachable "disconnected"
 // error, its informers and CRD watches stop at once (no grace period), its
-// metrics probe is forgotten and its log and shell sessions are closed. It
-// never dials; reconnecting is ConnectCluster.
+// metrics probe is forgotten, its log and shell sessions are closed and its
+// port-forwards stopped. It never dials; reconnecting is ConnectCluster.
 func (c *Core) DisconnectCluster(_ context.Context, id string) (err error) {
 	defer func() { c.record("disconnect", stream.ObjectRef{Cluster: id}, err) }()
 	conn, found := c.clusters.Disconnect(id)
@@ -265,6 +278,7 @@ func (c *Core) DisconnectCluster(_ context.Context, id string) (err error) {
 	}
 	c.stopCleanup(id)
 	c.sessions.CloseCluster(id)
+	c.stopForwards(id, fmt.Sprintf("cluster %q was disconnected", id))
 	if conn != nil {
 		c.hub.DropCluster(id, conn, apierr.New(apierr.Unreachable, "cluster %q was disconnected; connect to continue", id))
 		c.cache.StopCluster(id, conn)
@@ -332,13 +346,14 @@ func tagChange(prev, next config.ClusterTags) string {
 	return s
 }
 
-// closeReadOnlyShells ends the shells, debug terminals, node shells and
-// drains of id if it is now read-only, and its node shells if they are no
-// longer enabled. Log sessions only read and stay.
+// closeReadOnlyShells ends the shells, debug terminals, node shells, drains
+// and port-forwards of id if it is now read-only, and its node shells if they
+// are no longer enabled. Log sessions only read and stay.
 func (c *Core) closeReadOnlyShells(id string) {
 	switch tags := c.tags(id); {
 	case tags.ReadOnly:
 		c.sessions.CloseCluster(id, ops.KindExec, "drain", ops.KindDebug, ops.KindNodeShell)
+		c.stopForwards(id, readOnlyMessage)
 	case !tags.NodeShell:
 		c.sessions.CloseCluster(id, ops.KindNodeShell)
 	}
@@ -441,15 +456,21 @@ func (c *Core) Debug(_ context.Context) (DebugInfo, error) {
 // informer cache and the cluster manager, in that order. Idempotent.
 func (c *Core) Shutdown(timeout time.Duration) {
 	c.shutdownOnce.Do(func() {
+		// Ports are freed and stops audited before anything is waited for.
+		for _, f := range c.forwards.Close() {
+			c.auditForwardStop(f)
+		}
 		done := make(chan struct{})
 		go func() {
 			c.sessions.CloseAll()
+			// A credential plugin ignores contexts, hence the timeout.
+			c.forwards.Wait()
 			close(done)
 		}()
 		select {
 		case <-done:
 		case <-time.After(timeout):
-			slog.Error("core: sessions did not close in time", "timeout", timeout)
+			slog.Error("core: sessions and port-forwards did not end in time", "timeout", timeout)
 		}
 		c.releaseInstance()
 		c.cancel()

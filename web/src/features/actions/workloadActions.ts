@@ -1,6 +1,7 @@
 import {
   ArrowDownToLine,
   Ban,
+  Cable,
   CircleCheck,
   CirclePause,
   CirclePlay,
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react'
 import type { GVR } from '@/transport/types'
 
-/** The workload and node actions (spec §5.5). */
+/** The workload, node and port-forward actions (spec §5.5). */
 export type WorkloadAction =
   | 'scale'
   | 'restart'
@@ -27,6 +28,7 @@ export type WorkloadAction =
   | 'cordon'
   | 'uncordon'
   | 'drain'
+  | 'forward'
 
 export const WORKLOAD_ACTIONS: Record<WorkloadAction, { label: string; icon: LucideIcon; bulk?: boolean }> = {
   scale: { label: 'Scale…', icon: Scaling },
@@ -40,6 +42,7 @@ export const WORKLOAD_ACTIONS: Record<WorkloadAction, { label: string; icon: Luc
   cordon: { label: 'Cordon', icon: Ban, bulk: true },
   uncordon: { label: 'Uncordon', icon: CircleCheck, bulk: true },
   drain: { label: 'Drain…', icon: ArrowDownToLine },
+  forward: { label: 'Port forward…', icon: Cable },
 }
 
 /** Keyed "group/resource". */
@@ -50,6 +53,8 @@ const APPLICABLE: Record<string, WorkloadAction[]> = {
   'apps/replicasets': ['scale'],
   'batch/cronjobs': ['trigger', 'suspend', 'unsuspend'],
   '/nodes': ['cordon', 'uncordon', 'drain'],
+  '/pods': ['forward'],
+  '/services': ['forward'],
 }
 
 const NONE: WorkloadAction[] = []

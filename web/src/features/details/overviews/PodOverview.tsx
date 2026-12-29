@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useDockStore } from '@/app/spar'
+import { useActionRequest } from '@/features/actions/actionStore'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { podTarget } from '@/features/dock/podTarget'
@@ -82,6 +83,7 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
     readOnly,
     onLogs: (c: string) => void dock.getState().openLogs(podTarget(objRef, object, c)),
     onShell: (c: string, command?: string[]) => void dock.getState().openExec({ ...podTarget(objRef, object, c), command }),
+    onForward: (port: string) => useActionRequest.getState().open('forward', [objRef], port),
   }
 
   const now = new Date(nowMs)

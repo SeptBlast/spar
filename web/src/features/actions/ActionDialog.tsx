@@ -18,7 +18,7 @@ import { errorText, objectLabel } from './actionText'
 import { WORKLOAD_ACTIONS, type WorkloadAction } from './workloadActions'
 
 /** The actions that need no input. */
-export type SimpleAction = Exclude<WorkloadAction, 'scale' | 'undo' | 'drain'>
+export type SimpleAction = Exclude<WorkloadAction, 'scale' | 'undo' | 'drain' | 'forward'>
 
 const CALLS: Record<SimpleAction, (t: Transport, ref: ObjectRef) => Promise<unknown>> = {
   restart: (t, r) => t.call('Rollout', r, 'restart', 0),

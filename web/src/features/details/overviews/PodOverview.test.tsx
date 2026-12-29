@@ -1,11 +1,14 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { useActionRequest } from '@/features/actions/actionStore'
+import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
 import { usePanes } from '@/state/panes'
 import { clusterInfo, renderWithSpar } from '@/test/spar'
 import type { MemoryHandlers } from '@/transport/memory'
 import type { ResourceType } from '@/transport/types'
 import { ISTIO_POD_REF, istioPod, POD_NAME, POD_NS, STARTUP_CMD } from './fixtures/istioPod'
+import { TCP_ONLY_TOOLTIP } from './ContainerSection'
 import { PodOverview } from './PodOverview'
 import { overviewFor } from './registry'
 
@@ -214,17 +217,29 @@ describe('PodOverview', () => {
     expect(startup.slice(1).map((li) => li.textContent)).toEqual(['delay 0s', 'timeout 5s', 'period 10s', 'success 1', 'failure 60'])
   })
 
-  it('Forward disabled with phase tooltip', async () => {
+  it('asks to forward the port of the button pressed', async () => {
     await renderPod()
     const main = container('main')
-    expect(within(main).getByText('http: 8080/TCP')).toBeInTheDocument()
-    expect(within(main).getByText('metrics: 9090/TCP')).toBeInTheDocument()
-    const forwards = screen.getAllByRole('button', { name: /^Forward…/ })
-    expect(forwards).toHaveLength(4)
-    for (const b of forwards) {
+    expect(screen.getAllByRole('button', { name: /^Forward…/ })).toHaveLength(4)
+    await userEvent.click(within(main).getByRole('button', { name: 'Forward… metrics: 9090/TCP' }))
+    expect(useActionRequest.getState().request).toMatchObject({ action: 'forward', targets: [{ name: POD_NAME }], port: 'metrics' })
+  })
+
+  it('cannot forward on a read-only cluster', async () => {
+    await renderPod({
+      ListClusters: async () => [clusterInfo('c1', { tags: { production: false, readOnly: true } })],
+    })
+    for (const b of screen.getAllByRole('button', { name: /^Forward…/ })) {
       expect(b).toBeDisabled()
-      expect(b.closest('[title]')).toHaveAttribute('title', 'Port-forward arrives in Phase 2')
+      expect(b.parentElement).toHaveAttribute('title', READ_ONLY_TOOLTIP)
     }
+  })
+
+  it('cannot forward a UDP port', async () => {
+    await renderPod({}, { spec: { containers: [{ name: 'dns', ports: [{ containerPort: 53, protocol: 'UDP' }] }] } })
+    const button = screen.getByRole('button', { name: 'Forward… 53/UDP' })
+    expect(button).toBeDisabled()
+    expect(button.parentElement).toHaveAttribute('title', TCP_ONLY_TOOLTIP)
   })
 
   it('metrics slot shows current usage from metrics-server', async () => {

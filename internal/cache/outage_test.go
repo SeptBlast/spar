@@ -20,11 +20,11 @@ import (
 
 func TestOutageNeedsSustainedUnansweredRequests(t *testing.T) {
 	clk := testingclock.NewFakeClock(time.Unix(1000, 0))
-	o := &outage{clock: clk}
+	o := NewOutage(clk)
 	netErr := errors.New("dial tcp: connection refused")
 	observe := func(after time.Duration, err error) bool {
 		clk.Step(after)
-		return o.observe(err, false)
+		return o.Observe(err, false)
 	}
 
 	// A burst is not an outage.

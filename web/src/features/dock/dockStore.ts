@@ -17,6 +17,9 @@ const EXEC_BACKLOG = 1 << 20
 /** Sessions whose early events (before Open* resolved) are held. */
 const ORPHAN_SESSIONS = 32
 
+/** The permanent Port forwards tab: not a session, so not in `tabs`. */
+export const FORWARDS_TAB = 'port-forwards'
+
 export const DEFAULT_DOCK_HEIGHT = 224
 export const MIN_DOCK_HEIGHT = 120
 export const MAX_DOCK_HEIGHT = 2000
@@ -136,6 +139,8 @@ export interface DockState {
   openNodeShell(node: ObjectRef): Promise<string>
   /** Open a tab following a node drain session already started by Drain. */
   openDrain(node: ObjectRef, sessionId: string): string
+  /** Open the dock on the Port forwards tab. */
+  showForwards(): void
   /** Stop a running drain; the node stays cordoned. */
   cancelDrain(tabId: string): void
   /** Re-open a tab's session with the same options (Reconnect). */
@@ -381,6 +386,8 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
         return x.id
       },
 
+      showForwards: () => set({ active: FORWARDS_TAB, open: true }),
+
       cancelDrain(id) {
         const x = tab(id)
         if (x?.kind !== 'drain' || x.status !== 'live') return
@@ -509,7 +516,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
           tabs,
           open: snap.open,
           height: clampHeight(snap.height),
-          active: tabs.some((x) => x.id === snap.active) ? snap.active : (tabs[0]?.id ?? null),
+          active: snap.active === FORWARDS_TAB || tabs.some((x) => x.id === snap.active) ? snap.active : (tabs[0]?.id ?? null),
         })
       },
     }

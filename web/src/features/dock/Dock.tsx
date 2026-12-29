@@ -1,15 +1,16 @@
-import { ArrowDownToLine, Bug, FileText, Logs, ShieldAlert, SquareTerminal, X } from 'lucide-react'
+import { ArrowDownToLine, Bug, Cable, FileText, Logs, ShieldAlert, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useStore } from 'zustand'
 import { useDockStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { chordBlocked, primaryChord } from '@/features/catalog/keyboard'
+import { PortForwardsPane } from '@/features/forwards/PortForwardsPane'
 import { Splitter } from '@/features/layout/Splitter'
 import { LogsPane } from '@/features/logs/LogsPane'
 import { TerminalPane } from '@/features/terminal/TerminalPane'
 import { cn } from '@/lib/utils'
 import { DrainPane } from './DrainPane'
-import { isTerminal, MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT } from './dockStore'
+import { FORWARDS_TAB, isTerminal, MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT } from './dockStore'
 
 const ICONS = {
   logs: FileText,
@@ -42,7 +43,7 @@ export function Dock() {
       }
       if (primaryChord(e, 'KeyW') && e.target instanceof Node && root.current?.contains(e.target) && !chordBlocked(e)) {
         const s = dock.getState()
-        if (!s.active) return
+        if (!s.active || s.active === FORWARDS_TAB) return
         // A live shell or drain closes only from its close button: a stray ⌘W must not end it.
         const cur = s.tabs.find((x) => x.id === s.active)
         if (cur && cur.kind !== 'logs' && cur.kind !== 'multilogs' && cur.status === 'live') return
@@ -78,6 +79,19 @@ export function Dock() {
         className="absolute inset-x-0 -top-0.5 z-10"
       />
       <div role="tablist" aria-label="Dock tabs" className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-1">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={active === FORWARDS_TAB}
+          className={cn(
+            'flex h-7 shrink-0 items-center gap-1 rounded-t px-2 text-xs',
+            active === FORWARDS_TAB ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50',
+          )}
+          onClick={() => dock.getState().setActive(FORWARDS_TAB)}
+        >
+          <Cable aria-hidden className="size-3.5" />
+          Port forwards
+        </button>
         {tabs.map((x) => {
           const Icon = ICONS[x.kind]
           return (
@@ -112,15 +126,19 @@ export function Dock() {
           )
         })}
       </div>
-      {tabs.length === 0 ? (
-        <p className="p-3 text-xs text-muted-foreground">Open Logs or Shell on a pod to start. ⌘J hides the dock.</p>
-      ) : (
-        tabs.map((x) => (
-          <div key={x.id} role="tabpanel" hidden={x.id !== active} className="flex min-h-0 flex-1 flex-col">
-            {x.kind === 'drain' ? <DrainPane tab={x} /> : isTerminal(x.kind) ? <TerminalPane tab={x} /> : <LogsPane tab={x} />}
-          </div>
-        ))
+      {active === FORWARDS_TAB && (
+        <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
+          <PortForwardsPane />
+        </div>
       )}
+      {tabs.length === 0 && active !== FORWARDS_TAB && (
+        <p className="p-3 text-xs text-muted-foreground">Open Logs or Shell on a pod to start. ⌘J hides the dock.</p>
+      )}
+      {tabs.map((x) => (
+        <div key={x.id} role="tabpanel" hidden={x.id !== active} className="flex min-h-0 flex-1 flex-col">
+          {x.kind === 'drain' ? <DrainPane tab={x} /> : isTerminal(x.kind) ? <TerminalPane tab={x} /> : <LogsPane tab={x} />}
+        </div>
+      ))}
     </section>
   )
 }

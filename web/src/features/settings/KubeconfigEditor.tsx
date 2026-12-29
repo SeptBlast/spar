@@ -4,6 +4,7 @@ import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { useEditorTheme } from '@/features/editor/theme'
 import { Editor } from '@/lib/monaco'
+import { useSavedRevision } from '@/features/forwards/forwardStore'
 import { isCancelled, toSparError } from '@/transport/transport'
 
 const basename = (p: string) => p.split(/[\\/]/).pop() ?? p
@@ -100,8 +101,11 @@ export function KubeconfigEditor({
     setSaved(false)
     setError(null)
     try {
-      if (kind === 'rename') await t.call('RenameContext', path, context, value)
-      else if (kind === 'delete') await t.call('DeleteContext', path, context)
+      if (kind === 'rename') {
+        await t.call('RenameContext', path, context, value)
+        // Its saved forwards moved after the cluster list changed.
+        useSavedRevision.getState().bump()
+      } else if (kind === 'delete') await t.call('DeleteContext', path, context)
       else await t.call('SetContextNamespace', path, context, value)
     } catch (e) {
       // A declined confirmation changed nothing: say nothing.
