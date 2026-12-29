@@ -1,4 +1,4 @@
-import { FileText, SquareTerminal, X } from 'lucide-react'
+import { ArrowDownToLine, FileText, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useStore } from 'zustand'
 import { useDockStore } from '@/app/spar'
@@ -8,6 +8,7 @@ import { Splitter } from '@/features/layout/Splitter'
 import { LogsPane } from '@/features/logs/LogsPane'
 import { TerminalPane } from '@/features/terminal/TerminalPane'
 import { cn } from '@/lib/utils'
+import { DrainPane } from './DrainPane'
 import { MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT } from './dockStore'
 
 /**
@@ -33,9 +34,9 @@ export function Dock() {
       if (primaryChord(e, 'KeyW') && e.target instanceof Node && root.current?.contains(e.target) && !chordBlocked(e)) {
         const s = dock.getState()
         if (!s.active) return
-        // A live shell closes only from its close button: a stray ⌘W must not end a prod session.
+        // A live shell or drain closes only from its close button: a stray ⌘W must not end it.
         const cur = s.tabs.find((x) => x.id === s.active)
-        if (cur?.kind === 'exec' && cur.status === 'live') return
+        if (cur && cur.kind !== 'logs' && cur.status === 'live') return
         e.preventDefault()
         s.close(s.active)
       }
@@ -69,7 +70,7 @@ export function Dock() {
       />
       <div role="tablist" aria-label="Dock tabs" className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-1">
         {tabs.map((x) => {
-          const Icon = x.kind === 'logs' ? FileText : SquareTerminal
+          const Icon = x.kind === 'logs' ? FileText : x.kind === 'drain' ? ArrowDownToLine : SquareTerminal
           return (
             <div
               key={x.id}
@@ -83,7 +84,7 @@ export function Dock() {
                 role="tab"
                 aria-selected={x.id === active}
                 className="flex items-center gap-1 px-2"
-                title={`${x.cluster} · ${x.ref.namespace}/${x.title}`}
+                title={`${x.cluster} · ${x.ref.namespace ? `${x.ref.namespace}/` : ''}${x.title}`}
                 onClick={() => dock.getState().setActive(x.id)}
               >
                 <Icon aria-hidden className="size-3.5" />
@@ -107,7 +108,7 @@ export function Dock() {
       ) : (
         tabs.map((x) => (
           <div key={x.id} role="tabpanel" hidden={x.id !== active} className="flex min-h-0 flex-1 flex-col">
-            {x.kind === 'logs' ? <LogsPane tab={x} /> : <TerminalPane tab={x} />}
+            {x.kind === 'logs' ? <LogsPane tab={x} /> : x.kind === 'drain' ? <DrainPane tab={x} /> : <TerminalPane tab={x} />}
           </div>
         ))
       )}

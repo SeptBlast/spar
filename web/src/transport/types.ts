@@ -219,6 +219,57 @@ export interface DeleteOptions {
   confirm: string
 }
 
+/** core.ActionOptions */
+export interface ActionOptions {
+  /** Production clusters: the object's name where the guard applies. */
+  confirm: string
+}
+
+/** ops.DrainOptions */
+export interface DrainOptions {
+  ignoreDaemonSets: boolean
+  deleteEmptyDirData: boolean
+  force: boolean
+  disableEviction: boolean
+  /** -1 keeps each pod's own grace period. */
+  gracePeriodSeconds: number
+  timeoutSeconds: number
+  /** Production clusters: the node's name. */
+  confirm: string
+}
+
+/** A pod in a drain preview. */
+export interface DrainPod {
+  namespace: string
+  name: string
+  owner: string
+  reason: string
+  /** The blocking PodDisruptionBudget, if any. */
+  pdb?: string
+  /** A blocked pod the drain waits for; false makes the drain fail. */
+  retryable: boolean
+}
+
+export interface DrainPlan {
+  evict: DrainPod[] | null
+  blocked: DrainPod[] | null
+  warnings: string[] | null
+}
+
+export interface RolloutRevision {
+  revision: number
+  changeCause: string
+  image: string[] | null
+  /** RFC 3339 timestamp. */
+  createdAt: string
+  current: boolean
+}
+
+export interface DeleteResult {
+  ref: ObjectRef
+  error?: ApiError | null
+}
+
 /** core.Object */
 export interface KubeObject {
   ref: ObjectRef
@@ -342,6 +393,20 @@ export interface ApiMethods {
   Events(ref: ObjectRef): Promise<EventItem[] | null>
   Apply(ref: ObjectRef, yaml: string, resourceVersion: string): Promise<KubeObject | null>
   Delete(ref: ObjectRef, opts: DeleteOptions): Promise<void>
+  /** Deployment, StatefulSet, ReplicaSet; production scale to 0 needs confirm. */
+  Scale(ref: ObjectRef, replicas: number, opts: ActionOptions): Promise<void>
+  /** action: restart | pause | resume | undo; toRevision 0 means previous. */
+  Rollout(ref: ObjectRef, action: string, toRevision: number): Promise<void>
+  RolloutHistory(ref: ObjectRef): Promise<RolloutRevision[] | null>
+  /** Returns the created Job's name. */
+  TriggerCronJob(ref: ObjectRef): Promise<string>
+  SuspendCronJob(ref: ObjectRef, suspend: boolean): Promise<void>
+  Cordon(ref: ObjectRef, unschedulable: boolean): Promise<void>
+  DrainPreview(ref: ObjectRef, opts: DrainOptions): Promise<DrainPlan>
+  /** Returns a session id; progress arrives as session events. */
+  Drain(ref: ObjectRef, opts: DrainOptions): Promise<string>
+  /** Production clusters need confirm "delete <count>". */
+  DeleteMany(refs: ObjectRef[], opts: DeleteOptions): Promise<DeleteResult[] | null>
   OpenLogs(req: LogsRequest): Promise<string>
   OpenExec(req: ExecRequest): Promise<string>
   SessionInput(id: string, data: string): Promise<void>
@@ -385,6 +450,15 @@ export const API_METHODS = [
   'Events',
   'Apply',
   'Delete',
+  'Scale',
+  'Rollout',
+  'RolloutHistory',
+  'TriggerCronJob',
+  'SuspendCronJob',
+  'Cordon',
+  'DrainPreview',
+  'Drain',
+  'DeleteMany',
   'OpenLogs',
   'OpenExec',
   'SessionInput',

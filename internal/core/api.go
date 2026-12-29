@@ -37,6 +37,15 @@ type API interface {
 	SessionInput(ctx context.Context, id string, data string) error
 	SessionResize(ctx context.Context, id string, cols, rows uint16) error
 	CloseSession(ctx context.Context, id string) error
+	Scale(ctx context.Context, ref stream.ObjectRef, replicas int32, opts ActionOptions) error
+	Rollout(ctx context.Context, ref stream.ObjectRef, action string, toRevision int64) error
+	RolloutHistory(ctx context.Context, ref stream.ObjectRef) ([]RolloutRevision, error)
+	TriggerCronJob(ctx context.Context, ref stream.ObjectRef) (string, error)
+	SuspendCronJob(ctx context.Context, ref stream.ObjectRef, suspend bool) error
+	Cordon(ctx context.Context, ref stream.ObjectRef, unschedulable bool) error
+	DrainPreview(ctx context.Context, ref stream.ObjectRef, opts DrainOptions) (DrainPlan, error)
+	Drain(ctx context.Context, ref stream.ObjectRef, opts DrainOptions) (string, error)
+	DeleteMany(ctx context.Context, refs []stream.ObjectRef, opts DeleteOptions) ([]DeleteResult, error)
 	NodeResources(ctx context.Context, ref stream.ObjectRef) (ResourceSummary, error)
 	PodResources(ctx context.Context, ref stream.ObjectRef) (ResourceSummary, error)
 	ClusterSummary(ctx context.Context, clusterID string) (ClusterSummary, error)

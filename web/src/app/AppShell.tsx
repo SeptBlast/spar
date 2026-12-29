@@ -6,6 +6,7 @@ import { usePaneHistoryKeys } from '@/app/usePaneHistoryKeys'
 import { Workspace } from '@/app/Workspace'
 import { Button } from '@/components/ui/button'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
+import { WorkloadActionHost } from '@/features/actions/WorkloadActionHost'
 import { ClusterTree } from '@/features/catalog/ClusterTree'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { DebugPanel } from '@/features/debug/DebugPanel'
@@ -200,6 +201,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
         onCompareWith={openCompareWith}
       />
       {settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} initialFile={settingsFile} />}
+      <WorkloadActionHost />
       {comparing && (
         <CompareDialog
           paneId={comparing.paneId}

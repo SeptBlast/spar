@@ -16,7 +16,8 @@ import (
 // MaxSessions caps the live sessions of a Registry.
 const MaxSessions = 64
 
-// Session is a single long-running operation. Kind is "logs" or "exec".
+// Session is a single long-running operation. Kind is "logs", "exec" or
+// "drain".
 type Session struct {
 	ID      string
 	Kind    string

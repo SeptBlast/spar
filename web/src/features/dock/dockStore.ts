@@ -45,7 +45,7 @@ export type TabStatus = 'idle' | 'opening' | 'live' | 'ended'
 
 export interface DockTab {
   id: string
-  kind: 'logs' | 'exec'
+  kind: 'logs' | 'exec' | 'drain'
   title: string
   cluster: string
   sessionId: string | null
@@ -60,6 +60,8 @@ export interface DockTab {
   tailLines: number
   /** Logs only: only lines this recent, in seconds; 0 means any age. */
   sinceSeconds: number
+  /** Drain only: the user cancelled it. */
+  cancelled?: boolean
   /** Shell only: a custom command; absent runs the default shell. */
   command?: string[]
   status: TabStatus
@@ -91,6 +93,10 @@ export interface DockState {
   openLogs(target: OpenTarget): Promise<string>
   /** Open a shell tab (bash, falling back to sh) and its session. */
   openExec(target: OpenTarget): Promise<string>
+  /** Open a tab following a node drain session already started by Drain. */
+  openDrain(node: ObjectRef, sessionId: string): string
+  /** Stop a running drain; the node stays cordoned. */
+  cancelDrain(tabId: string): void
   /** Re-open a tab's session with the same options (Reconnect). */
   reconnect(tabId: string): Promise<void>
   /** Re-open a log tab's stream with changed options; the buffer is cleared. */
@@ -172,14 +178,15 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
     }
 
     const resetBuffers = (x: DockTab) => {
-      if (x.kind === 'logs') logBuffers.set(x.id, new RingBuffer<string>(logCapacity()))
+      if (x.kind !== 'exec') logBuffers.set(x.id, new RingBuffer<string>(logCapacity()))
       else execOut.set(x.id, { chunks: [], size: 0 })
     }
 
     /** (Re)open the session of tab `id` with its current options. */
     const start = async (id: string) => {
       const x = tab(id)
-      if (!x) return
+      // A drain is started once, from its confirmation dialog.
+      if (!x || x.kind === 'drain') return
       retire(x.sessionId)
       const epoch = x.epoch + 1
       resetBuffers(x)
@@ -223,6 +230,11 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
         retire(sessionId)
         return
       }
+      adopt(id, epoch, sessionId)
+    }
+
+    /** Bind a started session to its tab and replay what arrived early. */
+    const adopt = (id: string, epoch: number, sessionId: string) => {
       owners.set(sessionId, { tabId: id, epoch })
       patch(id, { sessionId, status: 'live' })
       const early = orphans.get(sessionId)
@@ -264,6 +276,38 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       openLogs: (target) => open('logs', target),
       openExec: (target) => open('exec', target),
       reconnect: (id) => start(id),
+
+      openDrain(node, sessionId) {
+        const id = newTabId()
+        const x: DockTab = {
+          id,
+          kind: 'drain',
+          title: `drain ${node.name}`,
+          cluster: node.cluster,
+          sessionId: null,
+          ref: node,
+          container: '',
+          containers: [],
+          previous: false,
+          timestamps: false,
+          tailLines: DEFAULT_TAIL_LINES,
+          sinceSeconds: 0,
+          status: 'opening',
+          error: null,
+          epoch: 0,
+        }
+        resetBuffers(x)
+        set((s) => ({ tabs: [...s.tabs, x], active: id, open: true }))
+        adopt(id, x.epoch, sessionId)
+        return id
+      },
+
+      cancelDrain(id) {
+        const x = tab(id)
+        if (x?.kind !== 'drain' || x.status !== 'live') return
+        retire(x.sessionId)
+        patch(id, { sessionId: null, status: 'ended', cancelled: true })
+      },
 
       async restartLogs(id, p) {
         const x = tab(id)
@@ -331,7 +375,8 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
           open: s.open,
           height: s.height,
           active: s.active,
-          tabs: s.tabs.map(({ id, kind, title, cluster, ref, container, containers, previous, timestamps, command, tailLines, sinceSeconds }) => ({
+          // A drain cannot be reopened, so its tab is not saved.
+          tabs: s.tabs.filter((x) => x.kind !== 'drain').map(({ id, kind, title, cluster, ref, container, containers, previous, timestamps, command, tailLines, sinceSeconds }) => ({
             ...(tailLines !== DEFAULT_TAIL_LINES && { tailLines }),
             ...(sinceSeconds > 0 && { sinceSeconds }),
             id,
@@ -395,7 +440,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       notify(x.id, {})
       return
     }
-    if (x.kind === 'logs' && ev.lines?.length) {
+    if (x.kind !== 'exec' && ev.lines?.length) {
       store.getState().logs(x.id).push(ev.lines)
       notify(x.id, { lines: ev.lines })
     } else if (x.kind === 'exec' && ev.data) {

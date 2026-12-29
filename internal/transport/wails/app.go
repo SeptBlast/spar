@@ -314,6 +314,57 @@ func (a *App) CloseSession(id string) error {
 	return call0(a, func(ctx context.Context, api core.API) error { return api.CloseSession(ctx, id) })
 }
 
+// Scale binds core.API.Scale.
+func (a *App) Scale(ref stream.ObjectRef, replicas int32, opts core.ActionOptions) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.Scale(ctx, ref, replicas, opts) })
+}
+
+// Rollout binds core.API.Rollout.
+func (a *App) Rollout(ref stream.ObjectRef, action string, toRevision int64) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.Rollout(ctx, ref, action, toRevision) })
+}
+
+// RolloutHistory binds core.API.RolloutHistory.
+func (a *App) RolloutHistory(ref stream.ObjectRef) ([]core.RolloutRevision, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]core.RolloutRevision, error) {
+		return api.RolloutHistory(ctx, ref)
+	})
+}
+
+// TriggerCronJob binds core.API.TriggerCronJob.
+func (a *App) TriggerCronJob(ref stream.ObjectRef) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.TriggerCronJob(ctx, ref) })
+}
+
+// SuspendCronJob binds core.API.SuspendCronJob.
+func (a *App) SuspendCronJob(ref stream.ObjectRef, suspend bool) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.SuspendCronJob(ctx, ref, suspend) })
+}
+
+// Cordon binds core.API.Cordon.
+func (a *App) Cordon(ref stream.ObjectRef, unschedulable bool) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.Cordon(ctx, ref, unschedulable) })
+}
+
+// DrainPreview binds core.API.DrainPreview.
+func (a *App) DrainPreview(ref stream.ObjectRef, opts core.DrainOptions) (core.DrainPlan, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.DrainPlan, error) {
+		return api.DrainPreview(ctx, ref, opts)
+	})
+}
+
+// Drain binds core.API.Drain.
+func (a *App) Drain(ref stream.ObjectRef, opts core.DrainOptions) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.Drain(ctx, ref, opts) })
+}
+
+// DeleteMany binds core.API.DeleteMany.
+func (a *App) DeleteMany(refs []stream.ObjectRef, opts core.DeleteOptions) ([]core.DeleteResult, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]core.DeleteResult, error) {
+		return api.DeleteMany(ctx, refs, opts)
+	})
+}
+
 // NodeResources binds core.API.NodeResources.
 func (a *App) NodeResources(ref stream.ObjectRef) (core.ResourceSummary, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.ResourceSummary, error) {

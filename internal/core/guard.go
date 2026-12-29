@@ -64,6 +64,8 @@ func auditError(err error) string {
 		switch {
 		case slices.Contains(ownInvalidMessages, ae.Message):
 			msg = ae.Message
+		case strings.HasPrefix(ae.Message, bulkConfirmPrefix), strings.HasPrefix(ae.Message, drainTimeoutPrefix):
+			msg = ae.Message
 		case strings.HasPrefix(ae.Message, "malformed YAML"):
 			msg = "malformed YAML"
 		case strings.HasPrefix(ae.Message, "invalid kubeconfig"):

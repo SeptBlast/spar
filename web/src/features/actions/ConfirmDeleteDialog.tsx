@@ -9,14 +9,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { toSparError } from '@/transport/transport'
+import { isCancelled, SparError, toSparError } from '@/transport/transport'
 import type { ObjectRef } from '@/transport/types'
 import { GuardedButton } from './GuardedButton'
+import { TypedConfirm } from './TypedConfirm'
 import type { ClusterGuards } from './useClusterGuards'
-
-/** How many Delete calls run at once, so a large batch is not rate limited. */
-export const DELETE_CONCURRENCY = 4
 
 interface ConfirmDeleteDialogProps {
   open: boolean
@@ -34,43 +31,23 @@ interface ConfirmDeleteDialogProps {
   onDeleted?(deleted: ObjectRef[]): void
 }
 
-/**
- * The phrase a production delete needs: the object's name for one object,
- * "delete <count>" for a bulk delete.
- */
-function confirmPhrase(targets: ObjectRef[]): string {
-  return targets.length === 1 ? targets[0].name : `delete ${targets.length}`
-}
+const keyOf = (r: ObjectRef) => [r.cluster, r.gvr.group, r.gvr.resource, r.namespace, r.name].join('\n')
 
-/** forEachLimited runs `fn` over `items`, `limit` at a time, settling each. */
-async function forEachLimited<T>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<unknown>,
-): Promise<PromiseSettledResult<unknown>[]> {
-  const results: PromiseSettledResult<unknown>[] = new Array(items.length)
-  let next = 0
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++
-      ;[results[i]] = await Promise.allSettled([fn(items[i])])
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return results
+interface Outcome {
+  ref: ObjectRef
+  /** Absent: deleted. */
+  error?: unknown
 }
 
 /**
- * ConfirmDeleteDialog guards Delete (spec §6.4). On a Production cluster the
- * Delete button stays disabled until the typed text equals the object's name
- * (or "delete <count>" for several objects); elsewhere it is a plain
- * confirmation. Guards apply per cluster: each production cluster has its
- * own phrase (counting its objects), and objects on read-only clusters are
- * left out with a notice; only read-only targets disable Delete. Each
- * Delete call passes `{ confirm }`: the object's name on a confirmed
- * production cluster (the backend checks it per object), else ''. At most
- * DELETE_CONCURRENCY run at once. After a partial failure the button
- * retries only the objects that failed. Mount it per use (it keeps the
+ * ConfirmDeleteDialog guards Delete and DeleteMany (spec §6.4). One object
+ * is a Delete; on a Production cluster it needs the object's name typed.
+ * Several objects are one DeleteMany per cluster; each production cluster
+ * needs "delete <count>" (counting its objects) typed, which is passed as
+ * `confirm` and checked by the backend. Objects on read-only clusters are
+ * left out with a notice; only read-only targets disable Delete. After a
+ * partial failure the button retries only the objects that failed, with the
+ * count of those. A cancellation is silent. Mount it per use (it keeps the
  * typed text and the remaining targets while mounted).
  */
 export function ConfirmDeleteDialog({
@@ -98,8 +75,12 @@ export function ConfirmDeleteDialog({
   const excluded = targets.filter((r) => guardsOf(r).readOnly)
   const pending = remaining.filter((r) => !guardsOf(r).readOnly)
   const multiCluster = new Set(targets.map((r) => r.cluster)).size > 1
-  const confirmations = [...new Set(writable.filter((r) => guardsOf(r).production).map((r) => r.cluster))].map(
-    (cluster) => ({ cluster, phrase: confirmPhrase(writable.filter((r) => r.cluster === cluster)) }),
+  const many = targets.length > 1
+  const confirmations = [...new Set(pending.filter((r) => guardsOf(r).production).map((r) => r.cluster))].map(
+    (cluster) => ({
+      cluster,
+      phrase: many ? `delete ${pending.filter((r) => r.cluster === cluster).length}` : pending[0].name,
+    }),
   )
   const confirmed = confirmations.every((c) => typed[c.cluster] === c.phrase)
 
@@ -109,29 +90,47 @@ export function ConfirmDeleteDialog({
   const describe = (r: ObjectRef) =>
     `${multiCluster ? `${nameOf(r.cluster)}: ` : ''}${r.namespace ? `${r.namespace}/` : ''}${r.name}`
 
+  /** Delete one cluster's objects, reporting each. */
+  const deleteOn = async (cluster: string, refs: ObjectRef[]): Promise<Outcome[]> => {
+    const confirm = guardsOf(refs[0]).production ? (typed[cluster] ?? '') : ''
+    try {
+      if (!many) {
+        await transport.call('Delete', refs[0], { confirm })
+        return [{ ref: refs[0] }]
+      }
+      const results = (await transport.call('DeleteMany', refs, { confirm })) ?? []
+      const byKey = new Map(results.map((x) => [keyOf(x.ref), x]))
+      return refs.map((ref) => {
+        const result = byKey.get(keyOf(ref))
+        if (!result) return { ref, error: 'no result from the backend' }
+        return result.error ? { ref, error: new SparError(result.error.code, result.error.message) } : { ref }
+      })
+    } catch (error) {
+      return refs.map((ref) => ({ ref, error }))
+    }
+  }
+
   const run = async () => {
-    const batch = pending
     setBusy(true)
     setFailures([])
-    const results = await forEachLimited(batch, DELETE_CONCURRENCY, (r) =>
-      transport.call('Delete', r, { confirm: guardsOf(r).production ? r.name : '' }),
-    )
+    const clusters = [...new Set(pending.map((r) => r.cluster))]
+    const outcomes = (
+      await Promise.all(clusters.map((c) => deleteOn(c, pending.filter((r) => r.cluster === c))))
+    ).flat()
     setBusy(false)
-    const deleted: ObjectRef[] = []
-    const failedRefs: ObjectRef[] = []
-    const failed: string[] = []
-    results.forEach((res, i) => {
-      if (res.status === 'fulfilled') deleted.push(batch[i])
-      else {
-        failedRefs.push(batch[i])
-        const where = multiCluster ? `${nameOf(batch[i].cluster)}: ` : ''
-        failed.push(`${where}${batch[i].name}: ${toSparError(res.reason).message}`)
-      }
-    })
+    const deleted = outcomes.filter((o) => !o.error).map((o) => o.ref)
+    const failed = outcomes.filter((o) => o.error)
     if (deleted.length > 0) onDeleted?.(deleted)
-    setRemaining(failedRefs)
-    if (failed.length > 0) setFailures(failed)
-    else onOpenChange(false)
+    setRemaining(failed.map((o) => o.ref))
+    setFailures(
+      failed
+        .filter((o) => !isCancelled(o.error))
+        .map((o) => {
+          const where = multiCluster ? `${nameOf(o.ref.cluster)}: ` : ''
+          return `${where}${o.ref.name}: ${toSparError(o.error).message}`
+        }),
+    )
+    if (failed.length === 0) onOpenChange(false)
   }
 
   return (
@@ -154,19 +153,13 @@ export function ConfirmDeleteDialog({
           </p>
         )}
         {confirmations.map(({ cluster, phrase }) => (
-          <label key={cluster} className="grid gap-1.5 text-sm">
-            <span>
-              {multiCluster ? `${nameOf(cluster)} is` : 'This is'} a production cluster. Type{' '}
-              <code className="rounded bg-muted px-1 font-mono">{phrase}</code> to confirm.
-            </span>
-            <Input
-              aria-label={`Type ${phrase} to confirm${multiCluster ? ` on ${nameOf(cluster)}` : ''}`}
-              autoComplete="off"
-              spellCheck={false}
-              value={typed[cluster] ?? ''}
-              onChange={(e) => setTyped((t) => ({ ...t, [cluster]: e.target.value }))}
-            />
-          </label>
+          <TypedConfirm
+            key={cluster}
+            phrase={phrase}
+            cluster={multiCluster ? nameOf(cluster) : undefined}
+            value={typed[cluster] ?? ''}
+            onChange={(v) => setTyped((t) => ({ ...t, [cluster]: v }))}
+          />
         ))}
         {failures.length > 0 && (
           <ul role="alert" className="grid gap-1 text-sm text-status-error">

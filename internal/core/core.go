@@ -81,6 +81,8 @@ type Core struct {
 
 	logsFn logsFunc
 	execFn execFunc
+	// drainRetryDelay is drainRetryDelay; tests shorten it.
+	drainRetryDelay time.Duration
 
 	// afterCRDAcquire, when set, runs in watchCRDs between Acquire and
 	// keeping the handle (tests only).
@@ -123,7 +125,8 @@ func New(deps Deps) *Core {
 		logsFn:   ops.StreamLogs,
 		execFn:   ops.Exec,
 
-		confirmFn: deps.Confirm,
+		drainRetryDelay: drainRetryDelay,
+		confirmFn:       deps.Confirm,
 	}
 	if deps.ConfigError != "" {
 		c.configError.Store(&deps.ConfigError)
@@ -265,11 +268,11 @@ func tagChange(prev, next config.ClusterTags) string {
 	return fmt.Sprintf("readOnly %t->%t, production %t->%t", prev.ReadOnly, next.ReadOnly, prev.Production, next.Production)
 }
 
-// closeReadOnlyShells ends the shells of id if it is now read-only. Log
-// sessions only read and stay.
+// closeReadOnlyShells ends the shells and drains of id if it is now
+// read-only. Log sessions only read and stay.
 func (c *Core) closeReadOnlyShells(id string) {
 	if c.tags(id).ReadOnly {
-		c.sessions.CloseCluster(id, "exec")
+		c.sessions.CloseCluster(id, "exec", "drain")
 	}
 }
 

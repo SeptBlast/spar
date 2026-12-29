@@ -14,6 +14,7 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, ArrowUp, Columns3, LoaderCircle, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { ContextMenu } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -23,7 +24,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useActionRequest } from '@/features/actions/actionStore'
 import { GuardedButton } from '@/features/actions/GuardedButton'
+import { READ_ONLY_TOOLTIP, useClusterGuards } from '@/features/actions/useClusterGuards'
+import { actionsFor, WORKLOAD_ACTIONS, type WorkloadAction } from '@/features/actions/workloadActions'
 import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
 import { filterByGpu } from '@/features/gpu/gpuFilter'
 import { GpuFilterChips } from '@/features/gpu/GpuFilterChips'
@@ -43,7 +47,7 @@ import {
   type RowState,
   type Sort,
 } from '@/state/rows'
-import type { ObjectRef, ResourceType, Row } from '@/transport/types'
+import type { GVR, ObjectRef, ResourceType, Row } from '@/transport/types'
 import { ContainerDots, containerSeverity } from './cells/ContainerDots'
 import { LinkCell } from './cells/LinkCell'
 import { rowWarning, WarningCell } from './cells/WarningCell'
@@ -436,7 +440,7 @@ export function ResourceTable({
 
   const select = (r: Row) => {
     if (!gvr) return
-    onSelect({ cluster: r.cluster, gvr, namespace: r.namespace, name: r.name })
+    onSelect(refOf(r, gvr))
   }
 
   const syncing = `Syncing ${gvr?.resource ?? 'resources'}…`
@@ -449,9 +453,11 @@ export function ResourceTable({
     if (r) selectedRows.push(r)
   }
   const selectedCount = selectedRows.length
+  const rowActions = gvr ? actionsFor(gvr) : []
+  const refOf = (r: Row, type: GVR): ObjectRef => ({ cluster: r.cluster, gvr: type, namespace: r.namespace, name: r.name })
   const deleteSelected = () => {
     if (!gvr || !onDeleteSelected || selectedRows.length === 0) return
-    onDeleteSelected(selectedRows.map((r) => ({ cluster: r.cluster, gvr, namespace: r.namespace, name: r.name })))
+    onDeleteSelected(selectedRows.map((r) => refOf(r, gvr)))
   }
 
   return (
@@ -490,6 +496,26 @@ export function ResourceTable({
             Delete selected ({selectedCount})
           </GuardedButton>
         )}
+        {selectedCount > 0 &&
+          rowActions
+            .filter((a) => WORKLOAD_ACTIONS[a].bulk)
+            .map((a) => {
+              const { label, icon: Icon } = WORKLOAD_ACTIONS[a]
+              return (
+                <GuardedButton
+                  key={a}
+                  variant="ghost"
+                  size="xs"
+                  readOnly={readOnly}
+                  onClick={() =>
+                    gvr && useActionRequest.getState().open(a, selectedRows.map((r) => refOf(r, gvr)))
+                  }
+                >
+                  <Icon aria-hidden />
+                  {label} selected ({selectedCount})
+                </GuardedButton>
+              )
+            })}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="sm" className="ml-auto h-6 gap-1 px-2 text-xs" aria-label="Columns">
@@ -585,6 +611,7 @@ export function ResourceTable({
                   selected={row.getIsSelected()}
                   current={item.index === selectedIndex}
                   onClick={select}
+                  menu={gvr && rowActions.length > 0 ? <RowMenu target={refOf(row.original, gvr)} actions={rowActions} /> : null}
                 >
                   {row.getVisibleCells().map((cell) => (
                     <td key={cell.id} data-column={cell.column.id} className="flex items-center truncate px-2">
@@ -618,11 +645,52 @@ interface BodyRowProps {
   /** The row shown in the detail panel. */
   current: boolean
   onClick(r: Row): void
+  /** The right-click menu's content, if the type has row actions. */
+  menu: ReactNode
   children: ReactNode
 }
 
-function BodyRow({ row, index, start, template, selected, current, onClick, children }: BodyRowProps) {
+/** A row's right-click menu: the type's workload and node actions. */
+function RowMenu({ target, actions }: { target: ObjectRef; actions: WorkloadAction[] }) {
   return (
+    <ContextMenu.Portal>
+      <ContextMenu.Content
+        aria-label={`${target.name} actions`}
+        className="z-50 min-w-44 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+      >
+        <RowMenuItems target={target} actions={actions} />
+      </ContextMenu.Content>
+    </ContextMenu.Portal>
+  )
+}
+
+/** Mounted only while the menu is open, so closed rows watch no guards. */
+function RowMenuItems({ target, actions }: { target: ObjectRef; actions: WorkloadAction[] }) {
+  const { readOnly } = useClusterGuards(target.cluster)
+  return (
+    <>
+      {readOnly && <ContextMenu.Label className="px-2 py-1 text-xs text-muted-foreground">{READ_ONLY_TOOLTIP}</ContextMenu.Label>}
+      {actions.map((a) => {
+        const { label, icon: Icon } = WORKLOAD_ACTIONS[a]
+        return (
+          <ContextMenu.Item
+            key={a}
+            disabled={readOnly}
+            title={readOnly ? READ_ONLY_TOOLTIP : undefined}
+            className="flex cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs outline-none select-none data-[disabled]:opacity-50 data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+            onSelect={() => useActionRequest.getState().open(a, [target])}
+          >
+            <Icon aria-hidden className="size-3.5" />
+            {label}
+          </ContextMenu.Item>
+        )
+      })}
+    </>
+  )
+}
+
+function BodyRow({ row, index, start, template, selected, current, onClick, menu, children }: BodyRowProps) {
+  const tr = (
     <tr
       data-testid="resource-row"
       data-index={index}
@@ -644,5 +712,12 @@ function BodyRow({ row, index, start, template, selected, current, onClick, chil
     >
       {children}
     </tr>
+  )
+  if (!menu) return tr
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>{tr}</ContextMenu.Trigger>
+      {menu}
+    </ContextMenu.Root>
   )
 }

@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 import { useClusterStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
+import { useActionRequest } from '@/features/actions/actionStore'
 import { GuardedButton } from '@/features/actions/GuardedButton'
+import { actionsFor, WORKLOAD_ACTIONS } from '@/features/actions/workloadActions'
 import type { ObjectRef } from '@/transport/types'
 import { kubectlGetCommand } from './podFormat'
 
@@ -43,7 +45,8 @@ interface DetailActionsProps {
 
 /**
  * DetailActions is the detail panel's header action bar (spec §6.6): Logs
- * and Shell (pods only), Edit, Delete, Copy name and Copy kubectl command.
+ * and Shell (pods only), Edit, Delete, the kind's workload and node actions,
+ * Copy name and Copy kubectl command.
  * Mutating actions honour the read-only tag; Delete's production rule is in
  * the confirmation dialog. Copies use the clipboard API and carry only the
  * name and the command, never object content.
@@ -119,6 +122,23 @@ export function DetailActions({ objRef, readOnly, deleted, onEdit, onDelete, onL
       >
         <Trash2 aria-hidden />
       </GuardedButton>
+      {actionsFor(objRef.gvr).map((a) => {
+        const { label, icon: Icon } = WORKLOAD_ACTIONS[a]
+        return (
+          <GuardedButton
+            key={a}
+            variant="ghost"
+            size="icon-xs"
+            aria-label={label}
+            title={readOnly ? undefined : label}
+            readOnly={readOnly}
+            disabled={deleted}
+            onClick={() => useActionRequest.getState().open(a, [objRef])}
+          >
+            <Icon aria-hidden />
+          </GuardedButton>
+        )
+      })}
       <span aria-hidden className="mx-1 h-4 w-px bg-border" />
       <Button
         variant="ghost"

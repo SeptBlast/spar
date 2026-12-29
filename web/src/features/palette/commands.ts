@@ -1,3 +1,4 @@
+import { actionsFor, WORKLOAD_ACTIONS, type WorkloadAction } from '@/features/actions/workloadActions'
 import { isMac } from '@/features/catalog/keyboard'
 import { THEMES, type Theme } from '@/features/theme/theme'
 import type { IntentAction } from '@/state/intents'
@@ -35,6 +36,8 @@ export interface CommandContext {
     goToType(gvr: GVR): void
     select(ref: ObjectRef): void
     action(a: IntentAction): void
+    /** Scale, rollout, CronJob and node actions on the selection. */
+    workload?(a: WorkloadAction): void
     nav?(a: NavAction): void
     setTheme(t: Theme): void
     toggleDock(): void
@@ -144,6 +147,19 @@ export function buildCommands(ctx: CommandContext): Command[] {
         shortcut: undefined,
       })
     out.push(action('delete', 'Delete…', ro))
+    const workload = run.workload
+    if (workload) {
+      for (const a of actionsFor(sel.gvr)) {
+        out.push({
+          id: `action:${a}`,
+          title: WORKLOAD_ACTIONS[a].label,
+          group: 'Actions',
+          keywords: [sel.name],
+          disabled: ro,
+          run: () => workload(a),
+        })
+      }
+    }
     if (run.compareWith) {
       out.push({
         id: 'action:compare-with',

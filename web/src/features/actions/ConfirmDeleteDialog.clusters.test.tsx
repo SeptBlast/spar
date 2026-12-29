@@ -1,9 +1,9 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderWithSpar } from '@/test/spar'
-import type { ObjectRef } from '@/transport/types'
-import { ConfirmDeleteDialog, DELETE_CONCURRENCY } from './ConfirmDeleteDialog'
+import type { DeleteOptions, ObjectRef } from '@/transport/types'
+import { ConfirmDeleteDialog } from './ConfirmDeleteDialog'
 
 const ref = (cluster: string, name: string): ObjectRef => ({
   cluster,
@@ -20,7 +20,7 @@ const guards = {
 }
 
 describe('ConfirmDeleteDialog across clusters', () => {
-  it('asks each production cluster its own confirmation and leaves read-only ones out', async () => {
+  it('sends one DeleteMany per cluster, each production one with its own count, and leaves read-only ones out', async () => {
     const { t } = await renderWithSpar(
       <ConfirmDeleteDialog
         open
@@ -30,56 +30,43 @@ describe('ConfirmDeleteDialog across clusters', () => {
         clusterGuards={guards}
         onOpenChange={() => {}}
       />,
-      { Delete: async () => {} },
+      { DeleteMany: async (refs) => refs.map((r) => ({ ref: r })) },
     )
     expect(screen.getByRole('note')).toHaveTextContent('audit: shop/e')
     const del = screen.getByRole('button', { name: 'Delete 4 objects' })
-    await userEvent.type(screen.getByRole('textbox', { name: 'Type b to confirm on eu' }), 'b')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Type delete 1 to confirm on eu' }), 'delete 1')
     expect(del).toBeDisabled()
     await userEvent.type(screen.getByRole('textbox', { name: 'Type delete 2 to confirm on us' }), 'delete 2')
     await userEvent.click(del)
-    const calls = () => t.calls.filter((c) => c[0] === 'Delete')
-    await waitFor(() => expect(calls()).toHaveLength(4))
-    expect(calls().map((c) => [(c[1] as ObjectRef).name, (c[2] as { confirm: string }).confirm])).toEqual([
-      ['a', ''],
-      ['b', 'b'],
-      ['c', 'c'],
-      ['d', 'd'],
+    const calls = () => t.calls.filter((c) => c[0] === 'DeleteMany')
+    await waitFor(() => expect(calls()).toHaveLength(3))
+    expect(calls().map((c) => [(c[1] as ObjectRef[]).map((r) => r.name), (c[2] as DeleteOptions).confirm])).toEqual([
+      [['a'], ''],
+      [['b'], 'delete 1'],
+      [['c', 'd'], 'delete 2'],
     ])
   })
 
-  it('runs a bounded number of deletes at once and reports each failure', async () => {
-    const pending: { name: string; done(ok: boolean): void }[] = []
-    let started = 0
+  it('reports one cluster failing as a whole without hiding the others', async () => {
+    const onDeleted = vi.fn()
     await renderWithSpar(
       <ConfirmDeleteDialog
         open
-        targets={Array.from({ length: 10 }, (_, i) => ref('dev', `p${i}`))}
+        targets={[ref('dev', 'a'), ref('qa', 'b')]}
         production={false}
         readOnly={false}
         onOpenChange={() => {}}
+        onDeleted={onDeleted}
       />,
       {
-        Delete: (r) => {
-          started++
-          return new Promise<void>((resolve, reject) => {
-            pending.push({
-              name: r.name,
-              done: (ok) => (ok ? resolve() : reject(JSON.stringify({ code: 'forbidden', message: 'denied' }))),
-            })
-          })
+        DeleteMany: async (refs) => {
+          if (refs[0].cluster === 'qa') throw JSON.stringify({ code: 'unreachable', message: 'timeout' })
+          return refs.map((r) => ({ ref: r }))
         },
       },
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Delete 10 objects' }))
-    expect(started).toBe(DELETE_CONCURRENCY)
-    while (pending.length > 0) {
-      const next = pending.shift()!
-      await act(async () => next.done(next.name !== 'p7'))
-      expect(pending.length).toBeLessThanOrEqual(DELETE_CONCURRENCY)
-    }
-    expect(started).toBe(10)
-    expect(screen.getByRole('alert')).toHaveTextContent('p7: denied')
-    expect(screen.getByRole('button', { name: 'Retry 1 failed' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete 2 objects' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('qa: b: timeout')
+    expect(onDeleted).toHaveBeenCalledWith([ref('dev', 'a')])
   })
 })

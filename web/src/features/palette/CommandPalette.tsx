@@ -10,6 +10,7 @@ import {
   CommandList,
   CommandShortcut,
 } from '@/components/ui/command'
+import { useActionRequest } from '@/features/actions/actionStore'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { runNav } from '@/features/keyboard/keyActions'
@@ -81,6 +82,9 @@ export function CommandPalette({
         action: (a) => {
           setDetailOpen(true)
           useIntents.getState().send(paneId, a)
+        },
+        workload: (a) => {
+          if (selection) useActionRequest.getState().open(a, [selection])
         },
         nav: runNav,
         setTheme: (t) => useTheme.getState().setTheme(t),

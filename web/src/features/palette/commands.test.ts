@@ -86,4 +86,21 @@ describe('buildCommands', () => {
     expect(byId(buildCommands(ctx()), 'action:reveal')).toBeUndefined()
     expect(buildCommands(ctx({ selection: null })).some((x) => x.id.startsWith('action:'))).toBe(false)
   })
+
+  it('offers the workload actions of the selection, disabled on read-only', () => {
+    const node: ObjectRef = { cluster: 'c1', gvr: { group: '', version: 'v1', resource: 'nodes' }, namespace: '', name: 'n1' }
+    const c = ctx({ selection: node })
+    const workload = vi.fn()
+    c.run.workload = workload
+    const cmds = buildCommands(c)
+    expect(byId(cmds, 'action:drain')).toMatchObject({ title: 'Drain…', group: 'Actions', keywords: ['n1'] })
+    expect(byId(cmds, 'action:scale')).toBeUndefined()
+    byId(cmds, 'action:drain')!.run()
+    expect(workload).toHaveBeenCalledWith('drain')
+
+    const ro = buildCommands({ ...c, readOnly: true })
+    for (const id of ['action:cordon', 'action:uncordon', 'action:drain']) {
+      expect(byId(ro, id)?.disabled).toBe('Cluster is read-only')
+    }
+  })
 })

@@ -170,7 +170,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set); PLANNED (helm, metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 32 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 41 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -206,6 +206,15 @@ flowchart TB
 | 30 | `RenameContext` | `(path, old, new) → error` | no | Renames a context; tags and hotbar slot follow; audited | T33 |
 | 31 | `DeleteContext` | `(path, name) → error` | no | Removes a context (cluster and user entries stay); audited | T33 |
 | 32 | `SetContextNamespace` | `(path, name, namespace) → error` | no | Sets or clears a context's default namespace; audited | T33 |
+| 33 | `Scale` | `(ObjectRef, replicas, ActionOptions) → error` | only if connected | Scale subresource; `readOnly` → forbidden; production scale to 0 needs `Confirm == name`; audited | C1 |
+| 34 | `Rollout` | `(ObjectRef, action, toRevision) → error` | only if connected | `restart` (template annotation), `pause`/`resume` (Deployment), `undo` (ReplicaSet or ControllerRevision, 0 = previous); `readOnly` → forbidden; audited | C1 |
+| 35 | `RolloutHistory` | `(ObjectRef) → []RolloutRevision` | only if connected | Revisions with change cause, images, age and the current one; read-only allowed | C1 |
+| 36 | `TriggerCronJob` | `(ObjectRef) → jobName` | only if connected | Job from the template, owned by the CronJob, annotated `cronjob.kubernetes.io/instantiate=manual`; audited | C1 |
+| 37 | `SuspendCronJob` | `(ObjectRef, suspend) → error` | only if connected | Patches `spec.suspend`; audited | C1 |
+| 38 | `Cordon` | `(ObjectRef, unschedulable) → error` | only if connected | Patches `spec.unschedulable`; audited | C1 |
+| 39 | `DrainPreview` | `(ObjectRef, DrainOptions) → DrainPlan` | only if connected | Pods to evict and blockers with reasons and PDB names (`k8s.io/kubectl/pkg/drain`); read-only allowed | C1 |
+| 40 | `Drain` | `(ObjectRef, DrainOptions) → sessionID` | only if connected | Cordons, then evicts in a `drain` session with progress lines; production needs `Confirm == node name`; cancel leaves the node cordoned; read-only cancels a running drain; audited | C1 |
+| 41 | `DeleteMany` | `([]ObjectRef, DeleteOptions) → []DeleteResult` | only if connected | Per-item results, 4 at a time; production needs `delete <count>` per cluster; read-only items refused; one audit entry per item | C1 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -911,8 +920,8 @@ For `Apply`, `Delete` and `OpenExec` the code checks the `readOnly` tag and vali
 | Control | Where enforced | Status |
 |---|---|---|
 | No cluster contact or plugin run without a user action | `core.conn`, `cluster.autoRetryLocked`, UI `isUsable` | BUILT (ADR 0008; one plugin run per 401 is a residual, §5.3) |
-| `readOnly` refuses Apply, Delete and Exec | `core` (not just the UI) | BUILT |
-| `production` type-the-name confirmation for Delete | `core` + `ConfirmDeleteDialog` | BUILT (drain and Helm uninstall/rollback follow in Phase 2) |
+| `readOnly` refuses Apply, Delete, Exec and every C1 action (scale, rollout, CronJob, cordon, drain, bulk delete) | `core` (not just the UI) | BUILT |
+| `production` type-the-name confirmation for Delete, scale to 0, drain and bulk delete (`delete <count>`) | `core` + `ConfirmDeleteDialog`, `TypedConfirm` | BUILT (Helm uninstall/rollback follow in C4) |
 | Native confirmation for guarded actions | `core/guard.go`, `transport/wails` | BUILT (§11.1) |
 | Production ring, read-only lock, disabled actions | `ClusterAvatar`, `GuardedButton`, `useClusterGuards` | BUILT |
 | Audit entry for every mutation and exec, including refusals | `core.record` → `audit.FileLogger` | BUILT |
@@ -1113,7 +1122,8 @@ All Phase 1 tasks are merged. Still open before v1: the final whole-codebase rev
 | Split panes, compare, cross-cluster diff | `web/src/features/compare`, `state/`, `app/` | 1 (T26) | BUILT |
 | kind e2e, Playwright, CI | `test/e2e`, `web/e2e`, `.github/workflows` | 1 (T23) | BUILT |
 | Security hardening, signed releases | `internal/*`, `web/`, `.github/workflows/release.yml` | Phase 0 | BUILT |
-| Helm, port-forward, actions, drain, node shell, cloud discovery, GitOps, Security Center | `internal/helm`, `internal/ops`, … | 2 | PLANNED |
+| Workload and node actions, drain with preview, backend bulk delete | `internal/core/actions.go`, `rollout.go`, `drain.go`; `web/src/features/actions` | 2 (C1) | BUILT |
+| Helm, port-forward, multi-pod logs, debug containers, node shell, cloud discovery, GitOps, Security Center | `internal/helm`, `internal/ops`, … | 2 (C2-C8) | PLANNED |
 | Prometheus/Mimir, DCGM, charts, Cost | `internal/metrics` | 3 | PLANNED |
 | AI providers, context builder, redaction | `internal/ai` | 4 | PLANNED |
 | WS transport, OIDC, impersonation, Vault | `internal/transport/ws`, `cmd/spar-server` | 5 | PLANNED |

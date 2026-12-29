@@ -47,7 +47,7 @@ async function render(connected: string[]) {
     },
     PodMetrics: async (cluster) => ({ 'shop/web': { cpu: cluster === 'c1' ? '11m' : '22m', memory: '1Mi' } }),
     ListResourceTypes: async () => [{ gvr: PODS, kind: 'Pod', namespaced: true, verbs: [], category: 'Workloads', columns: [] }],
-    Delete: async () => {},
+    DeleteMany: async (refs) => refs.map((ref) => ({ ref })),
   })
   t = r.t
   const compare = () =>
@@ -90,10 +90,10 @@ describe('merged compare', () => {
     await userEvent.click(screen.getByRole('button', { name: /Delete selected/ }))
     const del = screen.getByRole('button', { name: 'Delete 2 objects' })
     expect(del).toBeDisabled()
-    await userEvent.type(screen.getByRole('textbox', { name: 'Type web to confirm on prod' }), 'web')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Type delete 1 to confirm on prod' }), 'delete 1')
     await userEvent.click(del)
-    await waitFor(() => expect(t.calls.filter((c) => c[0] === 'Delete')).toHaveLength(2))
-    expect(t.calls.filter((c) => c[0] === 'Delete').map((c) => c[2])).toEqual([{ confirm: '' }, { confirm: 'web' }])
+    await waitFor(() => expect(t.calls.filter((c) => c[0] === 'DeleteMany')).toHaveLength(2))
+    expect(t.calls.filter((c) => c[0] === 'DeleteMany').map((c) => c[2])).toEqual([{ confirm: '' }, { confirm: 'delete 1' }])
   })
 })
 

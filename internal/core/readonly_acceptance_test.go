@@ -15,6 +15,7 @@ import (
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/ops"
+	"github.com/SeptBlast/spar/internal/resources"
 	"github.com/SeptBlast/spar/internal/stream"
 )
 
@@ -30,12 +31,21 @@ var nonMutatingAPI = []string{
 	"NodeResources", "PodResources", "ClusterSummary", "PodMetrics", "Debug",
 	"GetSettings", "SaveSettings", "ListKubeconfigFiles", "ReadKubeconfig",
 	"WriteKubeconfig", "RenameContext", "DeleteContext", "SetContextNamespace",
+	"RolloutHistory", "DrainPreview",
 }
 
 // Spec §11.1 criterion 6: a read-only cluster refuses every mutation, nothing
 // reaches the API server, and the refused attempt is audited.
 func TestReadOnlyClusterRefusesEveryMutation(t *testing.T) {
 	ref := stream.ObjectRef{Cluster: "ro", GVR: cmGVR, Namespace: "default", Name: "cm1"}
+	at := func(group, resource string) stream.ObjectRef {
+		return stream.ObjectRef{
+			Cluster: "ro", GVR: resources.GVR{Group: group, Version: "v1", Resource: resource},
+			Namespace: "default", Name: "x",
+		}
+	}
+	deploy, cron, node := at("apps", "deployments"), at("batch", "cronjobs"), at("", "nodes")
+	node.Namespace = ""
 	mutating := map[string]struct {
 		verb string
 		call func(context.Context, API) error
@@ -46,6 +56,33 @@ func TestReadOnlyClusterRefusesEveryMutation(t *testing.T) {
 		}},
 		"Delete": {verb: "delete", call: func(ctx context.Context, api API) error {
 			return api.Delete(ctx, ref, DeleteOptions{Confirm: ref.Name})
+		}},
+		"DeleteMany": {verb: "delete", call: func(ctx context.Context, api API) error {
+			res, err := api.DeleteMany(ctx, []stream.ObjectRef{ref}, DeleteOptions{Confirm: "delete 1"})
+			if err != nil || len(res) != 1 || res[0].Error == nil {
+				return err
+			}
+			return res[0].Error
+		}},
+		"Scale": {verb: "scale", call: func(ctx context.Context, api API) error {
+			return api.Scale(ctx, deploy, 0, ActionOptions{Confirm: deploy.Name})
+		}},
+		"Rollout": {verb: "rollout", call: func(ctx context.Context, api API) error {
+			return api.Rollout(ctx, deploy, "restart", 0)
+		}},
+		"TriggerCronJob": {verb: "trigger-cronjob", call: func(ctx context.Context, api API) error {
+			_, err := api.TriggerCronJob(ctx, cron)
+			return err
+		}},
+		"SuspendCronJob": {verb: "suspend-cronjob", call: func(ctx context.Context, api API) error {
+			return api.SuspendCronJob(ctx, cron, true)
+		}},
+		"Cordon": {verb: "cordon", call: func(ctx context.Context, api API) error {
+			return api.Cordon(ctx, node, true)
+		}},
+		"Drain": {verb: "drain", call: func(ctx context.Context, api API) error {
+			_, err := api.Drain(ctx, node, DrainOptions{Confirm: node.Name})
+			return err
 		}},
 		"OpenExec": {verb: "exec", call: func(ctx context.Context, api API) error {
 			_, err := api.OpenExec(ctx, ops.ExecRequest{Cluster: "ro", Namespace: "default", Pod: "p1", Command: []string{"sh"}})

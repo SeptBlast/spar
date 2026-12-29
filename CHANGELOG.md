@@ -5,6 +5,8 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 ## Unreleased
 
 ### Added
+- Workload and node actions: scale, rollout restart/pause/resume/undo with a revision picker, CronJob trigger and suspend, cordon/uncordon, and drain with a preview of evictions and PodDisruptionBudget blockers. They are guarded, audited, and available from the detail panel, the row menu and ⌘K.
+- Bulk delete is confirmed in the backend: on production clusters you type `delete <count>`, and failures are reported per object.
 - Apache License 2.0, `NOTICE`, `SECURITY.md`, and third-party licence notices bundled in the app.
 - Signed and notarized macOS releases (universal DMG) and a Homebrew cask.
 - The version is shown in About Spar and the Debug panel, and recorded in each audit entry.

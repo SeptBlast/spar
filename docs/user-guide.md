@@ -104,6 +104,32 @@ Open the **YAML** tab, edit, and press **Save**. Spar replaces the object using 
 
 Secrets load with values shown as `***` and cannot be edited until you press **Reveal** and confirm. Revealing is written to the audit log.
 
+## Workload and node actions
+
+Actions are in the detail panel's action bar, the row menu (right-click) and ⌘K. They appear only for the kinds they apply to, and they are disabled on read-only clusters. Every action is written to the audit log with its parameters.
+
+| Kind | Actions |
+|---|---|
+| Deployment | Scale, Restart, Pause, Resume, Undo |
+| StatefulSet | Scale, Restart, Undo |
+| DaemonSet | Restart, Undo |
+| ReplicaSet | Scale |
+| CronJob | Trigger now (creates a Job named `<cronjob>-manual-<suffix>`), Suspend, Resume |
+| Node | Cordon, Uncordon, Drain |
+
+- **Scale** starts from the current replica count. Scaling to 0 on a production cluster asks you to type the object's name.
+- **Undo** lists the rollout history (revision, change cause, images, age) and defaults to the previous revision.
+- **Drain** first shows a preview: the pods that will be evicted and the pods that block the drain, with the reason (a PodDisruptionBudget, a pod with no controller, local storage, a DaemonSet pod). The preview updates as you change the options:
+  - ignore DaemonSets (on by default);
+  - delete emptyDir data;
+  - force;
+  - disable eviction;
+  - grace period;
+  - timeout (5 minutes by default).
+
+  On a production cluster you type the node's name. The node is cordoned first. Progress shows in a dock tab, where **Cancel** stops the drain and leaves the node cordoned. Pods held by a PodDisruptionBudget are retried until the timeout.
+- Several rows selected: **Delete**, **Restart**, **Suspend**/**Resume** and **Cordon**/**Uncordon** apply to all of them. Deleting on a production cluster asks you to type `delete <count>` for that cluster. Failures are listed per object.
+
 ## Logs
 
 Press **L** on a pod, or use **Logs** in the detail panel. Logs open as a tab in the dock at the bottom (⌘J shows and hides the dock).

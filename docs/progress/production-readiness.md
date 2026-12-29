@@ -63,6 +63,8 @@ Known limits: closing the window with unsaved YAML edits does not ask; the Resta
 
 ## Phase C: product scope (spec phases 2-6)
 
+Phase 2 (Ops) is planned task by task in `docs/superpowers/plans/2026-12-28-phase-2-ops.md` (tasks C1-C8).
+
 - **Phase 2, Ops:** multi-pod logs, port-forward (127.0.0.1, auto-reconnect), scale/rollout/CronJob actions, cordon and drain with PDB preview, node shell, debug containers, Helm, cloud account discovery, Argo CD and Flux views, Security Center, backend bulk-delete confirmation.
 - **Phase 3, Metrics:** Prometheus and Mimir (tenant header), DCGM GPU metrics, uPlot charts, Cost view.
 - **Phase 4, AI:** provider interface (Claude, OpenAI-compatible, Ollama) with keychain keys, redaction with golden tests, per-cluster `aiPolicy`, send preview, AI audit entries.
