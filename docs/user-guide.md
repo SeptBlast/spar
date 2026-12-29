@@ -345,7 +345,7 @@ If the file cannot be parsed, see [Troubleshooting](troubleshooting.md#configyam
 
 For maintainers:
 
-- Install, release: `packaging/homebrew/spar.rb.tmpl`, `scripts/release/`, `.github/workflows/release.yml`
+- Install, release: `packaging/homebrew/spar.rb.tmpl`, `scripts/release/`, `.github/workflows/ci.yml` (release stage)
 - Kubeconfig loading, watch, edits: `internal/cluster/kubeconfig.go`, `watch.go`, `kubeconfig_edit.go`
 - Connect rules and states: `internal/cluster/manager.go`, `health.go`, `docs/adr/0008-no-implicit-cluster-contact.md`
 - Login shell environment: `internal/shellenv/shellenv.go`

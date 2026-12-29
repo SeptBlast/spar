@@ -184,7 +184,7 @@ finish() {
 # Replace the example below. Set TOTAL_STAGES to match the stages you write.
 # ──────────────────────────────────────────────────────────────────────────
 
-# Sets the GitHub Actions secrets .github/workflows/release.yml needs to sign,
+# Sets the GitHub Actions secrets the release stage of .github/workflows/ci.yml needs to sign,
 # notarize and publish Spar. Run from anywhere inside the spar checkout:
 #   scripts/release/setup-secrets.sh
 # Nothing is written to disk; values go straight to `gh secret set`.
@@ -267,7 +267,8 @@ gh secret list 2>/dev/null | awk '{print "    " $1}' || warn "gh secret list fai
 say ""
 say "To release: merge to main, then"
 note "  git tag v0.1.0 && git push origin v0.1.0"
-say "and watch the 'Release' workflow. A manual 'Release' run builds an unsigned dry-run DMG."
+say "and watch the 'CI' workflow; its release stage runs once the checks pass."
+say "A manual 'CI' run with release_version set builds an unsigned dry-run DMG."
 pause "Press Enter to finish"
 
 finish
