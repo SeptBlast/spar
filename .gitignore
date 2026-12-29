@@ -3,6 +3,7 @@ bin/
 build/bin/
 *.test
 coverage.out
+envtest.out
 web/coverage/
 
 # Frontend
