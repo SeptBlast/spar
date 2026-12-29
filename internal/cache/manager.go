@@ -305,9 +305,9 @@ func newEntry(conn *cluster.Conn, k Key, ssar time.Duration, watchList bool, clk
 	}
 	// Network failures are seen here, not in the watch error handler: the
 	// reflector retries a refused WATCH without ever calling it.
-	streak := &outage{clock: clk}
+	streak := NewOutage(clk)
 	observe := func(ctx context.Context, err error) {
-		if ctx.Err() == nil && streak.observe(err, conn.ExecAuth) {
+		if ctx.Err() == nil && streak.Observe(err, conn.ExecAuth) {
 			on.down(err)
 		}
 	}

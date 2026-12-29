@@ -419,7 +419,18 @@ func (c *Core) RenameContext(_ context.Context, path, oldName, newName string) e
 		if err := c.clusters.Config().Writable(); err != nil {
 			return err
 		}
-		return c.clusters.RenameContext(path, oldName, newName)
+		if err := c.clusters.RenameContext(path, oldName, newName); err != nil {
+			return err
+		}
+		// Saved forwards are bound by context name, like the tags.
+		newName := strings.TrimSpace(newName)
+		if newName == oldName {
+			return nil
+		}
+		if err := c.savedForwards.Rename(func(file string) bool { return sameFile(file, path) }, oldName, newName); err != nil {
+			return apierr.New(apierr.Internal, "context renamed, but its saved forwards were not: %v", err)
+		}
+		return nil
 	})
 }
 

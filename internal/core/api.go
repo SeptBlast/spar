@@ -11,6 +11,7 @@ import (
 	"github.com/SeptBlast/spar/internal/cache"
 	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/config"
+	"github.com/SeptBlast/spar/internal/forward"
 	"github.com/SeptBlast/spar/internal/ops"
 	"github.com/SeptBlast/spar/internal/resources"
 	"github.com/SeptBlast/spar/internal/stream"
@@ -63,6 +64,13 @@ type API interface {
 	OpenDebug(ctx context.Context, req ops.DebugRequest) (string, error)
 	OpenNodeShell(ctx context.Context, ref stream.ObjectRef) (string, error)
 	FrontendReady(ctx context.Context) error
+	StartPortForward(ctx context.Context, req forward.Request) (forward.Forward, error)
+	StopPortForward(ctx context.Context, id string) error
+	ListPortForwards(ctx context.Context) ([]forward.Forward, error)
+	ListSavedForwards(ctx context.Context) ([]forward.Saved, error)
+	SaveForward(ctx context.Context, req forward.Request) (forward.Saved, error)
+	DeleteSavedForward(ctx context.Context, id string) error
+	StartSavedForward(ctx context.Context, id string) (forward.Forward, error)
 }
 
 // GetOptions tunes Get. RevealSecret returns Secret values unmasked.

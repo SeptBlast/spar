@@ -14,6 +14,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/forward"
 	"github.com/SeptBlast/spar/internal/ops"
 	"github.com/SeptBlast/spar/internal/resources"
 	"github.com/SeptBlast/spar/internal/stream"
@@ -21,8 +22,9 @@ import (
 
 // nonMutatingAPI lists the API methods that never change cluster state: reads,
 // subscriptions, local settings and kubeconfig edits, and operations on
-// already open sessions (a read-only cluster has no shell session: OpenExec
-// refuses it and tagging a cluster read-only closes its shells).
+// already open sessions (a read-only cluster has no shell session or
+// port-forward: opening one is refused and tagging a cluster read-only closes
+// them), and removing a saved forward.
 var nonMutatingAPI = []string{
 	"ListClusters", "ConnectCluster", "DisconnectCluster", "SetClusterTags",
 	"GetHotbar", "SetHotbar", "ListResourceTypes",
@@ -32,6 +34,7 @@ var nonMutatingAPI = []string{
 	"GetSettings", "SaveSettings", "ListKubeconfigFiles", "ReadKubeconfig",
 	"WriteKubeconfig", "RenameContext", "DeleteContext", "SetContextNamespace",
 	"RolloutHistory", "DrainPreview",
+	"StopPortForward", "ListPortForwards", "ListSavedForwards", "DeleteSavedForward",
 }
 
 // Spec §11.1 criterion 6: a read-only cluster refuses every mutation, nothing
@@ -95,6 +98,33 @@ func TestReadOnlyClusterRefusesEveryMutation(t *testing.T) {
 		"OpenExec": {verb: "exec", call: func(ctx context.Context, api API) error {
 			_, err := api.OpenExec(ctx, ops.ExecRequest{Cluster: "ro", Namespace: "default", Pod: "p1", Command: []string{"sh"}})
 			return err
+		}},
+		"StartPortForward": {verb: "port-forward-start", call: func(ctx context.Context, api API) error {
+			_, err := api.StartPortForward(ctx, forwardReq("ro"))
+			return err
+		}},
+		"SaveForward": {verb: "port-forward-save", call: func(ctx context.Context, api API) error {
+			_, err := api.SaveForward(ctx, forwardReq("ro"))
+			return err
+		}},
+		// Saved while the cluster was writable, started after it was tagged.
+		"StartSavedForward": {verb: "port-forward-start", call: func(ctx context.Context, api API) error {
+			c, ok := api.(*Core)
+			if !ok {
+				return nil
+			}
+			for _, info := range c.clusters.List() {
+				if info.ID != "ro" {
+					continue
+				}
+				e, err := c.savedForwards.Add(forward.Entry{File: info.File, Context: info.Name, Namespace: "default", Kind: forward.KindPod, Name: "p1", Port: "80"})
+				if err != nil {
+					return nil //nolint:nilerr // the caller requires an error
+				}
+				_, err = api.StartSavedForward(ctx, e.ID)
+				return err
+			}
+			return nil
 		}},
 	}
 

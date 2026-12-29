@@ -8,27 +8,9 @@ import { GuardedButton } from '@/features/actions/GuardedButton'
 import { NODE_SHELL_DISABLED, useNodeShellEnabled } from '@/features/actions/useClusterGuards'
 import { actionsFor, WORKLOAD_ACTIONS } from '@/features/actions/workloadActions'
 import { hasMultiLogs, isNodes, MULTI_LOGS_LABEL, workloadSource } from '@/features/shells/kinds'
+import { writeClipboard } from '@/lib/clipboard'
 import type { ObjectRef } from '@/transport/types'
 import { kubectlGetCommand } from './podFormat'
-
-interface WailsClipboard {
-  runtime?: { ClipboardSetText?(text: string): Promise<boolean> }
-}
-
-/**
- * writeClipboard copies text with the clipboard API, or with the Wails
- * runtime when the webview has no clipboard API. It rejects (or throws)
- * when neither is available or the copy is refused.
- */
-function writeClipboard(text: string): Promise<unknown> {
-  const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
-  if (clip?.writeText) return clip.writeText(text)
-  const runtime = (globalThis as unknown as WailsClipboard).runtime
-  if (runtime?.ClipboardSetText) {
-    return runtime.ClipboardSetText(text).then((ok) => (ok === false ? Promise.reject(new Error('clipboard refused')) : ok))
-  }
-  return Promise.reject(new Error('no clipboard'))
-}
 
 interface DetailActionsProps {
   objRef: ObjectRef
@@ -69,14 +51,7 @@ export function DetailActions({ objRef, readOnly, deleted, onEdit, onDelete, onL
   }, [copied])
 
   const copy = (text: string, what: string) => {
-    let done: Promise<unknown>
-    try {
-      done = writeClipboard(text)
-    } catch (e) {
-      // Some WebKit builds throw synchronously instead of rejecting.
-      done = Promise.reject(e)
-    }
-    done.then(
+    writeClipboard(text).then(
       () => setCopied(`Copied ${what}`),
       () => setCopied('Copy failed'),
     )

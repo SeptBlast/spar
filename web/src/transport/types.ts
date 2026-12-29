@@ -239,6 +239,46 @@ export interface DebugRequest {
   command: string[]
 }
 
+/** What a port-forward points at. */
+export interface PortForwardTarget {
+  cluster: string
+  namespace: string
+  kind: 'Pod' | 'Service' | 'Deployment' | 'StatefulSet'
+  name: string
+  /** Number or name: a Service port for a Service, else a container port. */
+  port: string
+}
+
+/** forward.Request */
+export interface PortForwardRequest extends PortForwardTarget {
+  /** Port on 127.0.0.1; 0 picks a free one. */
+  localPort: number
+}
+
+export type PortForwardState = 'starting' | 'active' | 'reconnecting' | 'error' | 'stopped'
+
+/** forward.Forward */
+export interface PortForward extends PortForwardRequest {
+  id: string
+  /** Always on 127.0.0.1. */
+  address: string
+  pod: string
+  podPort: number
+  state: PortForwardState
+  reason?: string
+  savedId?: string
+}
+
+/** forward.Saved: bound to a kubeconfig file and context name. */
+export interface SavedForward extends Omit<PortForwardTarget, 'cluster'> {
+  id: string
+  file: string
+  context: string
+  localPort: number
+  /** The context's current cluster ID; empty while it is not loaded. */
+  cluster: string
+}
+
 /** core.GetOptions */
 export interface GetOptions {
   revealSecret: boolean
@@ -471,6 +511,15 @@ export interface ApiMethods {
   OpenNodeShell(ref: ObjectRef): Promise<string>
   /** Called by each new page: closes the sessions an earlier page left open. */
   FrontendReady(): Promise<void>
+  /** Listens on 127.0.0.1; state changes arrive as port-forward events. */
+  StartPortForward(req: PortForwardRequest): Promise<PortForward>
+  StopPortForward(id: string): Promise<void>
+  ListPortForwards(): Promise<PortForward[] | null>
+  ListSavedForwards(): Promise<SavedForward[] | null>
+  /** Saves without starting. */
+  SaveForward(req: PortForwardRequest): Promise<SavedForward>
+  DeleteSavedForward(id: string): Promise<void>
+  StartSavedForward(id: string): Promise<PortForward>
 }
 
 export type ApiMethodName = keyof ApiMethods
@@ -522,6 +571,13 @@ export const API_METHODS = [
   'OpenDebug',
   'OpenNodeShell',
   'FrontendReady',
+  'StartPortForward',
+  'StopPortForward',
+  'ListPortForwards',
+  'ListSavedForwards',
+  'SaveForward',
+  'DeleteSavedForward',
+  'StartSavedForward',
 ] as const satisfies readonly ApiMethodName[]
 
 // Compile-time check that API_METHODS lists every ApiMethods key.
@@ -601,8 +657,14 @@ export interface NodeShellLeftoverEvent {
   error: ApiError
 }
 
+export interface PortForwardEvent {
+  type: 'port-forward'
+  forward: PortForward
+}
+
 export type SparEvent =
   | NodeShellLeftoverEvent
+  | PortForwardEvent
   | ClusterStateEvent
   | SnapshotEvent
   | ResyncEvent

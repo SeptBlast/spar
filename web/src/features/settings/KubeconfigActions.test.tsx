@@ -1,4 +1,5 @@
 import { screen, waitFor } from '@testing-library/react'
+import { useSavedRevision } from '@/features/forwards/forwardStore'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { renderWithSpar } from '@/test/spar'
@@ -47,11 +48,14 @@ async function open(over: MemoryHandlers = {}) {
 describe('KubeconfigEditor context actions', () => {
   it('renames a context, reloads the file and saves the refreshed cluster tags', async () => {
     const { calls } = await open()
+    const revision = useSavedRevision.getState().revision
     await userEvent.click(screen.getByRole('button', { name: 'Rename dev' }))
     const input = screen.getByRole('textbox', { name: 'New name for dev' })
     await userEvent.clear(input)
     await userEvent.type(input, 'staging{enter}')
     expect(calls('RenameContext')).toEqual([['RenameContext', '/kube', 'dev', 'staging']])
+    // An open Port forwards tab reads the moved saved forwards again.
+    await waitFor(() => expect(useSavedRevision.getState().revision).toBeGreaterThan(revision))
     expect(await screen.findByRole('button', { name: 'Rename staging' })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'YAML editor' })).toHaveValue(config('staging'))
     await waitFor(() => expect(calls('ListClusters').length).toBeGreaterThan(1))

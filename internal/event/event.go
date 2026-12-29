@@ -16,6 +16,7 @@ type Event struct {
 	Removed   []string       `json:"removed,omitempty"`
 	Object    map[string]any `json:"object,omitempty"`
 	Cluster   any            `json:"cluster,omitempty"`
+	Forward   any            `json:"forward,omitempty"`
 	Data      string         `json:"data,omitempty"`
 	Lines     []string       `json:"lines,omitempty"`
 	// Source names the "pod/container" the Lines of a multi-pod log session

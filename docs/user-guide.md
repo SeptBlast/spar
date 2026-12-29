@@ -116,6 +116,7 @@ Actions are in the detail panel's action bar, the row menu (right-click) and ⌘
 | ReplicaSet | Scale |
 | CronJob | Trigger now (creates a Job named `<cronjob>-manual-<suffix>`), Suspend, Resume |
 | Node | Cordon, Uncordon, Drain |
+| Pod, Service | [Port forward](#port-forwarding) |
 
 - **Scale** starts from the current replica count. Scaling to 0 on a production cluster asks you to type the object's name.
 - **Undo** lists the rollout history (revision, change cause, images, age) and defaults to the previous revision.
@@ -129,6 +130,20 @@ Actions are in the detail panel's action bar, the row menu (right-click) and ⌘
 
   On a production cluster you type the node's name. The node is cordoned first. Progress shows in a dock tab, where **Cancel** stops the drain and leaves the node cordoned. Pods held by a PodDisruptionBudget are retried until the timeout.
 - Several rows selected: **Delete**, **Restart**, **Suspend**/**Resume** and **Cordon**/**Uncordon** apply to all of them. Deleting on a production cluster asks you to type `delete <count>` for that cluster. Failures are listed per object.
+
+## Port forwarding
+
+**Port forward…** is on Pods and Services: in the detail panel, the row menu and ⌘K, and **Forward…** beside each TCP port of a Pod's containers. Pick a declared port or type any port number or name, and a local port (leave it blank to get a free one). Tick **Save this forward** to keep it.
+
+- Spar listens on `127.0.0.1` only, so nothing else on your network can reach the forward. A local port that is already in use is refused.
+- A Service forward goes to one ready pod behind the Service, on the port the Service's `targetPort` points to (named ports included).
+- When the pod goes away, is replaced (for example by a rollout restart) or the stream breaks, the forward reconnects on the same local port. Open connections are cut; new ones wait up to 10 seconds for the new pod. A Pod forward waits for a pod with the same name. A Service's pod that only turns not ready keeps its connection while no other pod is ready.
+- A connection to the cluster that stops answering (after sleep or a network change) is noticed when a new connection cannot be opened through it within 10 seconds; the forward then reconnects and serves that connection. If it is only busy, for example with a slow download, new connections get a second connection to the cluster and the download carries on.
+- The **Port forwards** tab in the dock (⌘J, or ⌘K → Port forwards) lists forwards with their state (starting, active, reconnecting, error) and the last error, with **Copy address**, **Open in browser**, **Save** and **Stop**.
+- **Saved** forwards are kept in `~/.spar/forwards.json` (mode `0600`), tied to the kubeconfig file and context name. They never start by themselves: connect the cluster and press **Start**. **Delete** removes a saved forward and leaves a running one alone. Renaming a context in Spar moves its saved forwards with it.
+- Port forwarding is disabled on read-only clusters. Forwards stop when the cluster is disconnected or marked read-only, its credentials expire, its kubeconfig entry changes, or Spar quits. Spar allows 64 at once; failed ones do not count.
+- On a cluster whose user runs a credential plugin (`aws`, `kubelogin`, `gke-gcloud-auth-plugin`), Spar does not keep retrying while the cluster is unreachable: once it has failed three times over at least 10 seconds (or twice over 45), the cluster is marked unreachable and its forwards stop, so a short network blip is ridden out. If only the port-forward connection fails, that forward ends in **error**. Reconnect and start it again.
+- Your account needs `create` and `get` on `pods/portforward`, and `list` on `endpointslices` for Services.
 
 ## Logs
 
@@ -256,7 +271,7 @@ Single-key shortcuts are ignored while you type in a field, the YAML editor or a
 
 Spar records changes and sensitive actions in `~/.spar/audit.jsonl`, one JSON object per line, mode `0600`. The file rotates at 10 MiB; `audit.jsonl.1` to `.5` are kept.
 
-Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`. Failed and refused attempts are recorded too.
+Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`, `port-forward-start`, `port-forward-stop`, `port-forward-save`, `port-forward-delete-saved`. Failed and refused attempts are recorded too.
 
 Fields: `ts` (UTC), `user` (your macOS user name), `cluster`, `verb`, `group`, `version`, `resource`, `namespace`, `name`, `container`, `command`, `detail`, `result` (`ok` or `error`), `error`, `appVersion`. Empty `container`, `command`, `detail`, `error` and `appVersion` are omitted.
 
@@ -340,4 +355,5 @@ For maintainers:
 - Catalog, hotbar, keys: `web/src/features/catalog/`, `features/keyboard/useKeymap.ts`, `features/palette/commands.ts`, `app/usePaneHistoryKeys.ts`, `features/dock/Dock.tsx`
 - Tables, details, editor: `web/src/features/resources/`, `features/details/`, `features/editor/`, `features/actions/`
 - Logs and shell: `internal/ops/`, `web/src/features/logs/`, `features/terminal/`, `features/dock/dockStore.ts`
+- Port forwarding: `internal/forward/`, `internal/core/forward.go`, `web/src/features/forwards/`
 - Compare: `web/src/features/compare/`; GPU: `internal/resources/accelerator.go`, `web/src/features/gpu/`, `features/overview/`

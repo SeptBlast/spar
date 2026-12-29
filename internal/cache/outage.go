@@ -20,8 +20,9 @@ const (
 	outageSlow     = 45 * time.Second
 )
 
-// outage counts one informer's consecutive unanswered requests.
-type outage struct {
+// Outage counts one caller's consecutive unanswered requests: an informer's,
+// or a port-forward's. It is safe for concurrent use.
+type Outage struct {
 	clock clock.PassiveClock
 
 	mu       sync.Mutex
@@ -29,11 +30,14 @@ type outage struct {
 	failures int
 }
 
-// observe records the outcome of a LIST or WATCH request and reports whether
+// NewOutage returns an empty streak timed by clk.
+func NewOutage(clk clock.PassiveClock) *Outage { return &Outage{clock: clk} }
+
+// Observe records the outcome of a request and reports whether
 // the failures have now lasted long enough; it then starts counting afresh.
 // Any answer from the server, an error status included, ends the streak;
 // credential failures are reported separately.
-func (o *outage) observe(err error, execAuth bool) bool {
+func (o *Outage) Observe(err error, execAuth bool) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var answered k8serrors.APIStatus

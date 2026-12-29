@@ -23,6 +23,7 @@ import (
 	"github.com/SeptBlast/spar/internal/config"
 	"github.com/SeptBlast/spar/internal/core"
 	"github.com/SeptBlast/spar/internal/event"
+	"github.com/SeptBlast/spar/internal/forward"
 	"github.com/SeptBlast/spar/internal/ops"
 	"github.com/SeptBlast/spar/internal/resources"
 	"github.com/SeptBlast/spar/internal/stream"
@@ -457,6 +458,49 @@ func (a *App) DeleteContext(path, name string) error {
 func (a *App) SetContextNamespace(path, name, namespace string) error {
 	return call0(a, func(ctx context.Context, api core.API) error {
 		return api.SetContextNamespace(ctx, path, name, namespace)
+	})
+}
+
+// StartPortForward binds core.API.StartPortForward.
+func (a *App) StartPortForward(req forward.Request) (forward.Forward, error) {
+	return call1(a, func(ctx context.Context, api core.API) (forward.Forward, error) {
+		return api.StartPortForward(ctx, req)
+	})
+}
+
+// StopPortForward binds core.API.StopPortForward.
+func (a *App) StopPortForward(id string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.StopPortForward(ctx, id) })
+}
+
+// ListPortForwards binds core.API.ListPortForwards.
+func (a *App) ListPortForwards() ([]forward.Forward, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]forward.Forward, error) {
+		return api.ListPortForwards(ctx)
+	})
+}
+
+// ListSavedForwards binds core.API.ListSavedForwards.
+func (a *App) ListSavedForwards() ([]forward.Saved, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]forward.Saved, error) {
+		return api.ListSavedForwards(ctx)
+	})
+}
+
+// SaveForward binds core.API.SaveForward.
+func (a *App) SaveForward(req forward.Request) (forward.Saved, error) {
+	return call1(a, func(ctx context.Context, api core.API) (forward.Saved, error) { return api.SaveForward(ctx, req) })
+}
+
+// DeleteSavedForward binds core.API.DeleteSavedForward.
+func (a *App) DeleteSavedForward(id string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.DeleteSavedForward(ctx, id) })
+}
+
+// StartSavedForward binds core.API.StartSavedForward.
+func (a *App) StartSavedForward(id string) (forward.Forward, error) {
+	return call1(a, func(ctx context.Context, api core.API) (forward.Forward, error) {
+		return api.StartSavedForward(ctx, id)
 	})
 }
 
