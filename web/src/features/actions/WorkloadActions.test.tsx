@@ -306,7 +306,7 @@ describe('Drain dialog and dock', () => {
   }
 
   /** The options that clear the blocker without a PDB. */
-  const force = () => userEvent.click(screen.getByRole('checkbox', { name: /Force/ }))
+  const checkForce = () => userEvent.click(screen.getByRole('checkbox', { name: /Force/ }))
   const startable = () => waitFor(() => expect(screen.getByRole('button', { name: 'Drain' })).toBeEnabled())
 
   it('previews with kubectl defaults and refreshes when options change', async () => {
@@ -317,7 +317,7 @@ describe('Drain dialog and dock', () => {
     // An unmanaged pod would fail the drain.
     expect(screen.getByRole('button', { name: 'Drain' })).toBeDisabled()
     expect(screen.getByRole('region', { name: 'To evict' })).toHaveTextContent('ml/web-1')
-    await force()
+    await checkForce()
     // A PDB blocker alone does not stop it.
     await startable()
     expect(screen.getByRole('region', { name: 'Blocked' })).not.toHaveTextContent('ml/solo')
@@ -339,7 +339,7 @@ describe('Drain dialog and dock', () => {
   it('starts with the chosen options and follows progress in the dock', async () => {
     const { t, dock } = await open('drain', [NODE], handlers)
     await screen.findByRole('region', { name: 'To evict' })
-    await force()
+    await checkForce()
     await startable()
     await userEvent.type(screen.getByRole('spinbutton', { name: /Grace period/ }), '10')
     await userEvent.click(screen.getByRole('button', { name: 'Drain' }))
@@ -369,7 +369,7 @@ describe('Drain dialog and dock', () => {
   const ready = async (over: MemoryHandlers = {}) => {
     const r = await open('drain', [NODE], { ...handlers, Cordon: async () => {}, ...over })
     await screen.findByRole('region', { name: 'To evict' })
-    await force()
+    await checkForce()
     await startable()
     return r
   }
@@ -451,7 +451,7 @@ describe('Drain dialog and dock', () => {
   it('needs the typed node name on production', async () => {
     const { t } = await open('drain', [NODE], { ...handlers, ...cluster({ production: true }) })
     await screen.findByRole('region', { name: 'To evict' })
-    await force()
+    await checkForce()
     const button = screen.getByRole('button', { name: 'Drain' })
     expect(button).toBeDisabled()
     await userEvent.type(screen.getByRole('textbox', { name: 'Type n1 to confirm' }), 'n1')

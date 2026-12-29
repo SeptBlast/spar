@@ -8,7 +8,9 @@ function sortKeys(v: unknown): unknown {
   if (v && typeof v === 'object') {
     return Object.fromEntries(
       Object.keys(v)
-        .sort()
+        // Code-unit order, as the default sort: locale-independent, so both
+        // sides of a diff sort the same on any machine.
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
         .map((k) => [k, sortKeys((v as Record<string, unknown>)[k])]),
     )
   }
