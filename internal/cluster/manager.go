@@ -175,6 +175,9 @@ type Manager struct {
 	// MarkAuthExpired, MarkUnreachable (exec contexts), Connect or a reload.
 	// Guarded by mu.
 	onDisconnect []func(id string, conn *Conn)
+	// onConnect hooks run, outside mu, after every successful connect,
+	// the manager's own retries included.
+	onConnect []func(id string, conn *Conn)
 
 	// rewatch asks a running Watch to restart on the current sources.
 	rewatch chan struct{}
@@ -522,6 +525,14 @@ func (m *Manager) MarkDegraded(id, msg string) {
 	m.send(info)
 }
 
+// OnConnect registers fn to run after a cluster becomes Ready: Connect, or a
+// background retry, succeeded. Hooks run outside the manager lock.
+func (m *Manager) OnConnect(fn func(id string, conn *Conn)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onConnect = append(m.onConnect, fn)
+}
+
 // OnDisconnect registers fn to run after a live connection is dropped
 // because its credentials were rejected (MarkAuthExpired), because a reload
 // replaced or removed its context, or because Connect on a still-connected
@@ -700,7 +711,7 @@ func (m *Manager) connect(ctx context.Context, id string, retry <-chan struct{})
 	m.mu.Lock()
 	var out []Info
 	var replaced *Conn
-	var hooks []func(string, *Conn)
+	var hooks, ready []func(string, *Conn)
 	drop := func() {
 		if e.conn != nil {
 			replaced = e.conn
@@ -726,6 +737,7 @@ func (m *Manager) connect(ctx context.Context, id string, retry <-chan struct{})
 			e.conn = conn
 		}
 		f.conn = e.conn
+		ready = append(ready, m.onConnect...)
 		e.state, e.message = Ready, ""
 		e.backoff, e.delays, e.everReady = 0, nil, true
 		e.lastReady = m.opts.Clock.Now()
@@ -748,6 +760,9 @@ func (m *Manager) connect(ctx context.Context, id string, retry <-chan struct{})
 	m.send(out...)
 	for _, h := range hooks {
 		h(id, replaced)
+	}
+	for _, h := range ready {
+		h(id, f.conn)
 	}
 	if f.err != nil {
 		return nil, f.err

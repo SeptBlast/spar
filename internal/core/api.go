@@ -59,6 +59,10 @@ type API interface {
 	RenameContext(ctx context.Context, path, oldName, newName string) error
 	DeleteContext(ctx context.Context, path, name string) error
 	SetContextNamespace(ctx context.Context, path, name, namespace string) error
+	OpenMultiLogs(ctx context.Context, req ops.MultiLogsRequest) (string, error)
+	OpenDebug(ctx context.Context, req ops.DebugRequest) (string, error)
+	OpenNodeShell(ctx context.Context, ref stream.ObjectRef) (string, error)
+	FrontendReady(ctx context.Context) error
 }
 
 // GetOptions tunes Get. RevealSecret returns Secret values unmasked.

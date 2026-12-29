@@ -43,6 +43,19 @@ type ExecRequest struct {
 	Command   []string `json:"command"`
 }
 
+// DebugRequest adds a debug (ephemeral) container to a pod and opens a
+// terminal in it. Target, when set, is the container whose process namespace
+// it shares. An empty Image is the configured debug image; an empty Command
+// runs the image's own.
+type DebugRequest struct {
+	Cluster   string   `json:"cluster"`
+	Namespace string   `json:"namespace"`
+	Pod       string   `json:"pod"`
+	Target    string   `json:"target"`
+	Image     string   `json:"image"`
+	Command   []string `json:"command"`
+}
+
 // executorFactory builds the executor for an exec request URL.
 type executorFactory func(*rest.Config, string, *url.URL) (remotecommand.Executor, error)
 
@@ -55,6 +68,9 @@ type ExecOptions struct {
 
 	// flushPeriod overrides execFlushPeriod (tests inject it).
 	flushPeriod time.Duration
+	// attach connects to the container's own process instead of running a
+	// command in it.
+	attach bool
 }
 
 func defaultExecutorFactory(cfg *rest.Config, _ string, u *url.URL) (remotecommand.Executor, error) {
@@ -77,6 +93,12 @@ func defaultExecutorFactory(cfg *rest.Config, _ string, u *url.URL) (remotecomma
 // blocks the shell's output stream rather than growing a buffer.
 func Exec(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, req ExecRequest, s *Session, out func([]byte)) error {
 	return ExecWith(ctx, cfg, kube, req, s, out, ExecOptions{})
+}
+
+// Attach is Exec for the main process of a container started with a TTY and
+// stdin (a debug container or node shell). req.Command is ignored.
+func Attach(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, req ExecRequest, s *Session, out func([]byte)) error {
+	return ExecWith(ctx, cfg, kube, req, s, out, ExecOptions{attach: true})
 }
 
 // ExecWith is Exec with explicit options.
@@ -107,7 +129,7 @@ func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, 
 	stdout := &chunkWriter{out: out, period: period}
 	defer stdout.close() // flush the tail before the caller reports the exit
 	command := req.Command
-	canFallback := len(command) == 0
+	canFallback := len(command) == 0 && !opts.attach
 	if canFallback {
 		command = []string{defaultShell}
 	}
@@ -182,7 +204,8 @@ func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, 
 			sizes.push(remotecommand.TerminalSize{Width: cols, Height: rows})
 			return nil
 		})
-		return execOnce(actx, cfg, kube, req, cmd, factory, stdinR, stdout, sizes)
+		u := streamURL(kube, req, cmd, opts.attach)
+		return execOnce(actx, cfg, u, factory, stdinR, stdout, sizes)
 	}
 
 	err := run(command)
@@ -203,19 +226,26 @@ func ExecWith(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, 
 	return nil
 }
 
-func execOnce(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, req ExecRequest, command []string,
-	factory executorFactory, stdin io.Reader, stdout io.Writer, sizes remotecommand.TerminalSizeQueue) error {
-	u := kube.CoreV1().RESTClient().Post().
-		Resource("pods").Namespace(req.Namespace).Name(req.Pod).SubResource("exec").
-		VersionedParams(&corev1.PodExecOptions{
-			Container: req.Container,
-			Command:   command,
-			Stdin:     true,
-			Stdout:    true,
-			Stderr:    false,
-			TTY:       true,
+// streamURL is the exec, or attach, subresource URL of req's container.
+func streamURL(kube kubernetes.Interface, req ExecRequest, command []string, attach bool) *url.URL {
+	r := kube.CoreV1().RESTClient().Post().Resource("pods").Namespace(req.Namespace).Name(req.Pod)
+	if attach {
+		return r.SubResource("attach").VersionedParams(&corev1.PodAttachOptions{
+			Container: req.Container, Stdin: true, Stdout: true, TTY: true,
 		}, scheme.ParameterCodec).URL()
+	}
+	return r.SubResource("exec").VersionedParams(&corev1.PodExecOptions{
+		Container: req.Container,
+		Command:   command,
+		Stdin:     true,
+		Stdout:    true,
+		Stderr:    false,
+		TTY:       true,
+	}, scheme.ParameterCodec).URL()
+}
 
+func execOnce(ctx context.Context, cfg *rest.Config, u *url.URL, factory executorFactory,
+	stdin io.Reader, stdout io.Writer, sizes remotecommand.TerminalSizeQueue) error {
 	exec, err := factory(cfg, "POST", u)
 	if err != nil {
 		return err

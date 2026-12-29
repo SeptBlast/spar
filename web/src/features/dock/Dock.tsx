@@ -1,4 +1,4 @@
-import { ArrowDownToLine, FileText, SquareTerminal, X } from 'lucide-react'
+import { ArrowDownToLine, Bug, FileText, Logs, ShieldAlert, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useStore } from 'zustand'
 import { useDockStore } from '@/app/spar'
@@ -9,7 +9,16 @@ import { LogsPane } from '@/features/logs/LogsPane'
 import { TerminalPane } from '@/features/terminal/TerminalPane'
 import { cn } from '@/lib/utils'
 import { DrainPane } from './DrainPane'
-import { MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT } from './dockStore'
+import { isTerminal, MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT } from './dockStore'
+
+const ICONS = {
+  logs: FileText,
+  multilogs: Logs,
+  exec: SquareTerminal,
+  debug: Bug,
+  nodeshell: ShieldAlert,
+  drain: ArrowDownToLine,
+}
 
 /**
  * Dock is the bottom dock (spec §6.7): a tab strip of log and shell tabs
@@ -36,7 +45,7 @@ export function Dock() {
         if (!s.active) return
         // A live shell or drain closes only from its close button: a stray ⌘W must not end it.
         const cur = s.tabs.find((x) => x.id === s.active)
-        if (cur && cur.kind !== 'logs' && cur.status === 'live') return
+        if (cur && cur.kind !== 'logs' && cur.kind !== 'multilogs' && cur.status === 'live') return
         e.preventDefault()
         s.close(s.active)
       }
@@ -70,7 +79,7 @@ export function Dock() {
       />
       <div role="tablist" aria-label="Dock tabs" className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-1">
         {tabs.map((x) => {
-          const Icon = x.kind === 'logs' ? FileText : x.kind === 'drain' ? ArrowDownToLine : SquareTerminal
+          const Icon = ICONS[x.kind]
           return (
             <div
               key={x.id}
@@ -108,7 +117,7 @@ export function Dock() {
       ) : (
         tabs.map((x) => (
           <div key={x.id} role="tabpanel" hidden={x.id !== active} className="flex min-h-0 flex-1 flex-col">
-            {x.kind === 'logs' ? <LogsPane tab={x} /> : x.kind === 'drain' ? <DrainPane tab={x} /> : <TerminalPane tab={x} />}
+            {x.kind === 'drain' ? <DrainPane tab={x} /> : isTerminal(x.kind) ? <TerminalPane tab={x} /> : <LogsPane tab={x} />}
           </div>
         ))
       )}

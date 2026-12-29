@@ -1,11 +1,13 @@
-import { Copy, FileText, Pencil, SquareTerminal, Terminal, Trash2 } from 'lucide-react'
+import { Bug, Copy, FileText, Logs, Pencil, ShieldAlert, SquareTerminal, Terminal, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
-import { useClusterStore } from '@/app/spar'
+import { useClusterStore, useDockStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { useActionRequest } from '@/features/actions/actionStore'
 import { GuardedButton } from '@/features/actions/GuardedButton'
+import { NODE_SHELL_DISABLED, useNodeShellEnabled } from '@/features/actions/useClusterGuards'
 import { actionsFor, WORKLOAD_ACTIONS } from '@/features/actions/workloadActions'
+import { hasMultiLogs, isNodes, MULTI_LOGS_LABEL, workloadSource } from '@/features/shells/kinds'
 import type { ObjectRef } from '@/transport/types'
 import { kubectlGetCommand } from './podFormat'
 
@@ -46,7 +48,8 @@ interface DetailActionsProps {
 /**
  * DetailActions is the detail panel's header action bar (spec §6.6): Logs
  * and Shell (pods only), Edit, Delete, the kind's workload and node actions,
- * Copy name and Copy kubectl command.
+ * Logs (all pods) for workloads and Services, Debug for pods, a node shell
+ * for nodes, Copy name and Copy kubectl command.
  * Mutating actions honour the read-only tag; Delete's production rule is in
  * the confirmation dialog. Copies use the clipboard API and carry only the
  * name and the command, never object content.
@@ -56,6 +59,8 @@ export function DetailActions({ objRef, readOnly, deleted, onEdit, onDelete, onL
   const context = useStore(store, (s) => s.clusters.find((c) => c.id === objRef.cluster)?.name ?? '')
   const pod = objRef.gvr.group === '' && objRef.gvr.resource === 'pods'
   const [copied, setCopied] = useState<string | null>(null)
+  const dock = useDockStore()
+  const nodeShell = useNodeShellEnabled(objRef.cluster)
 
   useEffect(() => {
     if (copied === null) return
@@ -98,6 +103,48 @@ export function DetailActions({ objRef, readOnly, deleted, onEdit, onDelete, onL
         >
           <SquareTerminal aria-hidden />
         </GuardedButton>
+      )}
+      {pod && (
+        <GuardedButton
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Debug"
+          title={readOnly ? undefined : 'Debug container…'}
+          readOnly={readOnly}
+          disabled={deleted}
+          onClick={() => useActionRequest.getState().open('debug', [objRef])}
+        >
+          <Bug aria-hidden />
+        </GuardedButton>
+      )}
+      {hasMultiLogs(objRef.gvr) && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={MULTI_LOGS_LABEL}
+          title={MULTI_LOGS_LABEL}
+          disabled={deleted}
+          onClick={() => void dock.getState().openMultiLogs(objRef, workloadSource(objRef))}
+        >
+          <Logs aria-hidden />
+        </Button>
+      )}
+      {isNodes(objRef.gvr) && (
+        // A disabled button gets no pointer events: the reason sits on the wrapper.
+        <span className="inline-flex" title={!readOnly && !nodeShell ? NODE_SHELL_DISABLED : undefined}>
+          <GuardedButton
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Shell"
+            aria-description={!nodeShell ? NODE_SHELL_DISABLED : undefined}
+            title={readOnly || !nodeShell ? undefined : 'Privileged node shell'}
+            readOnly={readOnly}
+            disabled={deleted || !nodeShell}
+            onClick={() => void dock.getState().openNodeShell(objRef)}
+          >
+            <ShieldAlert aria-hidden />
+          </GuardedButton>
+        </span>
       )}
       <GuardedButton
         variant="ghost"

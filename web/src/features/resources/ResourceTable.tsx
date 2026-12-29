@@ -12,9 +12,10 @@ import {
   type Updater,
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowUp, Columns3, LoaderCircle, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Bug, Columns3, LoaderCircle, Logs, ShieldAlert, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
+import { useDockStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -26,8 +27,9 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useActionRequest } from '@/features/actions/actionStore'
 import { GuardedButton } from '@/features/actions/GuardedButton'
-import { READ_ONLY_TOOLTIP, useClusterGuards } from '@/features/actions/useClusterGuards'
+import { NODE_SHELL_DISABLED, READ_ONLY_TOOLTIP, useClusterGuards, useNodeShellEnabled } from '@/features/actions/useClusterGuards'
 import { actionsFor, WORKLOAD_ACTIONS, type WorkloadAction } from '@/features/actions/workloadActions'
+import { hasMultiLogs, isNodes, isPods, MULTI_LOGS_LABEL, workloadSource } from '@/features/shells/kinds'
 import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
 import { filterByGpu } from '@/features/gpu/gpuFilter'
 import { GpuFilterChips } from '@/features/gpu/GpuFilterChips'
@@ -611,7 +613,11 @@ export function ResourceTable({
                   selected={row.getIsSelected()}
                   current={item.index === selectedIndex}
                   onClick={select}
-                  menu={gvr && rowActions.length > 0 ? <RowMenu target={refOf(row.original, gvr)} actions={rowActions} /> : null}
+                  menu={
+                    gvr && (rowActions.length > 0 || hasMultiLogs(gvr) || isPods(gvr)) ? (
+                      <RowMenu target={refOf(row.original, gvr)} actions={rowActions} />
+                    ) : null
+                  }
                 >
                   {row.getVisibleCells().map((cell) => (
                     <td key={cell.id} data-column={cell.column.id} className="flex items-center truncate px-2">
@@ -650,7 +656,10 @@ interface BodyRowProps {
   children: ReactNode
 }
 
-/** A row's right-click menu: the type's workload and node actions. */
+const MENU_ITEM =
+  'flex cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs outline-none select-none data-[disabled]:opacity-50 data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground'
+
+/** A row's right-click menu: logs, debug, node shell and the type's workload and node actions. */
 function RowMenu({ target, actions }: { target: ObjectRef; actions: WorkloadAction[] }) {
   return (
     <ContextMenu.Portal>
@@ -667,8 +676,16 @@ function RowMenu({ target, actions }: { target: ObjectRef; actions: WorkloadActi
 /** Mounted only while the menu is open, so closed rows watch no guards. */
 function RowMenuItems({ target, actions }: { target: ObjectRef; actions: WorkloadAction[] }) {
   const { readOnly } = useClusterGuards(target.cluster)
+  const nodeShell = useNodeShellEnabled(target.cluster)
+  const dock = useDockStore()
   return (
     <>
+      {hasMultiLogs(target.gvr) && (
+        <ContextMenu.Item className={MENU_ITEM} onSelect={() => void dock.getState().openMultiLogs(target, workloadSource(target))}>
+          <Logs aria-hidden className="size-3.5" />
+          {MULTI_LOGS_LABEL}
+        </ContextMenu.Item>
+      )}
       {readOnly && <ContextMenu.Label className="px-2 py-1 text-xs text-muted-foreground">{READ_ONLY_TOOLTIP}</ContextMenu.Label>}
       {actions.map((a) => {
         const { label, icon: Icon } = WORKLOAD_ACTIONS[a]
@@ -677,7 +694,7 @@ function RowMenuItems({ target, actions }: { target: ObjectRef; actions: Workloa
             key={a}
             disabled={readOnly}
             title={readOnly ? READ_ONLY_TOOLTIP : undefined}
-            className="flex cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs outline-none select-none data-[disabled]:opacity-50 data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+            className={MENU_ITEM}
             onSelect={() => useActionRequest.getState().open(a, [target])}
           >
             <Icon aria-hidden className="size-3.5" />
@@ -685,6 +702,29 @@ function RowMenuItems({ target, actions }: { target: ObjectRef; actions: Workloa
           </ContextMenu.Item>
         )
       })}
+      {isPods(target.gvr) && (
+        <ContextMenu.Item
+          disabled={readOnly}
+          title={readOnly ? READ_ONLY_TOOLTIP : undefined}
+          className={MENU_ITEM}
+          onSelect={() => useActionRequest.getState().open('debug', [target])}
+        >
+          <Bug aria-hidden className="size-3.5" />
+          Debug…
+        </ContextMenu.Item>
+      )}
+      {isNodes(target.gvr) && (
+        <ContextMenu.Item
+          disabled={readOnly || !nodeShell}
+          title={readOnly ? READ_ONLY_TOOLTIP : !nodeShell ? NODE_SHELL_DISABLED : undefined}
+          className={MENU_ITEM}
+          onSelect={() => void dock.getState().openNodeShell(target)}
+        >
+          <ShieldAlert aria-hidden className="size-3.5" />
+          Shell
+          {!readOnly && !nodeShell && <span className="text-muted-foreground">not enabled</span>}
+        </ContextMenu.Item>
+      )}
     </>
   )
 }

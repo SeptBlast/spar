@@ -11,8 +11,9 @@ import {
   CommandShortcut,
 } from '@/components/ui/command'
 import { useActionRequest } from '@/features/actions/actionStore'
-import { useClusterGuards } from '@/features/actions/useClusterGuards'
+import { useClusterGuards, useNodeShellEnabled } from '@/features/actions/useClusterGuards'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
+import { isPods, workloadSource } from '@/features/shells/kinds'
 import { runNav } from '@/features/keyboard/keyActions'
 import { useDiscovery } from '@/features/nav/discovery'
 import { usePaneCluster } from '@/features/resources/useSubscription'
@@ -59,16 +60,22 @@ export function CommandPalette({
   const rows = useVisibleRows((s) => s.byPane[paneId])
   const selection = pane?.selection ?? null
   const { readOnly } = useClusterGuards(selection?.cluster ?? cluster)
+  const nodeShell = useNodeShellEnabled(selection?.cluster ?? cluster)
   const theme = useTheme((s) => s.theme)
   const [query, setQuery] = useState('')
 
   const commands = useMemo(() => {
     if (!open) return []
     const { update, setDetailOpen } = usePanes.getState()
+    // A selector's logs need one namespace to watch.
+    const selector = pane?.labelSelector?.trim()
+    const namespace = pane?.namespaces?.length === 1 ? pane.namespaces[0] : undefined
+    const gvr = pane?.view === 'resources' ? (pane.gvr ?? null) : null
     return buildCommands({
       clusters: infos,
       types: types ?? [],
-      gvr: pane?.view === 'resources' ? (pane.gvr ?? null) : null,
+      gvr,
+      nodeShell,
       rows: rows ?? [],
       selection,
       readOnly,
@@ -85,6 +92,25 @@ export function CommandPalette({
         },
         workload: (a) => {
           if (selection) useActionRequest.getState().open(a, [selection])
+        },
+        multiLogs: () => {
+          if (selection) void dock.getState().openMultiLogs(selection, workloadSource(selection))
+        },
+        selectorLogs:
+          cluster && gvr && isPods(gvr) && selector && namespace
+            ? {
+                selector,
+                open: () =>
+                  void dock
+                    .getState()
+                    .openMultiLogs({ cluster, gvr, namespace, name: '' }, { resource: '', name: '', selector }),
+              }
+            : undefined,
+        debug: () => {
+          if (selection) useActionRequest.getState().open('debug', [selection])
+        },
+        nodeShell: () => {
+          if (selection) void dock.getState().openNodeShell(selection)
         },
         nav: runNav,
         setTheme: (t) => useTheme.getState().setTheme(t),
@@ -106,6 +132,7 @@ export function CommandPalette({
     rows,
     selection,
     readOnly,
+    nodeShell,
     theme,
     clusters,
     cluster,

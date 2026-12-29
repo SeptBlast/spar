@@ -129,7 +129,11 @@ describe('table row menu and bulk selection', () => {
     rightClick()
     const menu = await screen.findByRole('menu')
     expect(menu).toHaveTextContent(READ_ONLY_TOOLTIP)
-    for (const item of within(menu).getAllByRole('menuitem')) expect(item).toHaveAttribute('aria-disabled', 'true')
+    for (const item of within(menu).getAllByRole('menuitem')) {
+      // Reading logs stays possible on a read-only cluster.
+      if (item.textContent === 'Logs (all pods)') expect(item).not.toHaveAttribute('aria-disabled')
+      else expect(item).toHaveAttribute('aria-disabled', 'true')
+    }
   })
 
   it('offers bulk restart for the checked rows', async () => {

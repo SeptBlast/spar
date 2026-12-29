@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/clock"
 
@@ -35,6 +36,8 @@ type LogsRequest struct {
 	Timestamps   bool   `json:"timestamps"`
 	TailLines    *int64 `json:"tailLines,omitempty"`
 	SinceSeconds *int64 `json:"sinceSeconds,omitempty"`
+	// sinceTime, when set, resumes a broken stream of a multi-pod session.
+	sinceTime time.Time
 }
 
 // LogOptions tunes batching. Zero values select the defaults.
@@ -70,7 +73,12 @@ func StreamLogs(ctx context.Context, kube kubernetes.Interface, req LogsRequest,
 	open := opts.open
 	if open == nil {
 		open = func(ctx context.Context) (io.ReadCloser, error) {
+			var since *metav1.Time
+			if !req.sinceTime.IsZero() {
+				since = &metav1.Time{Time: req.sinceTime}
+			}
 			return kube.CoreV1().Pods(req.Namespace).GetLogs(req.Pod, &corev1.PodLogOptions{
+				SinceTime:    since,
 				Container:    req.Container,
 				Follow:       req.Follow,
 				Previous:     req.Previous,

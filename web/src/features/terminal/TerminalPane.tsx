@@ -1,4 +1,4 @@
-import { RotateCw } from 'lucide-react'
+import { RotateCw, ShieldAlert } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import '@xterm/xterm/css/xterm.css'
 import { useDockStore, useTransport } from '@/app/spar'
@@ -107,6 +107,12 @@ export function TerminalPane({ tab }: { tab: DockTab }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {tab.kind === 'nodeshell' && (
+        <p role="note" className="flex items-center gap-1.5 border-b bg-status-error/10 px-2 py-1 text-xs font-medium text-status-error">
+          <ShieldAlert aria-hidden className="size-3.5 shrink-0" />
+          Privileged node shell on {tab.ref.name}: commands run as root on the host.
+        </p>
+      )}
       {(tab.status === 'ended' || tab.status === 'idle') && (
         <div className="flex items-center gap-2 border-b px-2 py-1 text-xs">
           <span
@@ -115,10 +121,13 @@ export function TerminalPane({ tab }: { tab: DockTab }) {
           >
             {tab.error ? tab.error.message : tab.status === 'idle' ? 'Not connected.' : 'Session ended.'}
           </span>
-          <Button size="xs" variant="outline" onClick={() => void dock.getState().reconnect(tab.id)}>
-            <RotateCw aria-hidden />
-            Reconnect
-          </Button>
+          {/* Reconnecting a debug tab would add another container to the pod. */}
+          {tab.kind !== 'debug' && (
+            <Button size="xs" variant="outline" onClick={() => void dock.getState().reconnect(tab.id)}>
+              <RotateCw aria-hidden />
+              Reconnect
+            </Button>
+          )}
         </div>
       )}
       <div ref={host} data-testid="terminal" className="min-h-0 flex-1 p-1" />

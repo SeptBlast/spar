@@ -19,6 +19,7 @@ import { useRefreshNav } from '@/features/nav/discovery'
 import { NavTree } from '@/features/nav/NavTree'
 import { usePanesFollowCatalog, usePanesReleaseDisconnected } from '@/features/nav/usePanesFollowCatalog'
 import { CommandPalette } from '@/features/palette/CommandPalette'
+import { LeftoverShellBanner } from '@/features/shells/LeftoverShellBanner'
 import { ConfigErrorBanner } from '@/features/settings/ConfigErrorNotice'
 import { ConfigWarningsNotice } from '@/features/settings/ConfigWarningsNotice'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
@@ -152,6 +153,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
         </div>
       </header>
       <ConfigErrorBanner />
+      <LeftoverShellBanner />
       <CrashBanner />
       <ConfigWarningsNotice />
       <UpdateNotice />

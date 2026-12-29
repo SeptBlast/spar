@@ -88,7 +88,7 @@ The Pods table shows a circle per container, and CPU and memory from metrics-ser
 
 ## Detail panel
 
-Selecting an object opens the detail panel with three tabs: **Overview**, **YAML** and **Events**. The action bar has Logs and Shell (pods), Edit, Delete, Copy name and Copy kubectl command.
+Selecting an object opens the detail panel with three tabs: **Overview**, **YAML** and **Events**. The action bar has Logs, Shell and Debug (pods), Logs (all pods) (workloads and Services), Shell (nodes), Edit, Delete, Copy name and Copy kubectl command.
 
 **Delete** asks for confirmation. On a production cluster you must type the object's name (or `delete <count>` for several objects). Delete is refused on a read-only cluster.
 
@@ -143,11 +143,36 @@ Press **L** on a pod, or use **Logs** in the detail panel. Logs open as a tab in
 
 A tab keeps at most the log buffer size (100,000 lines by default); older lines drop off. Lines longer than 64 KiB are truncated. Scrolling up pauses Follow; **Jump to latest** resumes it.
 
+### Logs of all pods
+
+**Logs (all pods)** is on Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and Services: in the detail panel, the row menu and ⌘K. On the Pods table, with a label selector set and one namespace chosen, ⌘K offers **Logs (all pods matching …)**. It works on read-only clusters.
+
+- One tab merges every init and main container. Each line starts with `pod/container` in that source's colour.
+- Pods created while the tab is open (a rollout, a scale-up) join, and finished sources are marked **ended**.
+- Click a source in the legend to hide or show its lines. **Container** narrows the tab to one container name. Search covers all sources; **Download** prefixes every line with `[pod/container]`.
+- A stream that breaks while its container runs is reopened from the last line received; the source shows **reconnecting** meanwhile.
+- At most 50 sources stream at once. Others are listed as **not shown** and start when one ends.
+- **Tail** and **Since** apply to the pods there when the tab opened (100 lines each by default). Later pods are read from their start.
+
+## Debug containers
+
+**Debug** on a pod (detail panel, row menu, ⌘K) adds an ephemeral container and opens a terminal attached to it. Pick the container whose processes to share, the image (default `busybox`, set in Settings) and optionally a command. This works for distroless pods with no shell of their own.
+
+A command that ends before the terminal attaches shows its log instead. Reloading the window closes open log, shell, debug and node shell sessions.
+
+Ephemeral containers cannot be removed: each one stays in the pod spec until the pod is deleted. Debug is refused on read-only clusters, needs Kubernetes 1.23 or later, and permission for `pods/ephemeralcontainers` and `pods/attach`.
+
+## Node shell
+
+A node shell is off until you enable it for a cluster in **Settings → Clusters → Node shell** and approve the macOS dialog. **Shell** on a node then creates a pod named `spar-node-shell-…` in `kube-system`: pinned to the node, privileged, `hostPID` and `hostNetwork`, tolerating every taint. It enters the host's namespaces with `nsenter`, so commands run as root on the node.
+
+The pod is deleted when you close the tab, when the shell exits, when you disconnect, or when the cluster is marked read-only or has node shell turned off. It also ends itself after one hour. A failed delete is retried; if it still fails, a banner names the pod and Spar tries again when the cluster reconnects. A pod left by a crash is removed the next time you connect to that cluster, even if the cluster is read-only by then. Spar only removes pods it created: each carries an owner id kept in `~/.spar/owner-id`, and the id of the running Spar, so a second Spar sharing `~/.spar` leaves your open shell alone (`~/.spar/instances/`).
+
 ## Shell
 
 Press **S** on a pod, or use **Shell** in the detail panel. Spar runs `/bin/bash`, and `/bin/sh` if bash is missing, in a dock tab. Links printed by the pod open only after you confirm, and only `http` and `https`.
 
-Shell is refused on read-only clusters, and marking a cluster read-only closes its open shells. ⌘W does not close a live shell tab; use its close button. After a restart, dock tabs come back disconnected with a **Reconnect** button. Spar allows 64 log and shell sessions at once.
+Shell is refused on read-only clusters, and marking a cluster read-only closes its open shells. ⌘W does not close a live shell tab; use its close button. After a restart, dock tabs come back disconnected with a **Reconnect** button. Spar allows 64 log, shell, debug and node shell sessions at once.
 
 ## Split panes, compare and diff
 
@@ -170,16 +195,17 @@ Open with **⌘,**. Theme, text size and cluster list options apply at once and 
 
 | Tab | What it has |
 |---|---|
-| General | Theme (System, Light, Dark), text size, cluster list sort and hiding, informer grace, log buffer, metrics poll, logs folder |
+| General | Theme (System, Light, Dark), text size, cluster list sort and hiding, informer grace, log buffer, metrics poll, logs folder, debug container and node shell images |
 | Kubeconfig sources | One absolute file or folder per line. `~/` is expanded. Empty means the defaults |
-| Clusters | Production, Read-only and colour for each cluster |
+| Clusters | Production, Read-only, Node shell and colour for each cluster |
 | Hotbar | Order and unpin |
 | Kubeconfig files | Edit a kubeconfig; rename, delete or set the namespace of a context |
 
 ### Cluster tags
 
 - **Production:** red accent, typed confirmation before delete, and a dialog before scaling to zero.
-- **Read-only:** Spar refuses Apply, Delete and Shell for the cluster.
+- **Read-only:** Spar refuses Apply, Delete, Shell, Debug and node shells for the cluster.
+- **Node shell:** allows the privileged [node shell](#node-shell). Turning it on asks for confirmation, as does changing the node shell image.
 - **Colour:** any CSS colour, instead of the automatic one.
 
 Tags are a safety net in Spar only. They do not change what your credentials can do with other tools. Removing a tag asks for confirmation in a macOS dialog.
@@ -230,7 +256,7 @@ Single-key shortcuts are ignored while you type in a field, the YAML editor or a
 
 Spar records changes and sensitive actions in `~/.spar/audit.jsonl`, one JSON object per line, mode `0600`. The file rotates at 10 MiB; `audit.jsonl.1` to `.5` are kept.
 
-Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`. Failed and refused attempts are recorded too.
+Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`. Failed and refused attempts are recorded too.
 
 Fields: `ts` (UTC), `user` (your macOS user name), `cluster`, `verb`, `group`, `version`, `resource`, `namespace`, `name`, `container`, `command`, `detail`, `result` (`ok` or `error`), `error`, `appVersion`. Empty `container`, `command`, `detail`, `error` and `appVersion` are omitted.
 
@@ -281,6 +307,7 @@ metricsPollSeconds: 30
 | `clusters` | map | Tags, keyed by cluster ID: the context name, or `name@file` when repeated |
 | `clusters.<id>.production` | bool | Production guard |
 | `clusters.<id>.readOnly` | bool | Read-only guard |
+| `clusters.<id>.nodeShell` | bool | Allow privileged node shells |
 | `clusters.<id>.color` | string | CSS colour |
 | `clusters.<id>.file` | path | Kubeconfig file the entry is bound to. Spar maintains it |
 | `clusters.<id>.context` | string | Context name the entry is bound to. Spar maintains it |
@@ -288,6 +315,8 @@ metricsPollSeconds: 30
 | `informerGraceSeconds` | number | See [Intervals](#intervals); omitted or 0 means the default |
 | `logBufferLines` | number | Same |
 | `metricsPollSeconds` | number | Same |
+| `debugImage` | string | Debug container image; omitted means `busybox` |
+| `nodeShellImage` | string | Node shell image; omitted means `busybox` |
 
 **Versions and unknown keys.** A file without `version` is from an older Spar and is migrated on load. If the file has a newer version than this Spar knows, Spar reads what it understands, never rewrites the file, and refuses to change settings, tags, the hotbar or context names until you update Spar.
 

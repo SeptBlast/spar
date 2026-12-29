@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -209,30 +210,18 @@ func TestParentCancelEndsSession(t *testing.T) {
 	}
 }
 
-func TestStartAfterCloseAllIsClosedImmediately(t *testing.T) {
-	c := newCollector()
-	r := NewRegistry(c.emit)
+// A caller that changes the cluster for a session must learn that it will
+// never run.
+func TestStartAfterCloseAllFails(t *testing.T) {
+	r := NewRegistry(func(event.Event) {})
 	r.CloseAll()
-	ran := make(chan struct{}, 1)
-	id := start(t, r, context.Background(), "c1", "exec", func(ctx context.Context, s *Session) error {
-		ran <- struct{}{}
+	ran := false
+	id, err := r.Start(context.Background(), "c1", "exec", func(context.Context, *Session) error {
+		ran = true
 		return nil
 	})
-	if id == "" {
-		t.Fatal("empty id")
-	}
-	e := c.next(t)
-	if e.Type != "session-closed" || e.SessionID != id || e.Error == nil ||
-		e.Error.Code != apierr.Internal || e.Error.Message != "shutting down" {
-		t.Fatalf("event = %+v", e)
-	}
-	select {
-	case <-ran:
-		t.Fatal("run must not be called after CloseAll")
-	default:
-	}
-	if r.Count() != 0 {
-		t.Fatalf("count = %d", r.Count())
+	if id != "" || code(t, err) != apierr.Internal || ran || r.Count() != 0 {
+		t.Fatalf("id=%q err=%v ran=%t", id, err, ran)
 	}
 }
 
@@ -297,4 +286,33 @@ func TestStartReturnsErrorWhenRandFails(t *testing.T) {
 	assert.Empty(t, id)
 	assert.Equal(t, apierr.Internal, code(t, err))
 	assert.Zero(t, r.Count())
+}
+
+// A debug container may take a while to start: what the terminal sends
+// meanwhile reaches it.
+func TestInputAndSizeBeforeADebugShellStarts(t *testing.T) {
+	r := NewRegistry(func(event.Event) {})
+	release := make(chan struct{})
+	got := make(chan string, 2)
+	id := start(t, r, context.Background(), "c1", KindDebug, func(ctx context.Context, s *Session) error {
+		<-release
+		got <- string(s.TakeInput(func([]byte) error { return nil }))
+		s.SetResize(func(cols, rows uint16) error {
+			got <- fmt.Sprintf("%dx%d", cols, rows)
+			return nil
+		})
+		<-ctx.Done()
+		return nil
+	})
+	if err := r.Input(id, []byte("ls")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Resize(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if in, size := <-got, <-got; in != "ls" || size != "80x24" {
+		t.Fatalf("input %q size %q", in, size)
+	}
+	r.CloseAll()
 }

@@ -82,7 +82,7 @@ type env struct {
 
 // setup builds a Core over a one-context kubeconfig for the kind cluster,
 // connects it, and creates a fresh namespace.
-func setup(t *testing.T) *env {
+func setup(t *testing.T, tags ...config.ClusterTags) *env {
 	t.Helper()
 	ctxName := os.Getenv("SPAR_E2E_CONTEXT")
 	if ctxName == "" {
@@ -109,7 +109,10 @@ func setup(t *testing.T) *env {
 	require.NoError(t, err)
 
 	ev := &collector{}
-	cfg := &config.Config{}
+	cfg := &config.Config{Clusters: map[string]config.ClusterTags{}}
+	for _, tag := range tags {
+		cfg.Clusters[ctxName] = tag
+	}
 	clusters := cluster.NewManager(cfg, []string{kc}, ev.emit, cluster.ManagerOptions{})
 	informers := cache.NewManager(func(id string) (*cluster.Conn, bool) { return clusters.Get(id) }, cache.Options{})
 	co := core.New(core.Deps{Config: cfg, ConfigDir: t.TempDir(), Clusters: clusters, Cache: informers, Emit: ev.emit})

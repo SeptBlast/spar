@@ -170,7 +170,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set); PLANNED (helm, metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 41 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 45 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -215,12 +215,16 @@ flowchart TB
 | 39 | `DrainPreview` | `(ObjectRef, DrainOptions) → DrainPlan` | only if connected | Pods to evict and blockers with reasons and PDB names (`k8s.io/kubectl/pkg/drain`); read-only allowed | C1 |
 | 40 | `Drain` | `(ObjectRef, DrainOptions) → sessionID` | only if connected | Cordons, then evicts in a `drain` session with progress lines; production needs `Confirm == node name`; cancel leaves the node cordoned; read-only cancels a running drain; audited | C1 |
 | 41 | `DeleteMany` | `([]ObjectRef, DeleteOptions) → []DeleteResult` | only if connected | Per-item results, 4 at a time; production needs `delete <count>` per cluster; read-only items refused; one audit entry per item | C1 |
+| 42 | `OpenMultiLogs` | `(ops.MultiLogsRequest) → sessionID` | only if connected | Logs of a workload's or selector's pods in one `logs` session; watches for new pods; at most 50 sources; `session-data` names `source` and `sourceState`; read-only allowed; audited as `open-logs` with the selector | C2 |
+| 43 | `OpenDebug` | `(ops.DebugRequest) → sessionID` | only if connected | Adds an ephemeral container, waits (2 min) until it runs, attaches a TTY; `readOnly` → forbidden; audited with pod, target and image | C2 |
+| 44 | `OpenNodeShell` | `(ObjectRef) → sessionID` | only if connected | Privileged pod in `kube-system` on a Node, attached and deleted with the session; needs the cluster's `nodeShell` tag; `readOnly` → forbidden; orphans of this install (not of another running process, told apart by an `flock` in `~/.spar/instances/`) removed on the next `ConnectCluster`; failed deletes retried, then on the next Ready, and reported as `node-shell-leftover`; audited | C2 |
+| 45 | `FrontendReady` | `() → error` | no | Called by each new page: closes the log, shell, debug and node shell sessions of an earlier one (webview reload) | C2 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
 "Only if connected" means the method calls `core.conn`, which uses the non-blocking `cluster.Manager.Get`. For a known cluster that is not connected it returns `unreachable` "cluster %q is not connected; connect it first"; for an unknown ID, `not_found`. It never dials (§5). `PodMetrics` keys its map by `namespace/name`.
 
-**Push events** (one tagged stream, `event.Event`): `snapshot`, `delta`, `resync`, `object`, `object-deleted`, `error` (terminal, ends one subscription; added in Task 28b) from `stream`; `cluster-state` from `cluster` and `core`; `session-data` and `config-error` from `core`; `session-closed` from `ops`. Every synchronous error is an `*apierr.Error` with a stable code: `unreachable`, `forbidden`, `conflict`, `not_found`, `invalid`, `auth_expired`, `internal`.
+**Push events** (one tagged stream, `event.Event`): `snapshot`, `delta`, `resync`, `object`, `object-deleted`, `error` (terminal, ends one subscription; added in Task 28b) from `stream`; `cluster-state` from `cluster` and `core`; `session-data`, `config-error` and `node-shell-leftover` from `core`; `session-closed` from `ops`. Every synchronous error is an `*apierr.Error` with a stable code: `unreachable`, `forbidden`, `conflict`, `not_found`, `invalid`, `auth_expired`, `internal`.
 
 ---
 
@@ -238,7 +242,7 @@ flowchart TB
     stream["stream<br/>Hub, Query, Row, Coalescer,<br/>DropCluster"]
     cache["cache<br/>informer Manager, Scopes,<br/>StripTransform, SyncTiming"]
     cluster["cluster<br/>kubeconfig, Manager, health,<br/>provider, watch, MarkAuthExpired"]
-    ops["ops<br/>session Registry, logs, exec"]
+    ops["ops<br/>session Registry, logs, exec, attach"]
     resources["resources<br/>discovery, columns, status,<br/>accelerator, pod"]
     audit["audit<br/>JSONL FileLogger"]
     config["config<br/>config.yaml, tags, hotbar"]
@@ -300,7 +304,7 @@ Notes:
 | `resources` | Discovery into `ResourceType` and category (incl. `Device Resources` for `resource.k8s.io`, Gateway API under Network), built-in and CRD (`additionalPrinterColumns`, JSONPath) columns, status classification, accelerator table and detection, Pod container states, owner links and warnings. | `Discover`, `Category`, `ColumnsFor`, `NodeAccelerator`, `AcceleratorResources`, `PodContainers`, `ControllerOwner`, `PodWarning`, `PodNotReadySince` |
 | `cache` | Shared dynamic informers keyed by `(cluster, GVR, namespace)`; ref counting; idle grace (60 s default, configurable); metadata-only informers for Secrets; strip transform; SSAR scope selection; gzip-LIST initial sync (WatchList opt-in); cold-start timing; entries built on a replaced connection are rebuilt; RBAC refusal fails `Acquire` promptly; auth-error stop of a connection's informers. | `Manager.Acquire/Peek/SetGrace/StopCluster/Timings/ActiveCount/Shutdown`, `Handle.Store/AddHandler/Release/Conn`, `Options{Grace, WatchList, OnAuthError, OnForbidden}`, `Scopes`, `StripTransform`, `SyncTiming`, `WithSSAR` |
 | `stream` | Per-subscription event streams over shared informers: filter, rows, 150 ms coalesced deltas, resync on overflow (2,000 keys), object subscriptions, terminal `error` on cluster drop. Rows carry `accelerator`, `containers`, `owner`, `warning`, `notReadySince`. | `Hub.Subscribe/SubscribeObject/Unsubscribe/DropCluster/Count/Close`, `Query`, `Row`, `Coalescer`, `Matcher`, `BuildRow` |
-| `ops` | Long-running sessions (at most 64; input, resize, close, `session-closed`). Log streaming (batches of 50 ms, 500 lines or 1 MiB; lines capped at 64 KiB). Exec over WebSocket with SPDY fallback, `/bin/bash` then `/bin/sh`, or a given command. | `Registry.Start/Input/Resize/Close/CloseCluster/CloseAll`, `StreamLogs`, `Exec` |
+| `ops` | Long-running sessions (at most 64; input, resize, close, `session-closed`). Log streaming (batches of 50 ms, 500 lines or 1 MiB; lines capped at 64 KiB). Exec over WebSocket with SPDY fallback, `/bin/bash` then `/bin/sh`, or a given command. Attach for debug containers and node shells. Multi-pod log merging over a pod watch (at most 50 sources). | `Registry.Start/Input/Resize/Close/CloseCluster/CloseAll`, `StreamLogs`, `Exec` |
 | `audit` | JSONL audit log (`~/.spar/audit.jsonl`, `0600`), rotated at 10 MiB with 5 rotated files. | `Entry`, `Logger`, `FileLogger`, `CurrentUser` |
 | `core` | Implements `API`. Bootstrap wiring, guards (`readOnly`, `production`, native confirmation), audit recording, Secret masking, no-dial `conn`, per-cluster type cache invalidated by a CRD informer (with an epoch guard) and a discovery disk cache, cross-cluster column check, resource summaries, `PodMetrics`, settings and kubeconfig editing, disconnect hook `dropCluster`. | `Bootstrap`, `New`, `Core`, `Options`, `Deps`, `Shutdown` |
 | `buildinfo` | Release version set at link time. | `Version` |

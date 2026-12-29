@@ -2,13 +2,16 @@ import { createStore, type StoreApi } from 'zustand/vanilla'
 import { isUsable, type ClusterStore } from '@/features/clusters/clusterStore'
 import { RingBuffer } from '@/features/logs/ringBuffer'
 import { useAppSettings } from '@/features/settings/appSettings'
+import { useLeftoverShells } from '@/features/shells/leftovers'
 import { toSparError, type Transport } from '@/transport/transport'
-import type { ApiError, ObjectRef, SparEvent } from '@/transport/types'
+import type { ApiError, LogSourceState, ObjectRef, SparEvent } from '@/transport/types'
 
 /** Lines a log tab keeps (spec §6.7, a setting): older lines are dropped. */
 const logCapacity = () => useAppSettings.getState().logBufferLines
 /** Lines of history a new log tab asks the API server for (spec §5.1). */
 export const DEFAULT_TAIL_LINES = 1000
+/** History lines per source of a new multi-pod log tab. */
+export const MULTI_TAIL_LINES = 100
 /** Characters of shell output kept for a terminal that mounts late. */
 const EXEC_BACKLOG = 1 << 20
 /** Sessions whose early events (before Open* resolved) are held. */
@@ -35,6 +38,32 @@ export interface OpenTarget {
   command?: string[]
 }
 
+/** The pods a multi-pod log tab follows: a workload's, or a selector's. */
+export interface MultiSource {
+  /** '' when `selector` is used. */
+  resource: string
+  name: string
+  selector: string
+}
+
+/** What a debug container runs. */
+export interface DebugOptions {
+  target: string
+  image: string
+  command: string[]
+}
+
+/** One source ("pod/container") of a multi-pod log tab. */
+export interface LogSource {
+  state: LogSourceState
+  error?: ApiError
+}
+
+export type DockKind = 'logs' | 'multilogs' | 'exec' | 'debug' | 'nodeshell' | 'drain'
+
+/** The kinds shown as a terminal. */
+export const isTerminal = (kind: DockKind) => kind === 'exec' || kind === 'debug' || kind === 'nodeshell'
+
 /**
  * idle: never opened in this run (restored from a saved layout) — the pane
  * offers Reconnect, sessions are never auto-restored. opening: Open* is in
@@ -45,7 +74,7 @@ export type TabStatus = 'idle' | 'opening' | 'live' | 'ended'
 
 export interface DockTab {
   id: string
-  kind: 'logs' | 'exec' | 'drain'
+  kind: DockKind
   title: string
   cluster: string
   sessionId: string | null
@@ -60,6 +89,10 @@ export interface DockTab {
   tailLines: number
   /** Logs only: only lines this recent, in seconds; 0 means any age. */
   sinceSeconds: number
+  /** Multi-pod logs only; container '' then means all. */
+  multi?: MultiSource
+  /** Debug terminals only. */
+  debug?: DebugOptions
   /** Drain only: the user cancelled it. */
   cancelled?: boolean
   /** Shell only: a custom command; absent runs the default shell. */
@@ -75,7 +108,7 @@ export interface DockSnapshot {
   open: boolean
   height: number
   active: string | null
-  tabs: (Pick<DockTab, 'id' | 'kind' | 'title' | 'cluster' | 'ref' | 'container' | 'containers' | 'previous' | 'timestamps' | 'command'> &
+  tabs: (Pick<DockTab, 'id' | 'kind' | 'title' | 'cluster' | 'ref' | 'container' | 'containers' | 'previous' | 'timestamps' | 'command' | 'multi'> &
     // Saved only when not the default.
     Partial<Pick<DockTab, 'tailLines' | 'sinceSeconds'>>)[]
 }
@@ -93,6 +126,12 @@ export interface DockState {
   openLogs(target: OpenTarget): Promise<string>
   /** Open a shell tab (bash, falling back to sh) and its session. */
   openExec(target: OpenTarget): Promise<string>
+  /** Open a tab following the logs of every pod of a workload or selector. */
+  openMultiLogs(ref: ObjectRef, source: MultiSource): Promise<string>
+  /** Open a terminal in a new debug container of a pod. */
+  openDebug(pod: ObjectRef, options: DebugOptions): Promise<string>
+  /** Open a privileged shell on a node. */
+  openNodeShell(node: ObjectRef): Promise<string>
   /** Open a tab following a node drain session already started by Drain. */
   openDrain(node: ObjectRef, sessionId: string): string
   /** Stop a running drain; the node stays cordoned. */
@@ -117,6 +156,10 @@ export interface DockState {
 
   /** The log buffer of a tab (a new buffer after each restart). */
   logs(tabId: string): RingBuffer<string>
+  /** Multi-pod logs: the source of each line of logs(), in step with it. */
+  logSources(tabId: string): RingBuffer<string>
+  /** Multi-pod logs: the sources seen, in order of appearance. */
+  sources(tabId: string): ReadonlyMap<string, LogSource>
   /** Shell output not yet trimmed, for a terminal that mounts late. */
   execBacklog(tabId: string): string
   /** Notify on new data for a tab; null means the stream restarted. */
@@ -148,6 +191,8 @@ const clampHeight = (px: number) => Math.round(Math.min(MAX_DOCK_HEIGHT, Math.ma
  */
 export function createDockStore(t: Transport, clusters: ClusterStore): DockStore {
   const logBuffers = new Map<string, RingBuffer<string>>()
+  const sourceBuffers = new Map<string, RingBuffer<string>>()
+  const sourceStates = new Map<string, Map<string, LogSource>>()
   const execOut = new Map<string, { chunks: string[]; size: number }>()
   const listeners = new Map<string, Set<(c: DockChunk) => void>>()
   /** sessionId → the tab and epoch it belongs to. */
@@ -178,8 +223,41 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
     }
 
     const resetBuffers = (x: DockTab) => {
-      if (x.kind !== 'exec') logBuffers.set(x.id, new RingBuffer<string>(logCapacity()))
-      else execOut.set(x.id, { chunks: [], size: 0 })
+      if (isTerminal(x.kind)) execOut.set(x.id, { chunks: [], size: 0 })
+      else logBuffers.set(x.id, new RingBuffer<string>(logCapacity()))
+      if (x.kind === 'multilogs') {
+        sourceBuffers.set(x.id, new RingBuffer<string>(logCapacity()))
+        sourceStates.set(x.id, new Map())
+      }
+    }
+
+    const openSession = (x: DockTab): Promise<string> => {
+      const { cluster, ref, container } = x
+      const history = {
+        ...(x.tailLines > 0 && { tailLines: x.tailLines }),
+        ...(x.sinceSeconds > 0 && { sinceSeconds: x.sinceSeconds }),
+      }
+      const pod = { cluster, namespace: ref.namespace, pod: ref.name }
+      switch (x.kind) {
+        case 'multilogs':
+          return t.call('OpenMultiLogs', {
+            cluster,
+            namespace: ref.namespace,
+            ...(x.multi ?? { resource: '', name: '', selector: '' }),
+            container,
+            follow: true,
+            timestamps: x.timestamps,
+            ...history,
+          })
+        case 'debug':
+          return t.call('OpenDebug', { ...pod, ...(x.debug ?? { target: '', image: '', command: [] }) })
+        case 'nodeshell':
+          return t.call('OpenNodeShell', ref)
+        case 'logs':
+          return t.call('OpenLogs', { ...pod, container, follow: true, previous: x.previous, timestamps: x.timestamps, ...history })
+        default:
+          return t.call('OpenExec', { ...pod, container, command: x.command ?? [] })
+      }
     }
 
     /** (Re)open the session of tab `id` with its current options. */
@@ -196,30 +274,18 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       const info = cs.clusters.find((c) => c.id === x.cluster)
       let refusal: ApiError | null = null
       if (!isUsable(cs, x.cluster)) refusal = { code: 'unreachable', message: 'Cluster is not connected' }
-      else if (x.kind === 'exec' && info?.tags.readOnly) refusal = { code: 'forbidden', message: 'Cluster is read-only' }
+      else if (isTerminal(x.kind) && info?.tags.readOnly) refusal = { code: 'forbidden', message: 'Cluster is read-only' }
+      else if (x.kind === 'nodeshell' && !info?.tags.nodeShell)
+        refusal = { code: 'forbidden', message: 'Node shell is not enabled for this cluster' }
       if (refusal) {
         patch(id, { epoch, sessionId: null, status: 'ended', error: refusal })
         return
       }
 
       patch(id, { epoch, sessionId: null, status: 'opening', error: null })
-      const { ref, container } = x
       let sessionId: string
       try {
-        sessionId =
-          x.kind === 'logs'
-            ? await t.call('OpenLogs', {
-                cluster: x.cluster,
-                namespace: ref.namespace,
-                pod: ref.name,
-                container,
-                follow: true,
-                previous: x.previous,
-                timestamps: x.timestamps,
-                ...(x.tailLines > 0 && { tailLines: x.tailLines }),
-                ...(x.sinceSeconds > 0 && { sinceSeconds: x.sinceSeconds }),
-              })
-            : await t.call('OpenExec', { cluster: x.cluster, namespace: ref.namespace, pod: ref.name, container, command: x.command ?? [] })
+        sessionId = await openSession(x)
       } catch (e) {
         const err = toSparError(e)
         if (tab(id)?.epoch === epoch) patch(id, { status: 'ended', error: { code: err.code, message: err.message } })
@@ -242,30 +308,43 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       for (const ev of early ?? []) deliver(ev)
     }
 
-    const open = async (kind: DockTab['kind'], target: OpenTarget) => {
-      const id = newTabId()
-      const x: DockTab = {
-        id,
-        kind,
-        title: target.command?.length ? `${target.pod}/${target.container} $ ${target.command.join(' ')}` : `${target.pod}/${target.container}`,
-        cluster: target.cluster,
-        sessionId: null,
-        ref: { cluster: target.cluster, gvr: PODS, namespace: target.namespace, name: target.pod },
-        container: target.container,
-        containers: target.containers,
-        ...(target.command?.length && { command: target.command }),
-        previous: false,
-        timestamps: false,
-        tailLines: DEFAULT_TAIL_LINES,
-        sinceSeconds: 0,
-        status: 'opening',
-        error: null,
-        epoch: 0,
-      }
-      set((s) => ({ tabs: [...s.tabs, x], active: id, open: true }))
-      await start(id)
-      return id
+    /** A tab of `kind` over `ref`, with every option at its default. */
+    const newTab = (kind: DockKind, title: string, ref: ObjectRef, over: Partial<DockTab> = {}): DockTab => ({
+      id: newTabId(),
+      kind,
+      title,
+      cluster: ref.cluster,
+      sessionId: null,
+      ref,
+      container: '',
+      containers: [],
+      previous: false,
+      timestamps: false,
+      tailLines: DEFAULT_TAIL_LINES,
+      sinceSeconds: 0,
+      status: 'opening',
+      error: null,
+      epoch: 0,
+      ...over,
+    })
+
+    const add = (x: DockTab) => set((s) => ({ tabs: [...s.tabs, x], active: x.id, open: true }))
+
+    const open = async (x: DockTab) => {
+      add(x)
+      await start(x.id)
+      return x.id
     }
+
+    const openPod = (kind: 'logs' | 'exec', target: OpenTarget) =>
+      open(
+        newTab(
+          kind,
+          target.command?.length ? `${target.pod}/${target.container} $ ${target.command.join(' ')}` : `${target.pod}/${target.container}`,
+          { cluster: target.cluster, gvr: PODS, namespace: target.namespace, name: target.pod },
+          { container: target.container, containers: target.containers, ...(target.command?.length && { command: target.command }) },
+        ),
+      )
 
     return {
       tabs: [],
@@ -273,33 +352,25 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       open: false,
       height: DEFAULT_DOCK_HEIGHT,
 
-      openLogs: (target) => open('logs', target),
-      openExec: (target) => open('exec', target),
+      openLogs: (target) => openPod('logs', target),
+      openExec: (target) => openPod('exec', target),
+      openMultiLogs: (ref, multi) =>
+        open(
+          newTab('multilogs', multi.resource ? `${multi.name} (all pods)` : `${multi.selector} (all pods)`, ref, {
+            multi,
+            tailLines: MULTI_TAIL_LINES,
+          }),
+        ),
+      openDebug: (pod, debug) => open(newTab('debug', `debug ${pod.name}`, pod, { debug })),
+      openNodeShell: (node) => open(newTab('nodeshell', `node shell ${node.name} (privileged)`, node)),
       reconnect: (id) => start(id),
 
       openDrain(node, sessionId) {
-        const id = newTabId()
-        const x: DockTab = {
-          id,
-          kind: 'drain',
-          title: `drain ${node.name}`,
-          cluster: node.cluster,
-          sessionId: null,
-          ref: node,
-          container: '',
-          containers: [],
-          previous: false,
-          timestamps: false,
-          tailLines: DEFAULT_TAIL_LINES,
-          sinceSeconds: 0,
-          status: 'opening',
-          error: null,
-          epoch: 0,
-        }
+        const x = newTab('drain', `drain ${node.name}`, node)
         resetBuffers(x)
-        set((s) => ({ tabs: [...s.tabs, x], active: id, open: true }))
-        adopt(id, x.epoch, sessionId)
-        return id
+        add(x)
+        adopt(x.id, x.epoch, sessionId)
+        return x.id
       },
 
       cancelDrain(id) {
@@ -311,9 +382,9 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
 
       async restartLogs(id, p) {
         const x = tab(id)
-        if (!x || x.kind !== 'logs') return
+        if (!x || (x.kind !== 'logs' && x.kind !== 'multilogs')) return
         const container = p.container ?? x.container
-        patch(id, { ...p, title: `${x.ref.name}/${container}` })
+        patch(id, { ...p, ...(x.kind === 'logs' && { title: `${x.ref.name}/${container}` }) })
         await start(id)
       },
 
@@ -322,6 +393,8 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
         if (!x) return
         retire(x.sessionId)
         logBuffers.delete(id)
+        sourceBuffers.delete(id)
+        sourceStates.delete(id)
         execOut.delete(id)
         listeners.delete(id)
         set((s) => {
@@ -339,13 +412,13 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
 
       input(id, data) {
         const x = tab(id)
-        if (x?.kind !== 'exec' || x.status !== 'live' || !x.sessionId) return
+        if (!x || !isTerminal(x.kind) || x.status !== 'live' || !x.sessionId) return
         t.call('SessionInput', x.sessionId, data).catch(() => {})
       },
 
       resize(id, cols, rows) {
         const x = tab(id)
-        if (x?.kind !== 'exec' || x.status !== 'live' || !x.sessionId || cols < 1 || rows < 1) return
+        if (!x || !isTerminal(x.kind) || x.status !== 'live' || !x.sessionId || cols < 1 || rows < 1) return
         t.call('SessionResize', x.sessionId, cols, rows).catch(() => {})
       },
 
@@ -356,6 +429,21 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
           logBuffers.set(id, b)
         }
         return b
+      },
+
+      logSources(id) {
+        let b = sourceBuffers.get(id)
+        if (!b) {
+          b = new RingBuffer<string>(logCapacity())
+          sourceBuffers.set(id, b)
+        }
+        return b
+      },
+
+      sources(id) {
+        let m = sourceStates.get(id)
+        if (!m) sourceStates.set(id, (m = new Map()))
+        return m
       },
 
       execBacklog: (id) => execOut.get(id)?.chunks.join('') ?? '',
@@ -375,8 +463,9 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
           open: s.open,
           height: s.height,
           active: s.active,
-          // A drain cannot be reopened, so its tab is not saved.
-          tabs: s.tabs.filter((x) => x.kind !== 'drain').map(({ id, kind, title, cluster, ref, container, containers, previous, timestamps, command, tailLines, sinceSeconds }) => ({
+          // A drain cannot be reopened, and reopening a debug container or node
+          // shell creates a new one: their tabs are not saved.
+          tabs: s.tabs.filter((x) => x.kind !== 'drain' && x.kind !== 'debug' && x.kind !== 'nodeshell').map(({ id, kind, title, cluster, ref, container, containers, previous, timestamps, command, tailLines, sinceSeconds, multi }) => ({
             ...(tailLines !== DEFAULT_TAIL_LINES && { tailLines }),
             ...(sinceSeconds > 0 && { sinceSeconds }),
             id,
@@ -389,6 +478,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
             previous,
             timestamps,
             ...(command && { command }),
+            ...(multi && { multi }),
           })),
         }
       },
@@ -417,6 +507,7 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
   })
 
   function deliver(ev: SparEvent) {
+    if (ev.type === 'node-shell-leftover') useLeftoverShells.getState().add(ev.error.message)
     if (ev.type !== 'session-data' && ev.type !== 'session-closed') return
     const owner = owners.get(ev.sessionId)
     if (!owner) {
@@ -440,10 +531,11 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
       notify(x.id, {})
       return
     }
-    if (x.kind !== 'exec' && ev.lines?.length) {
+    if (x.kind === 'multilogs' && ev.source) deliverSource(x, ev.source, ev)
+    if (!isTerminal(x.kind) && ev.lines?.length) {
       store.getState().logs(x.id).push(ev.lines)
       notify(x.id, { lines: ev.lines })
-    } else if (x.kind === 'exec' && ev.data) {
+    } else if (isTerminal(x.kind) && ev.data) {
       const out = execOut.get(x.id) ?? { chunks: [], size: 0 }
       out.chunks.push(ev.data)
       out.size += ev.data.length
@@ -453,6 +545,25 @@ export function createDockStore(t: Transport, clusters: ClusterStore): DockStore
     }
   }
 
+  /** Record a multi-pod log source's state and the source of its lines. */
+  function deliverSource(x: DockTab, source: string, ev: SparEvent & { type: 'session-data' }) {
+    const known = store.getState().sources(x.id) as Map<string, LogSource>
+    if (ev.lines?.length) store.getState().logSources(x.id).push(new Array<string>(ev.lines.length).fill(source))
+    if (!ev.sourceState) return
+    known.set(source, { state: ev.sourceState, ...(ev.error && { error: ev.error }) })
+    // The container picker offers every name seen, also after narrowing it.
+    const name = source.slice(source.indexOf('/') + 1)
+    if (!x.containers.some((c) => c.name === name)) {
+      store.setState((s) => ({
+        tabs: s.tabs.map((y) => (y.id === x.id ? { ...y, containers: [...y.containers, { name, kind: 'main' }] } : y)),
+      }))
+    }
+    notify(x.id, {})
+  }
+
   t.onEvent(deliver)
+  // A new store means a new page: close what an earlier one (before a webview
+  // reload) left open, or it would run with no tab to close it from.
+  t.call('FrontendReady').catch(() => {})
   return store
 }

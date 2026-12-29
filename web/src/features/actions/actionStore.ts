@@ -2,8 +2,11 @@ import { create } from 'zustand'
 import type { ObjectRef } from '@/transport/types'
 import type { WorkloadAction } from './workloadActions'
 
+/** An action with a dialog: a workload or node action, or a pod's debug container. */
+export type DialogAction = WorkloadAction | 'debug'
+
 export interface ActionRequest {
-  action: WorkloadAction
+  action: DialogAction
   /** One object, or several for a bulk action. Never empty. */
   targets: ObjectRef[]
   /** Distinguishes repeats, so each request gets a fresh dialog. */
@@ -17,7 +20,7 @@ export interface ActionRequest {
  */
 export const useActionRequest = create<{
   request: ActionRequest | null
-  open(action: WorkloadAction, targets: ObjectRef[]): void
+  open(action: DialogAction, targets: ObjectRef[]): void
   close(): void
 }>()((set, get) => ({
   request: null,
