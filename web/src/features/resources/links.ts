@@ -49,10 +49,14 @@ export function openNamespace(paneId: string, namespace: string) {
 /**
  * openObject shows `target`'s table in the pane (same cluster) and selects
  * the object, with back history. The text filters belong to the previous
- * type and are cleared so the target row is not filtered out.
+ * type and are cleared, and a namespace filter that excludes the target is
+ * lifted, so the target row is not filtered out.
  */
 export function openObject(paneId: string, cluster: string, target: KindTarget, namespace: string, name: string) {
+  const shown = usePanes.getState().panes.find((p) => p.id === paneId)?.namespaces
+  const hidden = target.namespaced && !!shown?.length && !shown.includes(namespace)
   usePanes.getState().navigate(paneId, {
+    ...(hidden && { namespaces: [] }),
     view: 'resources',
     gvr: target.gvr,
     search: '',

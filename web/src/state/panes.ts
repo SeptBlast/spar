@@ -7,7 +7,7 @@ import type { Sort } from './rows'
  * What a pane shows: a resource table (`gvr`), or one of the cluster views
  * of the navigation tree (spec §6.4).
  */
-export type PaneView = 'resources' | 'overview' | 'applications' | 'helm-releases' | 'helm-charts'
+export type PaneView = 'resources' | 'overview' | 'applications' | 'helm-releases' | 'helm-charts' | 'gitops-drift'
 
 /**
  * One workspace pane (spec §6.2): its own cluster, resource type, filters

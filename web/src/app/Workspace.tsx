@@ -8,6 +8,7 @@ import { ClusterPicker } from '@/features/catalog/ClusterPicker'
 import { HEALTH_DOT_CLASS, shortName, STATE_LABEL } from '@/features/clusters/health'
 import { isViewable } from '@/features/clusters/clusterStore'
 import { useClusterUsable, useClusterViewable } from '@/features/clusters/useClusterUsable'
+import { DriftView } from '@/features/gitops/DriftView'
 import { useDiscovery } from '@/features/nav/discovery'
 import { usePaneTypeGuard } from '@/features/nav/usePanesFollowCatalog'
 import { Splitter } from '@/features/layout/Splitter'
@@ -175,6 +176,7 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
     )
   else if (pane?.view === 'overview') body = <ClusterOverview paneId={paneId} />
   else if (pane?.view === 'applications') body = <ApplicationsView paneId={paneId} />
+  else if (pane?.view === 'gitops-drift') body = <DriftView paneId={paneId} />
   else if (pane?.view === 'helm-releases')
     body = (
       <Suspense fallback={helmLoading}>

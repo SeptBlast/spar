@@ -1,5 +1,7 @@
 import type { ComponentType } from 'react'
 import type { ObjectRef } from '@/transport/types'
+import { ArgoApplicationOverview, ArgoApplicationSetOverview, FluxOverview } from '@/features/gitops/GitOpsOverview'
+import { FLUX_RESOURCES } from '@/features/gitops/kinds'
 import { PodOverview } from './PodOverview'
 import {
   ConfigMapOverview,
@@ -48,6 +50,9 @@ const RENDERERS: Record<string, ComponentType<OverviewProps>> = {
   '/persistentvolumes': PVOverview,
   '/nodes': NodeOverview,
   '/namespaces': NamespaceOverview,
+  'argoproj.io/applications': ArgoApplicationOverview,
+  'argoproj.io/applicationsets': ArgoApplicationSetOverview,
+  ...Object.fromEntries(FLUX_RESOURCES.map((r) => [`${r.group}/${r.resource}`, FluxOverview])),
 }
 
 /** overviewFor returns the kind-specific renderer for ref, if any. */

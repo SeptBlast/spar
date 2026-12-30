@@ -5,17 +5,21 @@ import {
   CircleCheck,
   CirclePause,
   CirclePlay,
+  GitPullRequestArrow,
   Pause,
   Play,
+  RefreshCcwDot,
+  RefreshCw,
   RotateCw,
   Scaling,
   Undo2,
   Zap,
   type LucideIcon,
 } from 'lucide-react'
+import { ARGO_GROUP, FLUX_RESOURCES } from '@/features/gitops/kinds'
 import type { GVR } from '@/transport/types'
 
-/** The workload, node and port-forward actions (spec §5.5). */
+/** The workload, node, port-forward and GitOps actions (spec §5.5, §6.8). */
 export type WorkloadAction =
   | 'scale'
   | 'restart'
@@ -29,6 +33,13 @@ export type WorkloadAction =
   | 'uncordon'
   | 'drain'
   | 'forward'
+  | 'argo-sync'
+  | 'argo-refresh'
+  | 'argo-hard-refresh'
+  | 'flux-reconcile'
+  | 'flux-reset'
+  | 'flux-suspend'
+  | 'flux-resume'
 
 export const WORKLOAD_ACTIONS: Record<WorkloadAction, { label: string; icon: LucideIcon; bulk?: boolean }> = {
   scale: { label: 'Scale…', icon: Scaling },
@@ -43,6 +54,13 @@ export const WORKLOAD_ACTIONS: Record<WorkloadAction, { label: string; icon: Luc
   uncordon: { label: 'Uncordon', icon: CircleCheck, bulk: true },
   drain: { label: 'Drain…', icon: ArrowDownToLine },
   forward: { label: 'Port forward…', icon: Cable },
+  'argo-sync': { label: 'Sync…', icon: GitPullRequestArrow },
+  'argo-refresh': { label: 'Refresh', icon: RefreshCw, bulk: true },
+  'argo-hard-refresh': { label: 'Hard refresh', icon: RefreshCcwDot },
+  'flux-reconcile': { label: 'Reconcile now', icon: RefreshCw, bulk: true },
+  'flux-reset': { label: 'Reconcile and reset retries', icon: RotateCw },
+  'flux-suspend': { label: 'Suspend reconciliation', icon: CirclePause, bulk: true },
+  'flux-resume': { label: 'Resume reconciliation', icon: CirclePlay, bulk: true },
 }
 
 /** Keyed "group/resource". */
@@ -56,6 +74,10 @@ const APPLICABLE: Record<string, WorkloadAction[]> = {
   '/pods': ['forward'],
   '/services': ['forward'],
 }
+
+APPLICABLE[`${ARGO_GROUP}/applications`] = ['argo-sync', 'argo-refresh', 'argo-hard-refresh']
+for (const r of FLUX_RESOURCES) APPLICABLE[`${r.group}/${r.resource}`] = ['flux-reconcile', 'flux-suspend', 'flux-resume']
+APPLICABLE['helm.toolkit.fluxcd.io/helmreleases'] = ['flux-reconcile', 'flux-reset', 'flux-suspend', 'flux-resume']
 
 const NONE: WorkloadAction[] = []
 

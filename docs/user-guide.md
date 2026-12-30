@@ -68,7 +68,7 @@ Sort order and **Hide unreachable clusters** are in **Settings > General**.
 
 ## Navigation
 
-Expanding a connected cluster shows its navigation tree, built from what the API server serves: Overview, Applications (workloads grouped by their `part-of` or `name` labels), Nodes, Workloads, Config, Network (Services, Endpoints, EndpointSlices and NetworkPolicies, with **Ingress** and **Gateway** subfolders), Storage, Device Resources (DRA), Namespaces, Events, Access Control and Custom Resources. Entries the cluster does not serve are hidden.
+Expanding a connected cluster shows its navigation tree, built from what the API server serves: Overview, Applications (workloads grouped by their `part-of` or `name` labels), Nodes, Workloads, Config, Network (Services, Endpoints, EndpointSlices and NetworkPolicies, with **Ingress** and **Gateway** subfolders), Storage, Device Resources (DRA), Namespaces, Events, Access Control, [GitOps](#gitops-argo-cd-and-flux) and Custom Resources. Entries the cluster does not serve are hidden.
 
 Links in tables and details (for example Controlled By, Node, Namespace) open the target in the same pane. Go back and forward with ⌘[ and ⌘].
 
@@ -157,6 +157,24 @@ Actions are in the detail panel's action bar, the row menu (right-click) and ⌘
 
   On a production cluster you type the node's name. The node is cordoned first. Progress shows in a dock tab, where **Cancel** stops the drain and leaves the node cordoned. Pods held by a PodDisruptionBudget are retried until the timeout.
 - Several rows selected: **Delete**, **Restart**, **Suspend**/**Resume** and **Cordon**/**Uncordon** apply to all of them. Deleting on a production cluster asks you to type `delete <count>` for that cluster. Failures are listed per object.
+
+## GitOps: Argo CD and Flux
+
+A **GitOps** folder appears in the navigation tree when the cluster has Argo CD or Flux CRDs. Only the kinds the cluster serves are listed. These kinds no longer appear under Custom Resources.
+
+| Kind | Columns | Actions |
+|---|---|---|
+| Argo CD Application | sync, health, revision, target cluster and namespace, last sync, operation | Sync, Refresh, Hard refresh |
+| Argo CD ApplicationSet | status, project, generated applications, error message | none |
+| Flux Kustomization, HelmRelease, GitRepository, OCIRepository, HelmRepository | Ready, revision, last applied, suspended, message | Reconcile now, Suspend reconciliation, Resume reconciliation; HelmRelease also Reconcile and reset retries |
+
+- An Application's detail lists the resources it manages, by kind, with their sync state and, if Argo CD records it, their health. A name opens the object when the application deploys into the cluster you are looking at.
+- **Sync** asks Argo CD to sync, as `argocd app sync` does (the previous operation's recorded state is cleared, so none of its options carry over). You can give a revision, **Prune** (delete resources that are no longer in Git) and **Dry run**. It is refused while another operation is requested, and for another revision while auto-sync is on. On a production cluster a pruning sync asks you to type the application's name; dry runs do not.
+- **Refresh** makes Argo CD compare with Git again; **Hard refresh** also drops its cached manifests.
+- **Reconcile now** does what `flux reconcile` does (without `--with-source`). Resume a suspended object before reconciling it. A HelmRelease that has run out of retries shows as Stalled and a plain reconcile does not retry it: use **Reconcile and reset retries**, which does what `flux reconcile hr --reset` does.
+- **GitOps ▸ Drift** (also in ⌘K) lists Applications that are out of sync, degraded or missing, or that Argo CD cannot compare (sync `Unknown` with a comparison or spec error), with their out-of-sync resources, and Flux objects that are stalled or not ready, each with the controller's message. It reads when you open it and on **Refresh**.
+
+Actions use your Kubernetes permissions: Spar patches the objects and never talks to the Argo CD API server, so Argo CD's own roles and sync windows are not checked by Spar (the Argo CD controller still applies sync windows).
 
 ## Helm
 
@@ -324,7 +342,7 @@ Single-key shortcuts are ignored while you type in a field, the YAML editor or a
 
 Spar records changes and sensitive actions in `~/.spar/audit.jsonl`, one JSON object per line, mode `0600`. The file rotates at 10 MiB; `audit.jsonl.1` to `.5` are kept.
 
-Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`, `port-forward-start`, `port-forward-stop`, `port-forward-save`, `port-forward-delete-saved`, `helm-install`, `helm-upgrade`, `helm-rollback`, `helm-uninstall`, `helm-repo-add`, `helm-repo-remove`, `helm-repo-update`. A Helm action is recorded when it starts and again when it ends. Failed and refused attempts are recorded too.
+Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`, `port-forward-start`, `port-forward-stop`, `port-forward-save`, `port-forward-delete-saved`, `helm-install`, `helm-upgrade`, `helm-rollback`, `helm-uninstall`, `helm-repo-add`, `helm-repo-remove`, `helm-repo-update`, `argocd-sync`, `argocd-refresh`, `flux-reconcile` (`detail` says `reset=true` or `false`), `flux-suspend` (`detail` says `suspend=true` or `false`). A Helm action is recorded when it starts and again when it ends. Failed and refused attempts are recorded too.
 
 Fields: `ts` (UTC), `user` (your macOS user name), `cluster`, `verb`, `group`, `version`, `resource`, `namespace`, `name`, `container`, `command`, `detail`, `result` (`ok` or `error`), `error`, `appVersion`. Empty `container`, `command`, `detail`, `error` and `appVersion` are omitted.
 
@@ -409,5 +427,6 @@ For maintainers:
 - Tables, details, editor: `web/src/features/resources/`, `features/details/`, `features/editor/`, `features/actions/`
 - Logs and shell: `internal/ops/`, `web/src/features/logs/`, `features/terminal/`, `features/dock/dockStore.ts`
 - Helm: `internal/helm/`, `internal/core/helm.go`, `web/src/features/helm/`
+- GitOps: `internal/core/gitops.go`, `internal/resources/gitops.go`, `web/src/features/gitops/`
 - Port forwarding: `internal/forward/`, `internal/core/forward.go`, `web/src/features/forwards/`
 - Compare: `web/src/features/compare/`; GPU: `internal/resources/accelerator.go`, `web/src/features/gpu/`, `features/overview/`

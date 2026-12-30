@@ -38,7 +38,7 @@ var nonMutatingAPI = []string{
 	// Helm reads and previews, and the local chart repositories.
 	"HelmReleases", "HelmRelease", "HelmHistory", "HelmDiffRevisions", "HelmUpgradePreview", "HelmInstallPreview",
 	"HelmRepos", "HelmAddRepo", "HelmRemoveRepo", "HelmUpdateRepos", "HelmSearchCharts", "HelmChartInfo",
-	"ValidateYAML", "Warnings",
+	"ValidateYAML", "Warnings", "GitOpsDrift",
 }
 
 // Spec §11.1 criterion 6: a read-only cluster refuses every mutation, nothing
@@ -60,6 +60,18 @@ func TestReadOnlyClusterRefusesEveryMutation(t *testing.T) {
 		"Apply": {verb: "apply", call: func(ctx context.Context, api API) error {
 			_, err := api.Apply(ctx, ref, cmYAML, "5")
 			return err
+		}},
+		"ArgoSync": {verb: "argocd-sync", call: func(ctx context.Context, api API) error {
+			return api.ArgoSync(ctx, at("argoproj.io", "applications"), ArgoSyncOptions{})
+		}},
+		"ArgoRefresh": {verb: "argocd-refresh", call: func(ctx context.Context, api API) error {
+			return api.ArgoRefresh(ctx, at("argoproj.io", "applications"), false)
+		}},
+		"FluxReconcile": {verb: "flux-reconcile", call: func(ctx context.Context, api API) error {
+			return api.FluxReconcile(ctx, at("kustomize.toolkit.fluxcd.io", "kustomizations"), false)
+		}},
+		"FluxSuspend": {verb: "flux-suspend", call: func(ctx context.Context, api API) error {
+			return api.FluxSuspend(ctx, at("kustomize.toolkit.fluxcd.io", "kustomizations"), true)
 		}},
 		"HelmInstall": {verb: "helm-install", call: func(ctx context.Context, api API) error {
 			_, err := api.HelmInstall(ctx, HelmInstallRequest{Cluster: "ro", Namespace: "default", Release: "x", Chart: "r/c"})

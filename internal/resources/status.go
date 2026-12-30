@@ -213,6 +213,9 @@ func conditions(u *unstructured.Unstructured) []map[string]any {
 
 // Status classifies an object as ok, warn, error or pending for row colouring.
 func Status(u *unstructured.Unstructured) string {
+	if s, ok := gitopsStatus(u); ok {
+		return s
+	}
 	switch u.GetKind() {
 	case "Pod":
 		return podStatus(u)
