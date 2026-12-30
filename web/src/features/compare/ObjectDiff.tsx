@@ -3,6 +3,7 @@ import { useStore } from 'zustand'
 import { useClusterStore, useTransport } from '@/app/spar'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useEditorTheme } from '@/features/editor/theme'
+import { useDiffModelDisposal } from '@/features/editor/useDiffModelDisposal'
 import { DiffEditor } from '@/lib/monaco'
 import { toSparError } from '@/transport/transport'
 import type { ObjectRef } from '@/transport/types'
@@ -37,6 +38,23 @@ function useNormalized(ref: ObjectRef | null): Side {
     }
   }, [t, key])
   return state.key === key ? state : EMPTY
+}
+
+/** The diff editor on its own, so that its models go when it does. */
+function Diff({ original, modified, theme }: { original: string; modified: string; theme: string }) {
+  const keepModels = useDiffModelDisposal()
+  return (
+    <DiffEditor
+      original={original}
+      modified={modified}
+      language="yaml"
+      theme={theme}
+      keepCurrentOriginalModel
+      keepCurrentModifiedModel
+      onMount={keepModels}
+      options={{ readOnly: true, automaticLayout: true, renderSideBySide: true, minimap: { enabled: false }, fontSize: 12 }}
+    />
+  )
 }
 
 /**
@@ -109,13 +127,7 @@ export function ObjectDiff({ left, onOpenChange }: { left: ObjectRef; onOpenChan
             )}
             <div className="min-h-0 flex-1 rounded border">
               {a.text !== null && b.text !== null && (
-                <DiffEditor
-                  original={a.text}
-                  modified={b.text}
-                  language="yaml"
-                  theme={theme}
-                  options={{ readOnly: true, automaticLayout: true, renderSideBySide: true, minimap: { enabled: false }, fontSize: 12 }}
-                />
+                <Diff original={a.text} modified={b.text} theme={theme} />
               )}
             </div>
           </>

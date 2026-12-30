@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	ri "helm.sh/helm/v4/pkg/release"
 	rcommon "helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
+	"helm.sh/helm/v4/pkg/storage"
 	"helm.sh/helm/v4/pkg/storage/driver"
 	"sigs.k8s.io/yaml"
 
@@ -26,6 +29,10 @@ import (
 
 // actionLabel marks the revision an install or upgrade of Spar created.
 const actionLabel = "spar.dev/action"
+
+// placeholderLabel marks a revision that only holds its number against other
+// clients. Its value is that number: the CLI copies labels to later revisions.
+const placeholderLabel = "spar.dev/placeholder"
 
 func actionLabels(action string) map[string]string {
 	if action == "" {
@@ -404,6 +411,8 @@ type State struct {
 	Deployed string
 	// Action is the Spar action that created it, if one did.
 	Action string
+	// Placeholder says that it only holds its number; see reserve.
+	Placeholder bool
 }
 
 // Latest is the state of a release.
@@ -419,11 +428,96 @@ func Latest(cfg *action.Configuration, name string) (State, error) {
 }
 
 func stateOf(r *release.Release) State {
-	s := State{Revision: r.Version, Action: r.Labels[actionLabel]}
+	s := State{Revision: r.Version, Action: r.Labels[actionLabel], Placeholder: isPlaceholder(r)}
 	if r.Info != nil {
 		s.Status, s.Deployed = r.Info.Status.String(), r.Info.LastDeployed.UTC().Format(time.RFC3339Nano)
 	}
 	return s
+}
+
+func isPlaceholder(r *release.Release) bool {
+	return r.Labels[placeholderLabel] == strconv.Itoa(r.Version)
+}
+
+// reserve takes the revision number after of with Create, which fails when
+// another client has it: a client that read the history before cannot create
+// its revision any more, and one that reads it now is told that an operation
+// is in progress. The placeholder is a copy of of, so that an action reading
+// it as the latest revision works on the same objects. It is pending until the
+// caller records an outcome. The driver is called directly: Storage.Create
+// prunes history.
+//
+// A Create that fails may still have stored the placeholder (a lost answer);
+// it is then marked failed here, so that it does not lock the release.
+func reserve(cfg *action.Configuration, of *release.Release, why string) (*release.Release, error) {
+	info := *of.Info
+	info.Status, info.Description, info.LastDeployed = rcommon.StatusPendingRollback, why, time.Now()
+	next := *of
+	next.Info, next.Version = &info, of.Version+1
+	next.Labels = maps.Clone(of.Labels)
+	if next.Labels == nil {
+		next.Labels = map[string]string{}
+	}
+	next.Labels[placeholderLabel] = strconv.Itoa(next.Version)
+	key := fmt.Sprintf("%s.%s.v%d", storage.HelmStorageType, next.Name, next.Version)
+	err := cfg.Releases.Driver.Create(key, &next)
+	if err != nil && !errors.Is(err, driver.ErrReleaseExists) {
+		got, gerr := revision(cfg, next.Name, next.Version)
+		if gerr == nil && isPlaceholder(got) && got.Info.LastDeployed.Equal(info.LastDeployed) {
+			got.SetStatus(rcommon.StatusFailed, why)
+			err = errors.Join(err, cfg.Releases.Update(got))
+		}
+	}
+	return &next, err
+}
+
+// Unhold gives up a placeholder taken by Reserve: one still pending is marked
+// failed, as a pending release refuses upgrades. untouched says that no action
+// ran since Reserve: the placeholder is then written without reading it first,
+// so that a failing read cannot leave it pending.
+type Unhold func(untouched bool) error
+
+// Reserve takes the revision number after want, the latest, so that no other
+// client can upgrade the release before the action that follows has written
+// anything. It returns the state to Pin that action to, and ErrMoved when the
+// release is no longer at want. The caller must call the Unhold once it is done,
+// whatever happened.
+func Reserve(cfg *action.Configuration, name string, want State) (State, Unhold, error) {
+	r, err := revision(cfg, name, 0)
+	if errors.Is(err, driver.ErrReleaseNotFound) {
+		return State{}, nil, ErrMoved
+	}
+	if err != nil {
+		return State{}, nil, err
+	}
+	if stateOf(r) != want {
+		return State{}, nil, ErrMoved
+	}
+	const why = "Spar: held this revision number to uninstall the failed release"
+	held, err := reserve(cfg, r, "Spar: uninstalling the failed release")
+	if errors.Is(err, driver.ErrReleaseExists) {
+		return State{}, nil, ErrMoved
+	}
+	if err != nil {
+		return State{}, nil, err
+	}
+	// The state is taken before anything can change held.
+	return stateOf(held), func(untouched bool) error {
+		if !untouched {
+			current, err := revision(cfg, name, held.Version)
+			if errors.Is(err, driver.ErrReleaseNotFound) {
+				return nil // purged by the uninstall
+			}
+			if err != nil {
+				return err
+			}
+			if !current.Info.Status.IsPending() || !isPlaceholder(current) {
+				return nil
+			}
+		}
+		held.SetStatus(rcommon.StatusFailed, why)
+		return cfg.Releases.Update(held)
+	}, nil
 }
 
 // Snapshot is a release before an action, for Abandon.
@@ -483,17 +577,21 @@ func (o Own) owns(r *release.Release, before Snapshot) bool {
 // Abandon records what a failed or stopped action left behind, where the SDK
 // does not. Only the action's own revision is marked. refused says that the
 // gate turned requests away: what the SDK then calls a success is not one.
-func Abandon(cfg *action.Configuration, name string, before Snapshot, own Own, refused bool, why string) error {
+//
+// It returns the revision that now holds the action's release, which is not
+// the one the action created when a refused release was moved (see redeploy),
+// or 0 when nothing was recorded.
+func Abandon(cfg *action.Configuration, name string, before Snapshot, own Own, refused bool, why string) (int, error) {
 	found, err := cfg.Releases.History(name)
 	if errors.Is(err, driver.ErrReleaseNotFound) {
-		return nil
+		return 0, nil
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	all, err := releases(found)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var r *release.Release
 	for _, x := range all {
@@ -502,67 +600,98 @@ func Abandon(cfg *action.Configuration, name string, before Snapshot, own Own, r
 		}
 	}
 	if r == nil {
-		return nil
+		return 0, nil
 	}
 	switch status := r.Info.Status; {
 	case own.Uninstall:
 		// Objects may remain: not uninstalled, and not for ever "uninstalling".
-		if status != rcommon.StatusUninstalling && (status != rcommon.StatusUninstalled || !refused) {
-			return nil
+		// An uninstall that wrote nothing leaves its placeholder pending.
+		if status != rcommon.StatusUninstalling && (status != rcommon.StatusUninstalled || !refused) &&
+			(!status.IsPending() || !isPlaceholder(r)) {
+			return 0, nil
 		}
 	case status.IsPending():
 	case status == rcommon.StatusDeployed && refused:
-		// Marked first, so that two revisions are never deployed.
-		r.SetStatus(rcommon.StatusFailed, why)
-		if err := cfg.Releases.Update(r); err != nil {
-			return err
-		}
-		return redeploy(cfg, name, r.Version, before.deployed)
+		return redeploy(cfg, name, r, before.deployed, why)
 	default:
-		return nil
+		return 0, nil
 	}
-	r.SetStatus(rcommon.StatusFailed, why)
-	return cfg.Releases.Update(r)
+	return r.Version, markFailed(cfg, r, why)
 }
 
-// redeploy makes the revisions that refused revision n replaced deployed
-// again, as they are still the ones to start from, unless a later revision has
-// taken over. Update is unconditional (only Create fails on a taken revision),
-// so the history is read again afterwards: a revision another client added
-// meanwhile takes it back.
+// redeploy makes the release that refused revision r replaced the deployed
+// one again, as it is still the one to start from.
 //
-// Two narrow windows remain around a concurrent CLI. Two revisions stay
-// deployed if it reads the history between the SDK's deployed write and this
-// restore, and creates its revision after the second read. An automatic
-// uninstall (see Pin) does not see a revision created between its pinned read
-// and the first "uninstalling" write. Closing either needs a placeholder
-// revision that takes the next number with Create.
-func redeploy(cfg *action.Configuration, name string, n int, deployed []int) error {
-	if latest, err := Latest(cfg, name); err != nil || latest.Revision > n {
-		return err
-	}
-	var restored []*release.Release
+// A placeholder first takes the number after r: a concurrent upgrade that read
+// r as deployed can then no longer create its revision, which would leave two
+// deployed. The content then moves so that `helm rollback <release>` without a
+// revision, which goes to the latest minus one, goes to the release that was
+// deployed: r is rewritten as a copy of the replaced revision, deployed, and
+// the placeholder, which holds the refused release, is recorded as failed and
+// is the latest.
+//
+// When another client already has the number after r, it has taken over and r
+// is only marked failed. A rollback of another client ignores pending
+// revisions, so the history is read once more afterwards and it takes the
+// release back.
+//
+// It returns the revision that holds the refused release.
+func redeploy(cfg *action.Configuration, name string, r *release.Release, deployed []int, why string) (holds int, err error) {
+	// The newest of the replaced revisions that can still be read.
+	var replaced []*release.Release
 	for _, v := range deployed {
 		old, err := revision(cfg, name, v)
-		if err != nil {
+		if errors.Is(err, driver.ErrReleaseNotFound) {
 			continue // pruned
 		}
-		old.SetStatus(rcommon.StatusDeployed, old.Info.Description)
-		if err := cfg.Releases.Update(old); err != nil {
-			return err
+		if err != nil {
+			return r.Version, errors.Join(err, markFailed(cfg, r, why))
 		}
-		restored = append(restored, old)
+		replaced = append(replaced, old)
 	}
-	if latest, err := Latest(cfg, name); err != nil || latest.Revision <= n {
-		return err
+	if len(replaced) == 0 {
+		return r.Version, markFailed(cfg, r, why)
 	}
-	for _, old := range restored {
+	held, err := reserve(cfg, r, why)
+	if errors.Is(err, driver.ErrReleaseExists) {
+		return r.Version, markFailed(cfg, r, why)
+	}
+	if err != nil {
+		return r.Version, errors.Join(err, markFailed(cfg, r, why))
+	}
+	// Released last, whatever happens: a pending release refuses upgrades.
+	defer func() {
+		err = errors.Join(err, markFailed(cfg, held, why))
+	}()
+	// Superseded first, so that two revisions are never deployed.
+	for _, old := range replaced {
+		if old.Info.Status != rcommon.StatusDeployed {
+			continue
+		}
 		old.SetStatus(rcommon.StatusSuperseded, old.Info.Description)
 		if err := cfg.Releases.Update(old); err != nil {
-			return err
+			return r.Version, errors.Join(err, markFailed(cfg, r, why))
 		}
 	}
-	return nil
+	from := slices.MaxFunc(replaced, func(a, b *release.Release) int { return a.Version - b.Version })
+	info := *from.Info
+	info.Status, info.LastDeployed = rcommon.StatusDeployed, time.Now()
+	info.Description = fmt.Sprintf("Spar: revision %d restored after a stopped action", from.Version)
+	restored := *from
+	restored.Info, restored.Version, restored.Labels = &info, r.Version, maps.Clone(from.Labels)
+	if err := cfg.Releases.Update(&restored); err != nil {
+		return r.Version, errors.Join(err, markFailed(cfg, r, why))
+	}
+	if latest, err := Latest(cfg, name); err != nil || latest.Revision <= held.Version {
+		return held.Version, err
+	}
+	restored.SetStatus(rcommon.StatusSuperseded, restored.Info.Description)
+	return held.Version, cfg.Releases.Update(&restored)
+}
+
+func markFailed(cfg *action.Configuration, r *release.Release, why string) error {
+	r.SetStatus(rcommon.StatusFailed, why)
+	return cfg.Releases.Update(r)
 }
 
 // ErrMoved is a release whose latest revision is no longer the expected one.
@@ -570,8 +699,8 @@ var ErrMoved = errors.New("the release changed")
 
 // Pin makes the next action of cfg act only while the latest revision of its
 // release is want: the history read the SDK acts on fails with
-// ErrMoved otherwise. An uninstall refuses upgrades once it has started, and a
-// rollback cannot create a revision another client has taken.
+// ErrMoved otherwise. A rollback cannot create a revision another client has
+// taken; an uninstall needs Reserve first, as it takes none itself.
 func Pin(cfg *action.Configuration, want State) {
 	cfg.Releases.Driver = &pinned{Driver: cfg.Releases.Driver, want: want}
 }

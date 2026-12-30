@@ -8,6 +8,7 @@ package envtest
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -60,10 +61,30 @@ type stopper struct {
 	at   []request
 	stop func()
 	next http.RoundTripper
+	// before runs ahead of each request, to inject a racing write.
+	before func(*http.Request)
+	// fail, when set, answers a request with an error: before it is sent, or
+	// with lost after the server has handled it.
+	fail func(*http.Request) bool
+	lost bool
 }
 
 func (s *stopper) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	before, fail, lost := s.before, s.fail, s.lost
+	s.mu.Unlock()
+	if before != nil {
+		before(r)
+	}
+	failing := fail != nil && fail(r)
+	if failing && !lost {
+		return nil, errors.New("injected failure")
+	}
 	res, err := s.next.RoundTrip(r)
+	if failing && err == nil {
+		_ = res.Body.Close()
+		return nil, errors.New("injected: the answer was lost")
+	}
 	s.mu.Lock()
 	var stop func()
 	if len(s.at) > 0 && s.at[0](r.Method, r.URL.Path) {
@@ -219,10 +240,14 @@ func TestEnvtestHelmStopWhileUpgradeDeletes(t *testing.T) {
 	r.install(withExtras)
 	r.stopAt(func() (string, error) { return r.upgrade("", false) }, deletes)
 
-	assert.Equal(t, []string{"deployed", "failed"}, r.statuses())
+	// Revision 2 is revision 1 restored; 3 is the placeholder that guarded the
+	// restore and holds the refused release.
+	assert.Equal(t, []string{"superseded", "deployed", "failed"}, r.statuses())
 	assert.True(t, r.service() == nil || r.secret() == nil, "an object is left")
 	assert.Contains(t, r.audit.text(), "helm-upgrade error cancelled")
 	assert.NotContains(t, r.audit.text(), "helm-upgrade ok completed")
+	// The audit names the revision that holds the refused release.
+	assert.Contains(t, r.audit.text(), "helm-upgrade error cancelled chart=spar-test version=0.1.0 revision=3")
 
 	// Revision 1 is still what an upgrade starts from: it removes the rest.
 	id, err := r.upgrade("", false)
@@ -240,7 +265,7 @@ func TestEnvtestHelmStopWhileRollbackDeletes(t *testing.T) {
 		return r.core.HelmRollback(context.Background(), r.id, r.ns, "app", 1, core.ActionOptions{})
 	}, deletes)
 
-	assert.Equal(t, []string{"superseded", "deployed", "failed"}, r.statuses())
+	assert.Equal(t, []string{"superseded", "superseded", "deployed", "failed"}, r.statuses())
 	assert.Contains(t, r.audit.text(), "helm-rollback error cancelled")
 }
 

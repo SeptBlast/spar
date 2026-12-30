@@ -49,11 +49,12 @@ import {
   type RowState,
   type Sort,
 } from '@/state/rows'
-import type { GVR, ObjectRef, ResourceType, Row } from '@/transport/types'
+import type { GVR, ObjectRef, ObjectWarning, ResourceType, Row } from '@/transport/types'
 import { ContainerDots, containerSeverity } from './cells/ContainerDots'
 import { LinkCell } from './cells/LinkCell'
 import { rowWarning, WarningCell } from './cells/WarningCell'
 import { kindTarget, openNamespace, openObject } from './links'
+import { sameObject } from '@/features/warnings/useWarnings'
 import { isPodsGVR, metricsKey, type PodMetrics } from './usePodMetrics'
 
 const features = tableFeatures({ rowSortingFeature, columnVisibilityFeature, rowSelectionFeature })
@@ -149,6 +150,8 @@ interface ResourceTableProps {
   types?: ResourceType[] | null
   /** Pod usage from metrics-server (Pods table only). */
   metrics?: PodMetrics
+  /** Recent Warning events per pod, keyed like the usage (Pods table only). */
+  warnings?: Record<string, ObjectWarning>
 }
 
 /**
@@ -166,6 +169,7 @@ export function ResourceTable({
   onDeleteSelected,
   types,
   metrics,
+  warnings,
 }: ResourceTableProps) {
   const pane = usePane(paneId)
   const update = usePanes((s) => s.update)
@@ -221,11 +225,14 @@ export function ResourceTable({
       [CPU_COLUMN]: (r) => parseQuantity(usage?.[usageKey(r)]?.cpu ?? ''),
       [MEMORY_COLUMN]: (r) => parseQuantity(usage?.[usageKey(r)]?.memory ?? ''),
       // Judged at sort time; the cells tick on the shared clock.
-      [WARNING_COLUMN]: (r) => (rowWarning(r, Date.now()) ? 1 : 0),
+      [WARNING_COLUMN]: (r) => {
+        const event = warnings?.[usageKey(r)]
+        return rowWarning(r, Date.now()) || (event && sameObject(event, r.uid, r.mirrorUid)) ? 1 : 0
+      },
       // Worst state first when descending, then by count.
       [CONTAINERS_COLUMN]: (r) => containerSeverity(r.containers) * 10_000 + (r.containers?.length ?? 0),
     }),
-    [usage],
+    [usage, warnings],
   )
 
   const data = useMemo(() => {
@@ -350,7 +357,7 @@ export function ResourceTable({
         helper.accessor((r: Row) => r.warning ?? '', {
           id: WARNING_COLUMN,
           header: () => <span aria-label="Warning">⚠</span>,
-          cell: ({ row }) => <WarningCell row={row.original} />,
+          cell: ({ row }) => <WarningCell row={row.original} event={warnings?.[usageKey(row.original)]} />,
         }) as ColumnDef<typeof features, Row, unknown>,
         helper.accessor((r: Row) => usage?.[usageKey(r)]?.cpu ?? '', {
           id: CPU_COLUMN,
@@ -377,7 +384,7 @@ export function ResourceTable({
         .map((x) => x.d)
     }
     return defs
-  }, [state.columns, pods, nodes, paneId, types, usage, merged])
+  }, [state.columns, pods, nodes, paneId, types, usage, warnings, merged])
 
   const table = useTable({
     features,

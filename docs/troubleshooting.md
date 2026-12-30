@@ -124,6 +124,13 @@ If the message says `config.yaml was written by a newer Spar`, you ran a newer v
 
 Spar found keys it does not know in `config.yaml`, often a typo. Fix the key names; see the [config.yaml reference](user-guide.md#configyaml-reference).
 
+## A Helm release is stuck in pending-rollback
+
+If Spar quits or crashes while it is recording a stopped Helm action, or while it uninstalls a failed install, the latest revision can stay `pending-rollback` (its description starts with `Spar:`). `helm upgrade`, and Spar's Upgrade, then answer "another operation (install/upgrade/rollback) is in progress". Recover with either:
+
+- `helm history <release> -n <namespace>`, then `helm rollback <release> <revision> -n <namespace>` with the revision you want (give the number), or Spar's **Rollback** on that revision;
+- `helm uninstall <release> -n <namespace>`, or Spar's **Uninstall**.
+
 ## Gatekeeper warnings
 
 Releases are signed with a Developer ID and notarized, so macOS should only ask you to confirm the first launch of a downloaded app. If it says the app is damaged or from an unidentified developer:

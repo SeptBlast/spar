@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useDockStore } from '@/app/spar'
 import { useActionRequest } from '@/features/actions/actionStore'
@@ -8,6 +9,7 @@ import { useDiscovery } from '@/features/nav/discovery'
 import { LinkCell } from '@/features/resources/cells/LinkCell'
 import { kindTarget, openNamespace, openObject } from '@/features/resources/links'
 import { useNamespaceMetrics } from '@/features/resources/usePodMetrics'
+import { sameObject, useWarnings, warningText } from '@/features/warnings/useWarnings'
 import { useNow } from '@/lib/age'
 import { formatTimestamp } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -36,6 +38,29 @@ function Section({ title, children, className }: { title: string; children: Reac
       <h3 className="font-semibold tracking-wide text-muted-foreground uppercase">{title}</h3>
       {children}
     </section>
+  )
+}
+
+interface PodWarningProps {
+  cluster: string
+  namespace: string
+  name: string
+  uid: string
+  mirrorUid?: string
+}
+
+/** The ⚠ of a pod with recent Warning events; hovering shows the latest. */
+function PodWarning({ cluster, namespace, name, uid, mirrorUid }: PodWarningProps) {
+  const { data } = useWarnings(cluster, [namespace])
+  const w = data?.objects.find(
+    (o) => o.apiVersion === 'v1' && o.kind === 'Pod' && o.namespace === namespace && o.name === name && sameObject(o, uid, mirrorUid),
+  )
+  if (!w) return null
+  return (
+    <p role="status" title={warningText(w)} className="flex items-center gap-1.5 text-status-warn">
+      <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
+      <span className="truncate">{warningText(w)}</span>
+    </p>
   )
 }
 
@@ -118,6 +143,7 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
 
   return (
     <div className="grid gap-4 p-3 text-xs">
+      <PodWarning cluster={objRef.cluster} namespace={objRef.namespace} name={objRef.name} uid={str(meta.uid)} mirrorUid={str(record(meta.annotations)['kubernetes.io/config.mirror'])} />
       <MetricsSlot cluster={objRef.cluster} namespace={namespace} name={str(meta.name) || objRef.name} />
 
       <Section title="Resources">

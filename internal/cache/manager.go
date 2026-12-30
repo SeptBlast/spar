@@ -94,6 +94,8 @@ type entry struct {
 	stop   chan struct{}
 	conn   *cluster.Conn // the connection the informer was built on
 	refs   int
+	// minGrace is the shortest idle grace a caller asked for (WithMinGrace).
+	minGrace time.Duration
 	// denied is closed at the first LIST refused with 403, after deniedErr
 	// is set: waiting for a sync that RBAC forbids would only time out.
 	denied    chan struct{}
@@ -148,6 +150,29 @@ func NewManager(conns func(id string) (*cluster.Conn, bool), opts Options) *Mana
 	}
 }
 
+// SyncTimeoutError is Acquire giving up on a cache that reported no failure:
+// it is still loading, and goes on doing so for the grace period.
+type SyncTimeoutError struct{ err *apierr.Error }
+
+func (e *SyncTimeoutError) Error() string { return e.err.Error() }
+
+// Unwrap gives the *apierr.Error the UI gets.
+func (e *SyncTimeoutError) Unwrap() error { return e.err }
+
+type minGraceKey struct{}
+
+// WithMinGrace asks that the informer an Acquire with ctx returns stay at
+// least d after its last release: for a caller that polls every less than d
+// and would else list again each time.
+func WithMinGrace(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, minGraceKey{}, d)
+}
+
+func minGraceFrom(ctx context.Context) time.Duration {
+	d, _ := ctx.Value(minGraceKey{}).(time.Duration)
+	return d
+}
+
 // Acquire returns a Handle on the informer for k, starting it on first use,
 // and waits (bounded by ctx) until its cache has synced. A LIST refused by
 // RBAC fails it at once with Forbidden. An informer built on a connection
@@ -187,6 +212,7 @@ func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 		e.run(k, &m.timings)
 	}
 	e.refs++
+	e.minGrace = max(e.minGrace, minGraceFrom(ctx))
 	if e.graceCancel != nil {
 		close(e.graceCancel)
 		e.graceCancel = nil
@@ -212,7 +238,7 @@ func (m *Manager) Acquire(ctx context.Context, k Key) (*Handle, error) {
 		return nil, apierr.New(apierr.Internal, "cache shut down")
 	default:
 	}
-	return nil, apierr.New(apierr.Unreachable, "timed out waiting for %s cache to sync", k.GVR.Resource)
+	return nil, &SyncTimeoutError{apierr.New(apierr.Unreachable, "timed out waiting for %s cache to sync", k.GVR.Resource)}
 }
 
 // Peek returns a copy of the object named key ("ns/name", or "name" for a
@@ -422,7 +448,7 @@ func (m *Manager) release(k Key, e *entry) {
 	}
 	cancel := make(chan struct{})
 	e.graceCancel = cancel
-	timer := m.clock.NewTimer(m.grace)
+	timer := m.clock.NewTimer(max(m.grace, e.minGrace))
 	go func() {
 		select {
 		case <-timer.C():

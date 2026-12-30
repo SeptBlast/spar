@@ -155,6 +155,10 @@ type Core struct {
 	// rollbacks by session.
 	recoveryMu sync.Mutex
 	recoveries map[string]helmRecovery
+	// schemaMu (a leaf) guards schemas, the parsed OpenAPI documents by
+	// cluster and path.
+	schemaMu sync.Mutex
+	schemas  map[string]cachedSchema
 }
 
 var _ API = (*Core)(nil)
@@ -193,6 +197,7 @@ func New(deps Deps) *Core {
 		helmStore:         helm.NewStore(filepath.Join(deps.ConfigDir, "helm")),
 		helmConfig:        helmActionConfig,
 		recoveries:        map[string]helmRecovery{},
+		schemas:           map[string]cachedSchema{},
 	}
 	if deps.ConfigError != "" {
 		c.configError.Store(&deps.ConfigError)
@@ -237,6 +242,7 @@ func (c *Core) dropCluster(id string, conn *cluster.Conn) {
 	c.cache.StopCluster(id, conn)
 	c.releaseCRDWatchesFor(id, conn)
 	c.forgetMetrics(id)
+	c.forgetSchemas(id)
 }
 
 // kubeSource is the hub's non-blocking typed-client lookup.

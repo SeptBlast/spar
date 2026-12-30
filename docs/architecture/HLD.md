@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 68 methods"]
+    api["core.API<br/>internal/core, 70 methods"]
     wa --> api
     ws -.-> api
 
@@ -170,7 +170,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set, helm); PLANNED (metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 68 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 70 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -242,6 +242,8 @@ flowchart TB
 | 66 | `HelmUpdateRepos` | `(names) → error` | no (repository) | Empty = all; audited | C4 |
 | 67 | `HelmSearchCharts` | `(query) → []HelmChartVersion` | no | Cached indexes only; never fetches | C4 |
 | 68 | `HelmChartInfo` | `(HelmChartRef) → HelmChartInfo` | no (repository or registry) | Downloads the chart: README, default values, versions | C4 |
+| 69 | `ValidateYAML` | `(cluster, yaml) → YAMLValidation` | only if connected | Read-only allowed. Checks the manifest against the cluster's OpenAPI v3 schema (`internal/schema`); GETs only; an unavailable schema is `available: false`, not an error | C8 |
+| 70 | `Warnings` | `(cluster, namespaces) → WarningSummary` | only if connected | Read-only allowed. Warning events of the last hour by involved object, from the Events table's informers, scoped by `cache.Scopes` (denied namespaces skipped); `syncing` while a first load takes long | C8 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -334,6 +336,7 @@ Notes:
 | `ops` | Long-running sessions (at most 64; input, resize, close, `session-closed`). Log streaming (batches of 50 ms, 500 lines or 1 MiB; lines capped at 64 KiB). Exec over WebSocket with SPDY fallback, `/bin/bash` then `/bin/sh`, or a given command. Attach for debug containers and node shells. Multi-pod log merging over a pod watch (at most 50 sources). | `Registry.Start/Input/Resize/Close/CloseCluster/CloseAll`, `StreamLogs`, `Exec` |
 | `audit` | JSONL audit log (`~/.spar/audit.jsonl`, `0600`), rotated at 10 MiB with 5 rotated files. | `Entry`, `Logger`, `FileLogger`, `CurrentUser` |
 | `core` | Implements `API`. Bootstrap wiring, guards (`readOnly`, `production`, native confirmation), audit recording, Secret masking, no-dial `conn`, per-cluster type cache invalidated by a CRD informer (with an epoch guard) and a discovery disk cache, cross-cluster column check, resource summaries, `PodMetrics`, settings and kubeconfig editing, disconnect hook `dropCluster`. | `Bootstrap`, `New`, `Core`, `Options`, `Deps`, `Shutdown` |
+| `schema` | Checks a manifest against an OpenAPI v3 document and reports problems by line: unknown fields, wrong types, missing required fields. No cluster access; core fetches the document. | `ParseDocument`, `ParseManifest`, `Validate`, `Marker` |
 | `buildinfo` | Release version set at link time. | `Version` |
 | `transport/wails` | Wails binding `App`; `CoreBootstrap`; native confirm and save dialogs; 30 s call timeout; panic recovery; JSON error contract; event emit. | `App`, `CoreBootstrap` |
 

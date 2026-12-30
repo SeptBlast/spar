@@ -88,6 +88,9 @@ type API interface {
 	HelmUpdateRepos(ctx context.Context, names []string) error
 	HelmSearchCharts(ctx context.Context, query string) ([]HelmChartVersion, error)
 	HelmChartInfo(ctx context.Context, ref HelmChartRef) (HelmChartInfo, error)
+	// ValidateYAML and Warnings are reads, allowed on read-only clusters.
+	ValidateYAML(ctx context.Context, cluster, yaml string) (YAMLValidation, error)
+	Warnings(ctx context.Context, cluster string, namespaces []string) (WarningSummary, error)
 }
 
 // GetOptions tunes Get. RevealSecret returns Secret values unmasked.

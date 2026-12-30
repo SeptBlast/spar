@@ -9,6 +9,7 @@ import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
 import { shortProduct } from '@/features/gpu/familyTokens'
 import { usePolledCall } from '@/features/resources/usePolledCall'
 import { usePaneCluster, useSubscription } from '@/features/resources/useSubscription'
+import { WarningsSection } from '@/features/warnings/WarningsSection'
 import { formatQuantity } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
 import { cellValue, type RowState } from '@/state/rows'
@@ -239,6 +240,8 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
           Could not load the cluster summary: {summary.error.message}
         </p>
       )}
+
+      {cluster && <WarningsSection paneId={paneId} cluster={cluster} />}
 
       {!data ? (
         !summary.error && (

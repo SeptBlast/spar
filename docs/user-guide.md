@@ -104,6 +104,22 @@ Open the **YAML** tab, edit, and press **Save**. Spar replaces the object using 
 
 Secrets load with values shown as `***` and cannot be edited until you press **Reveal** and confirm. Revealing is written to the audit log.
 
+### Schema problems
+
+Once you edit the YAML, Spar checks it against the schema the connected cluster serves (custom resources included) and marks, by line:
+
+- unknown fields and wrong types, such as `replicas: "3"`;
+- missing required fields, as warnings.
+
+The list under the editor names each problem; click one to jump to it. The check only reads the cluster's OpenAPI schema and runs no admission webhooks. Opening the tab, or a reload from the server, checks nothing; a read-only cluster's YAML cannot be edited, so none is checked there. It never blocks **Save**: the API server has the last word, and can still refuse a value that has no marker (formats, ranges, cross-field rules). If the schema cannot be read you see **Schema check unavailable** and the reason. A manifest whose aliases expand enormously is only checked in part, and says so.
+
+## Warning events
+
+- The cluster **Overview** shows how many Warning events the last hour had and lists the objects they are about, newest first. Click one to open it.
+- In the Pods table and the pod detail, ⚠ also marks a pod with a recent Warning event; hover it for the reason and message.
+
+Both are read from the cluster every 30 seconds while shown; on a large cluster the first load can take a few rounds, shown as **Still loading events…**. Without permission to list and watch events in any selected namespace the Overview says so and pods have no event markers; namespaces you may not read are left out. The Overview covers the whole cluster, so it needs cluster-wide access.
+
 ## Workload and node actions
 
 Actions are in the detail panel's action bar, the row menu (right-click) and ⌘K. They appear only for the kinds they apply to, and they are disabled on read-only clusters. Every action is written to the audit log with its parameters.
@@ -148,7 +164,7 @@ Actions are in the detail panel's action bar, the row menu (right-click) and ⌘
 
 Spar applies charts as the field manager `helm`, the same as the Helm CLI, so releases move freely between Spar and `helm`. If you change a field of a Helm-managed object outside Helm (Spar's YAML editor or Scale, `kubectl edit`, `kubectl scale`, an autoscaler), a later upgrade that sets the same field fails with a conflict. Spar has no equivalent of the CLI's `--force-conflicts`. Put the value in the chart's values instead, or run that one upgrade with `helm upgrade --force-conflicts`.
 
-Actions run in a dock tab with their progress. **Stop** (or closing the tab), disconnecting or making the cluster read-only stops the action: nothing more is sent, what was already sent is not undone, and an interrupted install or upgrade is recorded as failed. With **Roll back on failure**, Spar then rolls the upgrade back (or uninstalls the failed install) once, also after **Stop**, but not on a read-only or disconnected cluster; the tab says which happened and why. **Stop rollback** ends it. Reloading the window also stops the action and any automatic rollback; the release stays failed, so check its history.
+Actions run in a dock tab with their progress. **Stop** (or closing the tab), disconnecting or making the cluster read-only stops the action: nothing more is sent, what was already sent is not undone, and an interrupted install or upgrade is recorded as failed. With **Roll back on failure**, Spar then rolls the upgrade back (or uninstalls the failed install) once, also after **Stop**, but not on a read-only or disconnected cluster; the tab says which happened and why. **Stop rollback** ends it. To keep a `helm upgrade` running at the same moment from leaving two revisions deployed, a stopped upgrade or rollback records it in two revisions: the stopped action's own number becomes a copy of the release that was deployed before it (**restored after a stopped action**, `deployed`), and the next number is `failed` and holds what was being applied. `helm rollback <release>` without a revision therefore still goes back to what was deployed before. This does not cover a `helm rollback` run while Spar is uninstalling a failed install. Nor does it cover a `helm rollback` without a revision that lands in the instant between those two writes: it deploys the stopped release, and its "Rollback to N" description then names a revision that has since been rewritten. Give the revision number if Spar is still recording a stopped action.
 
 Guards:
 

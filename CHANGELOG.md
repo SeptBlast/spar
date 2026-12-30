@@ -5,6 +5,8 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 ## Unreleased
 
 ### Added
+- YAML editor: problems against the connected cluster's own schema (unknown fields, wrong types, missing required fields, custom resources included) are marked by line as you edit, before you save. It never blocks Save.
+- Warning events: the Overview counts the last hour's Warning events and links the objects they are about, and the pod ⚠ marker (table and detail) shows a pod's latest Warning event.
 - Helm: releases in all namespaces with values, computed values, manifest, history and revision diffs; install and upgrade with a preview of the rendered objects; rollback and uninstall; HTTP(S) and OCI chart repositories with search over the cached indexes. Actions are refused on read-only clusters and audited without values or manifests; production clusters ask for the release name. Secret values in rendered manifests are masked.
 - Port forwarding to Pods and Services, listening on `127.0.0.1` only. A forward reconnects on the same local port when its pod is replaced, for example by a rollout restart. Forwards can be saved; saved ones start only when you click. Refused on read-only clusters and audited. Pod and Service details have a **Forward…** button beside each TCP port.
 - Workload and node actions: scale, rollout restart/pause/resume/undo with a revision picker, CronJob trigger and suspend, cordon/uncordon, and drain with a preview of evictions and PodDisruptionBudget blockers. They are guarded, audited, and available from the detail panel, the row menu and ⌘K.
@@ -24,6 +26,8 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 - User guide, troubleshooting and security model documentation.
 
 ### Fixed
+- Helm: a `helm upgrade` running at the same moment as Spar records a stopped action, or uninstalls a failed install, can no longer leave two `deployed` revisions or a release without its objects. A stopped upgrade or rollback therefore leaves the replaced release as a `deployed` copy and a `failed` revision after it, so that `helm rollback` without a revision still goes back to it.
+- Compare with…: the diff editor's models are released after the editor, without a console error.
 - Credential plugins (`aws`, `kubelogin`, `gke-gcloud-auth-plugin`) are found when Spar is opened from Finder or the Dock.
 - Disconnect during a connect no longer reconnects; expired credentials found by any call stop polling instead of re-running the plugin.
 - Renaming a guarded context in the kubeconfig editor, or adding another context for a guarded server, keeps the read-only and production guards.

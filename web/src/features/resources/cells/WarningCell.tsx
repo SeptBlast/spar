@@ -1,6 +1,7 @@
 import { TriangleAlert } from 'lucide-react'
+import { sameObject, warningText } from '@/features/warnings/useWarnings'
 import { useNow } from '@/lib/age'
-import type { Row } from '@/transport/types'
+import type { ObjectWarning, Row } from '@/transport/types'
 
 /** How long a pod may be not ready before it warns (spec §6.5). */
 export const NOT_READY_GRACE_MS = 5 * 60_000
@@ -32,10 +33,14 @@ export function rowWarning(row: Row, now: number): string {
   return row.warning ?? ''
 }
 
-/** WarningCell is the ⚠ marker of a row on the shared clock; hovering shows the reason. */
-export function WarningCell({ row }: { row: Row }) {
+/**
+ * WarningCell is the ⚠ marker of a row on the shared clock; hovering shows the
+ * row's reason and the object's latest Warning event.
+ */
+export function WarningCell({ row, event }: { row: Row; event?: ObjectWarning }) {
   const now = useNow()
-  const warning = rowWarning(row, now)
+  const events = event && sameObject(event, row.uid, row.mirrorUid) ? warningText(event) : ''
+  const warning = [rowWarning(row, now), events].filter(Boolean).join('\n')
   if (!warning) return null
   return (
     <span role="img" aria-label={`Warning: ${warning}`} title={warning} className="flex text-status-warn">
