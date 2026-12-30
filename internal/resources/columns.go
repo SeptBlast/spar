@@ -19,10 +19,13 @@ type ColumnDef struct {
 }
 
 // ColumnsFor returns the extra columns for a kind listed at version. Name,
-// Namespace and Age are fixed row fields and never appear here. For custom
-// resources pass the CRD to get that version's printer columns; the result is
-// never nil.
+// Namespace and Age are fixed row fields and never appear here. Argo CD and
+// Flux kinds have their own columns. For other custom resources pass the CRD
+// to get that version's printer columns; the result is never nil.
 func ColumnsFor(gk schema.GroupKind, version string, crd *unstructured.Unstructured) []ColumnDef {
+	if defs, ok := gitopsColumns[gk]; ok {
+		return defs
+	}
 	if crd != nil {
 		return crdColumns(crd, version)
 	}

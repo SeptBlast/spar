@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 71 methods"]
+    api["core.API<br/>internal/core, 76 methods"]
     wa --> api
     ws -.-> api
 
@@ -170,7 +170,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set, helm); PLANNED (metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 71 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 76 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -245,6 +245,11 @@ flowchart TB
 | 69 | `ValidateYAML` | `(cluster, yaml) → YAMLValidation` | only if connected | Read-only allowed. Checks the manifest against the cluster's OpenAPI v3 schema (`internal/schema`); GETs only; an unavailable schema is `available: false`, not an error | C8 |
 | 70 | `Warnings` | `(cluster, namespaces) → WarningSummary` | only if connected | Read-only allowed. Warning events of the last hour by involved object, from the Events table's informers, scoped by `cache.Scopes` (denied namespaces skipped); `syncing` while a first load takes long | C8 |
 | 71 | `SetDataKey` | `(ObjectRef, key, value, resourceVersion) → *Object` | only if connected | Replaces one existing `data` key of a ConfigMap (text) or Secret (base64); stale RV → `conflict`; `readOnly` and production Secrets → forbidden; audited as `apply` with the key, never the value | port |
+| 72 | `ArgoSync` | `(ref, ArgoSyncOptions) → error` | only if connected | Sets the Application's `operation`; `readOnly` → forbidden; clears the previous `operationState`; `conflict` while an operation is requested; production prune (not a dry run) needs `Confirm` = name; audited | C5 |
+| 73 | `ArgoRefresh` | `(ref, hard) → error` | only if connected | `argocd.argoproj.io/refresh` annotation; `readOnly` → forbidden; audited | C5 |
+| 74 | `FluxReconcile` | `(ref, reset) → error` | only if connected | `reconcile.fluxcd.io/requestedAt` annotation (`reset`, HelmRelease only, adds `resetAt`); refuses a suspended object; `readOnly` → forbidden; audited | C5 |
+| 75 | `FluxSuspend` | `(ref, suspend) → error` | only if connected | `spec.suspend`; `readOnly` → forbidden; audited | C5 |
+| 76 | `GitOpsDrift` | `(cluster) → GitOpsDrift` | only if connected | Lists Applications and Flux objects and returns the drifted ones; kinds that fail to list are reported (auth, unreachable and cancellation fail the read); read-only allowed | C5 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -766,7 +771,7 @@ flowchart TB
 
 ### 8.2 Navigation tree (Task 29, spec §6.4)
 
-- `buildNav(types)` is a pure function over `ListResourceTypes`: Overview, Applications, Nodes, Workloads▸, Config▸, Network▸ (built-ins then Gateway API), Storage▸, Device Resources▸ (`resource.k8s.io`), Namespaces, Events, Access Control▸, Custom Resources▸ (by API group). An entry appears only if its API is served; folders only if they have children.
+- `buildNav(types)` is a pure function over `ListResourceTypes`: Overview, Applications, Nodes, Workloads▸, Config▸, Network▸ (built-ins then Gateway API), Storage▸, Device Resources▸ (`resource.k8s.io`), Namespaces, Events, Access Control▸, GitOps▸ (Drift, Argo CD▸, Flux▸; only where the CRDs are served), Custom Resources▸ (by API group). An entry appears only if its API is served; folders only if they have children.
 - Discovery is loaded only while the cluster is usable, through a shared per-transport cache (`discovery.ts`); an unusable cluster's entry is dropped so a reconnect lists afresh. Retry and Refresh buttons (and **R**) force a reload.
 - **Applications:** three subscriptions (deployments, statefulsets, daemonsets, all namespaces) held only while the view is mounted. Groups by `app.kubernetes.io/part-of`, then `app.kubernetes.io/name`, then `app`; unlabelled last; one group per namespace. Health rolls up error > warn (incl. pending) > ok. Grouping is incremental (`createGrouper` keeps unchanged groups by identity; `AppGroupCard` is memoised).
 - **Overview** (`ClusterOverview`, BUILT in Task 25) shows cluster totals and the GPU inventory (per vendor, family and product: nodes, GPUs, allocatable, requested, free, NotReady, cordoned) from `ClusterSummary`, polled with `usePolledCall`. MIG rows are labelled in slices.
@@ -959,6 +964,7 @@ For `Apply`, `Delete` and `OpenExec` the code checks the `readOnly` tag and vali
 | `readOnly` refuses Apply, Delete, Exec and every C1 action (scale, rollout, CronJob, cordon, drain, bulk delete) and port-forwards (C3) | `core` (not just the UI) | BUILT |
 | `production` type-the-name confirmation for Delete, scale to 0, drain, bulk delete (`delete <count>`), Helm rollback and uninstall, and Helm install or upgrade that deletes or scales to zero | `core` + `ConfirmDeleteDialog`, `TypedConfirm` | BUILT |
 | `readOnly` refuses Helm install, upgrade, rollback and uninstall; previews are reads | `core` | BUILT |
+| `readOnly` refuses Argo CD sync and refresh and Flux reconcile and suspend; a pruning Argo CD sync on production needs the name | `core`, `ArgoSyncDialog` | BUILT |
 | Native confirmation for guarded actions | `core/guard.go`, `transport/wails` | BUILT (§11.1) |
 | Production ring, read-only lock, disabled actions | `ClusterAvatar`, `GuardedButton`, `useClusterGuards` | BUILT |
 | Audit entry for every mutation and exec, including refusals | `core.record` → `audit.FileLogger` | BUILT |
@@ -1163,7 +1169,8 @@ All Phase 1 tasks are merged. Still open before v1: the final whole-codebase rev
 | Workload and node actions, drain with preview, backend bulk delete | `internal/core/actions.go`, `rollout.go`, `drain.go`; `web/src/features/actions` | 2 (C1) | BUILT |
 | Port-forward with reconnect and saved forwards | `internal/forward`, `internal/core/forward.go`; `web/src/features/forwards` | 2 (C3) | BUILT |
 | Helm: releases, history and diff, rollback, uninstall, install and upgrade with rendered preview, repositories and charts (Helm v4, ADR 0009) | `internal/helm`, `internal/core/helm.go`; `web/src/features/helm`, `features/dock/HelmPane.tsx` | 2 (C4) | BUILT |
-| Cloud discovery, GitOps, Security Center, schema validation | … | 2 (C5-C8) | PLANNED |
+| GitOps: Argo CD and Flux tables, resource tree, actions, drift list | `internal/core/gitops.go`, `internal/resources/gitops.go`; `web/src/features/gitops` | 2 (C5) | BUILT |
+| Cloud discovery, Security Center, schema validation | … | 2 (C6-C8) | PLANNED |
 | Prometheus/Mimir, DCGM, charts, Cost | `internal/metrics` | 3 | PLANNED |
 | AI providers, context builder, redaction | `internal/ai` | 4 | PLANNED |
 | WS transport, OIDC, impersonation, Vault | `internal/transport/ws`, `cmd/spar-server` | 5 | PLANNED |

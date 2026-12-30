@@ -448,6 +448,51 @@ export interface DebugInfo {
   sessions: number
 }
 
+export interface ArgoSyncOptions {
+  /** '' syncs to the target revision. */
+  revision: string
+  prune: boolean
+  dryRun: boolean
+  confirm: string
+}
+
+export interface ArgoDestination {
+  server: string
+  name: string
+  namespace: string
+}
+
+/** An out-of-sync, degraded or missing resource of an Application. */
+export interface DriftResource {
+  group: string
+  version: string
+  kind: string
+  namespace: string
+  name: string
+  sync: string
+  health: string
+  message: string
+}
+
+/** One drifted object; the Argo fields are empty for Flux and vice versa. */
+export interface DriftItem {
+  ref: ObjectRef
+  kind: string
+  message: string
+  sync: string
+  health: string
+  destination: ArgoDestination
+  resources: DriftResource[] | null
+  ready: string
+  stalled: boolean
+  suspended: boolean
+}
+
+export interface GitOpsDrift {
+  items: DriftItem[] | null
+  errors: string[] | null
+}
+
 /** helm.Release: the latest revision of one release. */
 export interface HelmRelease {
   namespace: string
@@ -729,6 +774,14 @@ export interface ApiMethods {
   ValidateYAML(cluster: string, yaml: string): Promise<YAMLValidation>
   /** Warning events of the last hour by involved object; [] namespaces: all. */
   Warnings(cluster: string, namespaces: string[]): Promise<WarningSummary>
+  /** Refused while an operation is requested (conflict); production prune needs confirm. */
+  ArgoSync(ref: ObjectRef, opts: ArgoSyncOptions): Promise<void>
+  ArgoRefresh(ref: ObjectRef, hard: boolean): Promise<void>
+  /** reset (HelmRelease only) also clears its failure counts. */
+  FluxReconcile(ref: ObjectRef, reset: boolean): Promise<void>
+  FluxSuspend(ref: ObjectRef, suspend: boolean): Promise<void>
+  /** Drifted Argo CD Applications and Flux objects that are stalled or not ready. */
+  GitOpsDrift(clusterID: string): Promise<GitOpsDrift>
 }
 
 export type ApiMethodName = keyof ApiMethods
@@ -806,6 +859,11 @@ export const API_METHODS = [
   'HelmChartInfo',
   'ValidateYAML',
   'Warnings',
+  'ArgoSync',
+  'ArgoRefresh',
+  'FluxReconcile',
+  'FluxSuspend',
+  'GitOpsDrift',
 ] as const satisfies readonly ApiMethodName[]
 
 // Compile-time check that API_METHODS lists every ApiMethods key.

@@ -720,3 +720,30 @@ func (a *App) Warnings(cluster string, namespaces []string) (core.WarningSummary
 		return api.Warnings(ctx, cluster, namespaces)
 	})
 }
+
+// ArgoSync binds core.API.ArgoSync.
+func (a *App) ArgoSync(ref stream.ObjectRef, opts core.ArgoSyncOptions) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.ArgoSync(ctx, ref, opts) })
+}
+
+// ArgoRefresh binds core.API.ArgoRefresh.
+func (a *App) ArgoRefresh(ref stream.ObjectRef, hard bool) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.ArgoRefresh(ctx, ref, hard) })
+}
+
+// FluxReconcile binds core.API.FluxReconcile.
+func (a *App) FluxReconcile(ref stream.ObjectRef, reset bool) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.FluxReconcile(ctx, ref, reset) })
+}
+
+// FluxSuspend binds core.API.FluxSuspend.
+func (a *App) FluxSuspend(ref stream.ObjectRef, suspend bool) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.FluxSuspend(ctx, ref, suspend) })
+}
+
+// GitOpsDrift binds core.API.GitOpsDrift.
+func (a *App) GitOpsDrift(clusterID string) (core.GitOpsDrift, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.GitOpsDrift, error) {
+		return api.GitOpsDrift(ctx, clusterID)
+	})
+}

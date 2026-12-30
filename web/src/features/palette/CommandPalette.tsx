@@ -14,6 +14,7 @@ import { useActionRequest } from '@/features/actions/actionStore'
 import { useClusterGuards, useNodeShellEnabled } from '@/features/actions/useClusterGuards'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { isPods, workloadSource } from '@/features/shells/kinds'
+import { servesGitOps } from '@/features/gitops/kinds'
 import { useHelm } from '@/features/helm/helmStore'
 import { runNav } from '@/features/keyboard/keyActions'
 import { useDiscovery } from '@/features/nav/discovery'
@@ -94,6 +95,10 @@ export function CommandPalette({
             }
           : undefined,
         helmCharts: () => update(paneId, { view: 'helm-charts' }),
+        gitopsDrift:
+          cluster && types && servesGitOps(types)
+            ? () => update(paneId, { cluster, view: 'gitops-drift' })
+            : undefined,
         helmRelease: release
           ? {
               name: release.name,

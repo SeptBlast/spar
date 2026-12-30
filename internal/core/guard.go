@@ -55,6 +55,10 @@ var ownInvalidMessages = []string{
 	invalidBase64Message,
 	"too many open sessions",
 	pageReloadedMessage,
+	argoAutoSyncMessage,
+	argoMultiSrcMessage,
+	fluxSuspendedMessage,
+	fluxResetMessage,
 	forward.TooManyForwards,
 	forward.TooManySaved,
 }

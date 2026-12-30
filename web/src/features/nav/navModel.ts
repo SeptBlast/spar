@@ -1,3 +1,4 @@
+import { ARGO_RESOURCES, FLUX_RESOURCES, isGitOpsType } from '@/features/gitops/kinds'
 import type { GVR, ResourceType } from '@/transport/types'
 
 /**
@@ -9,7 +10,7 @@ import type { GVR, ResourceType } from '@/transport/types'
  */
 
 /** The cluster views a pane can show besides a resource table. */
-export type NavView = 'overview' | 'applications' | 'helm-releases' | 'helm-charts'
+export type NavView = 'overview' | 'applications' | 'helm-releases' | 'helm-charts' | 'gitops-drift'
 
 export type NavNode =
   | { kind: 'view'; id: string; label: string; view: NavView }
@@ -109,6 +110,9 @@ const ACCESS = [
   w('rbac.authorization.k8s.io', 'clusterrolebindings', 'ClusterRoleBindings'),
 ]
 
+const ARGO = ARGO_RESOURCES.map((r) => w(r.group, r.resource, r.label))
+const FLUX = FLUX_RESOURCES.map((r) => w(r.group, r.resource, r.label))
+
 const NODES = w('', 'nodes', 'Nodes')
 const NAMESPACES = w('', 'namespaces', 'Namespaces')
 /** Core events first (the table's columns are built for them), then events.k8s.io. */
@@ -182,7 +186,7 @@ export function buildNav(types: ResourceType[]): NavNode[] {
   // Custom Resources: by API group, then kind, both alphabetical.
   const customByGroup = new Map<string, ResourceType[]>()
   for (const t of index.values()) {
-    if (t.category !== 'Custom Resources' || NOT_CUSTOM.has(t.gvr.group)) continue
+    if (t.category !== 'Custom Resources' || NOT_CUSTOM.has(t.gvr.group) || isGitOpsType(t.gvr)) continue
     const list = customByGroup.get(t.gvr.group) ?? []
     list.push(t)
     customByGroup.set(t.gvr.group, list)
@@ -205,6 +209,13 @@ export function buildNav(types: ResourceType[]): NavNode[] {
 
   const hasApps = APPLICATION_RESOURCES.some((r) => index.has(typeKey('apps', r)))
   const hasNodes = !!find(NODES)
+
+  // GitOps: only what the cluster's CRDs serve, and nothing without them.
+  const gitops = [
+    folder('gitops/argo', 'Argo CD', leaves('gitops/argo', ARGO)),
+    folder('gitops/flux', 'Flux', leaves('gitops/flux', FLUX)),
+  ].filter((n): n is NavNode => n !== null)
+  if (gitops.length > 0) gitops.unshift({ kind: 'view', id: 'gitops/drift', label: 'Drift', view: 'gitops-drift' })
 
   const nodes: (NavNode | null)[] = [
     hasNodes ? { kind: 'view', id: 'overview', label: 'Overview', view: 'overview' } : null,
@@ -244,6 +255,7 @@ export function buildNav(types: ResourceType[]): NavNode[] {
           ]
         : [],
     ),
+    folder('gitops', 'GitOps', gitops),
     folder('custom', 'Custom Resources', customGroups),
   ]
   return nodes.filter((n): n is NavNode => n !== null)

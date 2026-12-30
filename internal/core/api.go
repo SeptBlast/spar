@@ -92,6 +92,12 @@ type API interface {
 	// ValidateYAML and Warnings are reads, allowed on read-only clusters.
 	ValidateYAML(ctx context.Context, cluster, yaml string) (YAMLValidation, error)
 	Warnings(ctx context.Context, cluster string, namespaces []string) (WarningSummary, error)
+	// GitOps (spec §6.8). GitOpsDrift is allowed on read-only clusters.
+	ArgoSync(ctx context.Context, ref stream.ObjectRef, opts ArgoSyncOptions) error
+	ArgoRefresh(ctx context.Context, ref stream.ObjectRef, hard bool) error
+	FluxReconcile(ctx context.Context, ref stream.ObjectRef, reset bool) error
+	FluxSuspend(ctx context.Context, ref stream.ObjectRef, suspend bool) error
+	GitOpsDrift(ctx context.Context, clusterID string) (GitOpsDrift, error)
 }
 
 // GetOptions tunes Get. RevealSecret returns Secret values unmasked; it is

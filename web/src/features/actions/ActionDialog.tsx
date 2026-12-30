@@ -18,7 +18,7 @@ import { errorText, objectLabel } from './actionText'
 import { WORKLOAD_ACTIONS, type WorkloadAction } from './workloadActions'
 
 /** The actions that need no input. */
-export type SimpleAction = Exclude<WorkloadAction, 'scale' | 'undo' | 'drain' | 'forward'>
+export type SimpleAction = Exclude<WorkloadAction, 'scale' | 'undo' | 'drain' | 'forward' | 'argo-sync'>
 
 const CALLS: Record<SimpleAction, (t: Transport, ref: ObjectRef) => Promise<unknown>> = {
   restart: (t, r) => t.call('Rollout', r, 'restart', 0),
@@ -29,6 +29,12 @@ const CALLS: Record<SimpleAction, (t: Transport, ref: ObjectRef) => Promise<unkn
   unsuspend: (t, r) => t.call('SuspendCronJob', r, false),
   cordon: (t, r) => t.call('Cordon', r, true),
   uncordon: (t, r) => t.call('Cordon', r, false),
+  'argo-refresh': (t, r) => t.call('ArgoRefresh', r, false),
+  'argo-hard-refresh': (t, r) => t.call('ArgoRefresh', r, true),
+  'flux-reconcile': (t, r) => t.call('FluxReconcile', r, false),
+  'flux-reset': (t, r) => t.call('FluxReconcile', r, true),
+  'flux-suspend': (t, r) => t.call('FluxSuspend', r, true),
+  'flux-resume': (t, r) => t.call('FluxSuspend', r, false),
 }
 
 /** What a skipped object was not. */
@@ -41,6 +47,12 @@ const DONE: Record<SimpleAction, string> = {
   unsuspend: 'resumed',
   cordon: 'cordoned',
   uncordon: 'uncordoned',
+  'argo-refresh': 'refreshed',
+  'argo-hard-refresh': 'refreshed',
+  'flux-reconcile': 'reconciled',
+  'flux-reset': 'reconciled',
+  'flux-suspend': 'suspended',
+  'flux-resume': 'resumed',
 }
 
 /**

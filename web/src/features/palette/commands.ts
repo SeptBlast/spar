@@ -67,6 +67,8 @@ export interface CommandContext {
     /** Helm views; releases needs a cluster. */
     helmReleases?(): void
     helmCharts?(): void
+    /** The drift list, on a cluster with Argo CD or Flux. */
+    gitopsDrift?(): void
     /** The release open in the focused pane. */
     helmRelease?: { name: string; upgrade(): void; uninstall(): void }
   }
@@ -266,6 +268,9 @@ export function buildCommands(ctx: CommandContext): Command[] {
   }
   if (run.helmCharts) {
     out.push({ id: 'view:helm-charts', title: 'Helm charts', group: 'View', keywords: ['helm', 'repository'], run: run.helmCharts })
+  }
+  if (run.gitopsDrift) {
+    out.push({ id: 'view:gitops-drift', title: 'GitOps drift', group: 'View', keywords: ['argo', 'flux', 'sync'], run: run.gitopsDrift })
   }
   if (run.helmRelease) {
     const { name, upgrade, uninstall } = run.helmRelease
