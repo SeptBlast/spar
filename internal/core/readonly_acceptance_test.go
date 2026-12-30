@@ -77,6 +77,10 @@ func TestReadOnlyClusterRefusesEveryMutation(t *testing.T) {
 			_, err := api.HelmUninstall(ctx, "ro", "default", "x", HelmUninstallOptions{})
 			return err
 		}},
+		"SetDataKey": {verb: "apply", call: func(ctx context.Context, api API) error {
+			_, err := api.SetDataKey(ctx, ref, "k", "changed", "5")
+			return err
+		}},
 		"Delete": {verb: "delete", call: func(ctx context.Context, api API) error {
 			return api.Delete(ctx, ref, DeleteOptions{Confirm: ref.Name})
 		}},

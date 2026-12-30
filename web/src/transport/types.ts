@@ -646,6 +646,8 @@ export interface ApiMethods {
   Events(ref: ObjectRef): Promise<EventItem[] | null>
   Apply(ref: ObjectRef, yaml: string, resourceVersion: string): Promise<KubeObject | null>
   Delete(ref: ObjectRef, opts: DeleteOptions): Promise<void>
+  /** Replaces one data key of a ConfigMap (text) or Secret (base64) at resourceVersion. */
+  SetDataKey(ref: ObjectRef, key: string, value: string, resourceVersion: string): Promise<KubeObject | null>
   /** Deployment, StatefulSet, ReplicaSet; production scale to 0 needs confirm. */
   Scale(ref: ObjectRef, replicas: number, opts: ActionOptions): Promise<void>
   /** action: restart | pause | resume | undo; toRevision 0 means previous. */
@@ -747,6 +749,7 @@ export const API_METHODS = [
   'Events',
   'Apply',
   'Delete',
+  'SetDataKey',
   'Scale',
   'Rollout',
   'RolloutHistory',

@@ -55,9 +55,8 @@ function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }
   const [deleting, setDeleting] = useState(false)
   const setTab = (t: string) => {
     if (t === 'yaml') setYamlOpened(true)
-    // Leaving a dirty YAML editor asks first.
-    if (tab === 'yaml' && t !== 'yaml') confirmLeave(() => setTabState(t))
-    else setTabState(t)
+    // Leaving a dirty editor (YAML, or a key in the overview) asks first.
+    if (t !== tab) confirmLeave(() => setTabState(t))
   }
   const select = (ref: ObjectRef | null) => update(paneId, { selection: ref })
   const pod = objRef.gvr.group === '' && objRef.gvr.resource === 'pods'

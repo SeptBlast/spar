@@ -114,6 +114,7 @@ Spar shows accelerators that nodes advertise as resources (for example `nvidia.c
 - **type the object name to confirm:** production delete.
 - **cancelled by user:** you dismissed a macOS confirmation dialog.
 - **secret values are masked:** press **Reveal** before editing a Secret.
+- **secret values are hidden on production clusters** / **secrets cannot be edited on production clusters:** Spar neither shows nor saves Secret values where the cluster is tagged Production, so Reveal is disabled there. Use `kubectl`, or remove the tag if the cluster is not production.
 - **too many open sessions:** close some log or shell tabs (limit 64).
 
 ### Settings, tags or hotbar will not save

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"sort"
 	"time"
@@ -25,6 +26,15 @@ const (
 	confirmedApplyTimeout = 30 * time.Second
 
 	lastAppliedAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
+
+	// maxKeyLen is the longest ConfigMap or Secret key Kubernetes accepts.
+	maxKeyLen = 253
+
+	invalidBase64Message = "value is not valid base64"
+	// Secret values are never shown on production clusters, and a Secret
+	// cannot be edited without seeing it.
+	secretHiddenMessage   = "secret values are hidden on production clusters"
+	secretReadOnlyMessage = "secrets cannot be edited on production clusters"
 )
 
 func resourceFor(d dynamic.Interface, ref stream.ObjectRef) dynamic.ResourceInterface {
@@ -72,10 +82,16 @@ func render(ref stream.ObjectRef, u *unstructured.Unstructured, reveal bool) (*O
 }
 
 // Get fetches one object live from the API server. Revealing a Secret is
-// audited.
+// refused on production clusters and audited either way.
 func (c *Core) Get(ctx context.Context, ref stream.ObjectRef, opts GetOptions) (obj *Object, err error) {
+	if err := validRef(ref); err != nil {
+		return nil, err
+	}
 	if opts.RevealSecret && isSecret(ref) {
 		defer func() { c.record("reveal-secret", ref, err) }()
+		if c.tags(ref.Cluster).Production {
+			return nil, apierr.New(apierr.Forbidden, secretHiddenMessage)
+		}
 	}
 	conn, err := c.conn(ctx, ref.Cluster)
 	if err != nil {
@@ -85,11 +101,18 @@ func (c *Core) Get(ctx context.Context, ref stream.ObjectRef, opts GetOptions) (
 	if err != nil {
 		return nil, c.apiError(ref.Cluster, conn, err)
 	}
+	// The cluster may have been tagged production while the value was fetched.
+	if opts.RevealSecret && isSecret(ref) && c.tags(ref.Cluster).Production {
+		return nil, apierr.New(apierr.Forbidden, secretHiddenMessage)
+	}
 	return render(ref, u, opts.RevealSecret)
 }
 
 // Events lists the core/v1 Events about an object, newest first, at most 100.
 func (c *Core) Events(ctx context.Context, ref stream.ObjectRef) ([]EventItem, error) {
+	if err := validRef(ref); err != nil {
+		return nil, err
+	}
 	conn, err := c.conn(ctx, ref.Cluster)
 	if err != nil {
 		return nil, err
@@ -149,12 +172,19 @@ func eventItem(e *corev1.Event) EventItem {
 }
 
 // Apply replaces the object at ref with the edited YAML, guarded by
-// resourceVersion. Read-only clusters are refused, and scaling to zero on a
-// production cluster needs the user's confirmation. Every call is audited.
+// resourceVersion. Read-only clusters are refused, as are Secrets on
+// production clusters, and scaling to zero on a production cluster needs the
+// user's confirmation. Every call is audited.
 func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string, resourceVersion string) (obj *Object, err error) {
 	defer func() { c.record("apply", ref, err) }()
+	if err := validRef(ref); err != nil {
+		return nil, err
+	}
 	if c.tags(ref.Cluster).ReadOnly {
 		return nil, apierr.New(apierr.Forbidden, "cluster is read-only")
+	}
+	if isSecret(ref) && c.tags(ref.Cluster).Production {
+		return nil, apierr.New(apierr.Forbidden, secretReadOnlyMessage)
 	}
 	if resourceVersion == "" {
 		return nil, apierr.New(apierr.Invalid, "resourceVersion is required")
@@ -218,6 +248,83 @@ func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string,
 	return render(ref, out, false)
 }
 
+// SetDataKey replaces the value of one existing key in the data of a
+// ConfigMap (text) or Secret (base64), if the object is still at
+// resourceVersion; otherwise it is a conflict and nothing is written.
+// Read-only clusters are refused, as are Secrets on production clusters.
+// Every call is audited with the key, never the value. A server error on a
+// Secret is replaced by a fixed one: its text may repeat the value.
+func (c *Core) SetDataKey(ctx context.Context, ref stream.ObjectRef, key, value, resourceVersion string) (obj *Object, err error) {
+	defer func() { c.recordAction("apply", ref, "key="+clip(key, maxKeyLen), err) }()
+	if err := requireResource(ref, "", "configmaps", "secrets"); err != nil {
+		return nil, err
+	}
+	secret := isSecret(ref)
+	if c.tags(ref.Cluster).ReadOnly {
+		return nil, apierr.New(apierr.Forbidden, readOnlyMessage)
+	}
+	if secret && c.tags(ref.Cluster).Production {
+		return nil, apierr.New(apierr.Forbidden, secretReadOnlyMessage)
+	}
+	if resourceVersion == "" {
+		return nil, apierr.New(apierr.Invalid, "resourceVersion is required")
+	}
+	if secret {
+		// The decoder's error quotes its input: don't pass it on.
+		if _, err := base64.StdEncoding.DecodeString(value); err != nil {
+			return nil, apierr.New(apierr.Invalid, invalidBase64Message)
+		}
+	}
+	conn, err := c.conn(ctx, ref.Cluster)
+	if err != nil {
+		return nil, err
+	}
+	r := resourceFor(conn.Dynamic, ref)
+	u, err := r.Get(ctx, ref.Name, metav1.GetOptions{})
+	if err != nil {
+		return nil, c.apiError(ref.Cluster, conn, err)
+	}
+	if u.GetResourceVersion() != resourceVersion {
+		return nil, apierr.New(apierr.Conflict, "the object changed on the server since it was loaded")
+	}
+	data, _ := u.Object["data"].(map[string]any)
+	if _, ok := data[key]; !ok {
+		return nil, apierr.New(apierr.NotFound, "key %q not found", clip(key, maxKeyLen))
+	}
+	data[key] = value
+	// The server refuses the update if the object moved since the Get.
+	out, err := r.Update(ctx, u, metav1.UpdateOptions{})
+	if err != nil {
+		ae := c.apiError(ref.Cluster, conn, err)
+		if secret {
+			ae = secretWriteError(ae.Code)
+		}
+		return nil, ae
+	}
+	return render(ref, out, false)
+}
+
+// secretWriteError is the error shown for a failed write of a Secret key. An
+// admission webhook may repeat what it refused, in any quoting.
+func secretWriteError(code apierr.Code) *apierr.Error {
+	msg := "the API server could not save the change"
+	switch code {
+	case apierr.Conflict:
+		msg = "the object changed on the server since it was loaded"
+	case apierr.NotFound:
+		msg = "the Secret no longer exists"
+	case apierr.Forbidden:
+		msg = "the API server forbade the change; check your permissions and admission policies"
+	case apierr.Invalid:
+		msg = "the API server rejected the change as invalid, for example an immutable or too large Secret"
+	case apierr.Unreachable:
+		msg = "the cluster is not reachable"
+	case apierr.AuthExpired:
+		msg = "credentials expired or rejected"
+	}
+	return apierr.New(code, "%s", msg)
+}
+
 // replicasOf reads spec.replicas, which is a float64 after YAML decoding and
 // an int64 from the API server.
 func replicasOf(u *unstructured.Unstructured) (float64, bool) {
@@ -277,6 +384,9 @@ func matchRef(u *unstructured.Unstructured, ref stream.ObjectRef, kind string, n
 // is audited.
 func (c *Core) Delete(ctx context.Context, ref stream.ObjectRef, opts DeleteOptions) (err error) {
 	defer func() { c.record("delete", ref, err) }()
+	if err := validRef(ref); err != nil {
+		return err
+	}
 	tags := c.tags(ref.Cluster)
 	if tags.ReadOnly {
 		return apierr.New(apierr.Forbidden, "cluster is read-only")

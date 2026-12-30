@@ -15,6 +15,7 @@ import { Overview } from '../Overview'
 import { list, record, str, strings, type Obj } from '../fields'
 import { Collapsible } from './Collapsible'
 import { TCP_ONLY_TOOLTIP } from './ContainerSection'
+import { KeyValueEditor } from './KeyValueEditor'
 import { Badge, Section, SelectedPods, Stat, Summary, type Tone } from './kit'
 import { selectorString } from './kitFormat'
 import { count, toleration } from './podFormat'
@@ -297,44 +298,46 @@ export function NetworkPolicyOverview(props: OverviewProps) {
 
 /**
  * ConfigMapOverview: every key with its value (multi-line values in a
- * block, long ones collapsed) and binary keys with their size.
+ * block, long ones collapsed), editable one at a time, and binary keys with
+ * their size.
  */
 export function ConfigMapOverview(props: OverviewProps) {
-  const { object } = props
+  const { objRef, object } = props
   if (!object) return <Overview {...props} />
-  const data = Object.entries(record(object.data))
+  const values = new Map(Object.entries(record(object.data)).map(([k, v]) => [k, str(v)]))
+  const keys = [...values.keys()]
   const binary = Object.entries(record(object.binaryData))
   return (
     <Overview
       {...props}
       summary={
         <Summary>
-          <Stat label="Keys" value={data.length + binary.length} />
+          <Stat label="Keys" value={keys.length + binary.length} />
           {object.immutable === true && <Badge tone="idle" icon={Lock} label="Immutable" title="data cannot be changed" />}
         </Summary>
       }
     >
       <Section title="Data">
-        {data.length === 0 && binary.length === 0 && <p className="text-muted-foreground">No data</p>}
-        <ul className="grid gap-2" aria-label="Keys">
-          {data.map(([k, v]) => {
-            const text = str(v)
-            const long = text.length > 400 || text.split('\n').length > 12
-            const block = <pre className="max-h-80 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">{text}</pre>
-            return (
-              <li key={k} className="grid gap-1">
+        {keys.length === 0 && binary.length === 0 && <p className="text-muted-foreground">No data</p>}
+        <KeyValueEditor
+          key={JSON.stringify(objRef)}
+          objRef={objRef}
+          secret={false}
+          keys={keys}
+          values={values}
+          resourceVersion={resourceVersionOf(object)}
+          immutable={object.immutable === true}
+        />
+        {binary.length > 0 && (
+          <ul className="grid gap-2" aria-label="Binary keys">
+            {binary.map(([k, v]) => (
+              <li key={k} className="flex gap-2">
                 <span className="font-mono font-semibold">{k}</span>
-                {long ? <Collapsible label={`${text.split('\n').length} lines, ${text.length} characters`}>{block}</Collapsible> : block}
+                <span className="text-muted-foreground">binary, about {Math.floor((str(v).length * 3) / 4)} bytes (read-only)</span>
               </li>
-            )
-          })}
-          {binary.map(([k, v]) => (
-            <li key={k} className="flex gap-2">
-              <span className="font-mono font-semibold">{k}</span>
-              <span className="text-muted-foreground">binary, about {Math.floor((str(v).length * 3) / 4)} bytes</span>
-            </li>
-          ))}
-        </ul>
+            ))}
+          </ul>
+        )}
       </Section>
     </Overview>
   )
@@ -358,7 +361,8 @@ function secretShape(yaml: string): SecretShape {
 
 /**
  * useSecretShape loads the masked Secret through Get (never revealSecret):
- * the live object is metadata only. Reloads when its resourceVersion moves.
+ * the live object is metadata only. Reloads when its resourceVersion moves;
+ * a failed reload keeps the last shape of the same object beside the error.
  */
 function useSecretShape(objRef: ObjectRef, object: Record<string, unknown> | null) {
   const transport = useTransport()
@@ -371,18 +375,19 @@ function useSecretShape(objRef: ObjectRef, object: Record<string, unknown> | nul
   useEffect(() => {
     if (!loaded || !usable) return
     let live = true
+    const fail = (error: string) => setState((s) => ({ id, shape: s.id === id ? s.shape : undefined, error }))
     transport.call('Get', JSON.parse(id) as ObjectRef, { revealSecret: false }).then(
       (obj) => {
         if (!live) return
-        if (!obj) return setState({ id, error: 'the object was not returned' })
+        if (!obj) return fail('the object was not returned')
         try {
           setState({ id, shape: secretShape(obj.yaml) })
         } catch {
           // A parser error quotes the document: don't show it.
-          setState({ id, error: 'its YAML could not be read' })
+          fail('its YAML could not be read')
         }
       },
-      (e: unknown) => live && setState({ id, error: toSparError(e).message }),
+      (e: unknown) => live && fail(toSparError(e).message),
     )
     return () => {
       live = false
@@ -393,8 +398,8 @@ function useSecretShape(objRef: ObjectRef, object: Record<string, unknown> | nul
 }
 
 /**
- * SecretOverview: type and key names only. Values never reach this view
- * (the backend masks them); revealing stays in the YAML tab's confirm step.
+ * SecretOverview: type and key names, from a masked Get. Values are fetched
+ * only when the user asks to show them (see KeyValueEditor).
  */
 export function SecretOverview(props: OverviewProps) {
   const { objRef, object } = props
@@ -414,26 +419,27 @@ export function SecretOverview(props: OverviewProps) {
       }
     >
       <Section title="Keys">
-        {!shape ? (
-          error ? (
-            <p role="alert" className="text-status-error">
-              Could not load the keys: {error}
-            </p>
-          ) : (
-            <p className="text-muted-foreground">Loading keys…</p>
-          )
-        ) : shape.keys.length === 0 ? (
-          <p className="text-muted-foreground">No keys</p>
-        ) : (
-          <ul className="flex flex-wrap gap-1" aria-label="Keys">
-            {shape.keys.map((k) => (
-              <Chip key={k} title="Value hidden. Reveal it from the YAML tab.">
-                {k}
-              </Chip>
-            ))}
-          </ul>
+        {error && (
+          <p role="alert" className="text-status-error">
+            Could not load the keys: {error}
+          </p>
         )}
-        <p className="text-muted-foreground">Values are hidden. Use Edit (YAML tab) and Reveal to see them.</p>
+        {!shape ? (
+          !error && <p className="text-muted-foreground">Loading keys…</p>
+        ) : (
+          <>
+            {shape.keys.length === 0 && <p className="text-muted-foreground">No keys</p>}
+            {/* Kept with no keys too: an open draft outlives its key. */}
+            <KeyValueEditor
+              key={JSON.stringify(objRef)}
+              objRef={objRef}
+              secret
+              keys={shape.keys}
+              immutable={shape.immutable}
+              resourceVersion={resourceVersionOf(object)}
+            />
+          </>
+        )}
       </Section>
     </Overview>
   )
