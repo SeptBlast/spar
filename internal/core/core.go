@@ -100,6 +100,11 @@ type Core struct {
 	multiLogsFn   multiLogsFunc
 	attachFn      execFunc
 	forwardDialFn forwardDialFunc
+	// nodeStats reads a kubelet's stats; tests replace it.
+	nodeStats nodeStatsFunc
+	// statsRejected maps a cluster id to the *cluster.Conn on which a kubelet
+	// stats read was unauthorized; stats are not read again on it.
+	statsRejected sync.Map
 	forwards      *forward.Manager
 	savedForwards *forward.Store
 	// forwardClock times port-forward outages; tests replace it.
@@ -179,16 +184,17 @@ func New(deps Deps) *Core {
 		emit = func(event.Event) {}
 	}
 	c := &Core{
-		dir:      deps.ConfigDir,
-		clusters: deps.Clusters,
-		cache:    deps.Cache,
-		sessions: deps.Sessions,
-		audit:    deps.Audit,
-		emit:     emit,
-		user:     audit.CurrentUser(),
-		types:    map[string]*clusterTypes{},
-		logsFn:   ops.StreamLogs,
-		execFn:   ops.Exec,
+		dir:       deps.ConfigDir,
+		clusters:  deps.Clusters,
+		cache:     deps.Cache,
+		sessions:  deps.Sessions,
+		audit:     deps.Audit,
+		emit:      emit,
+		user:      audit.CurrentUser(),
+		types:     map[string]*clusterTypes{},
+		logsFn:    ops.StreamLogs,
+		execFn:    ops.Exec,
+		nodeStats: kubeletStats,
 
 		multiLogsFn:       ops.StreamMultiLogs,
 		attachFn:          ops.Attach,

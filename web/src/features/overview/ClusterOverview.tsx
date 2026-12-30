@@ -9,14 +9,21 @@ import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
 import { shortProduct } from '@/features/gpu/familyTokens'
 import { usePolledCall } from '@/features/resources/usePolledCall'
 import { usePaneCluster, useSubscription } from '@/features/resources/useSubscription'
+import { StorageSection } from '@/features/storage/StorageSection'
+import { useStorageSummary } from '@/features/storage/useStorageSummary'
 import { WarningsSection } from '@/features/warnings/WarningsSection'
 import { formatQuantity } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
 import { cellValue, type RowState } from '@/state/rows'
 import type { ClusterSummary, GPUInventoryRow, Query, ResourceLine } from '@/transport/types'
+import { useCollapsedSections } from './collapsedSections'
+import { OverviewSection } from './OverviewSection'
 import { useSummaryCache } from './summaryCache'
 
 const NODES_GVR = { group: '', version: 'v1', resource: 'nodes' } as const
+
+/** The Overview's storage covers the whole cluster. */
+const ALL_NAMESPACES: string[] = []
 
 /** How often the Overview refreshes ClusterSummary while visible (spec §6.1). */
 export const OVERVIEW_POLL_MS = 30_000
@@ -150,7 +157,9 @@ function Inventory({ rows, mig }: { rows: GPUInventoryRow[]; mig: boolean }) {
  * ClusterOverview is the cluster's Overview entry (spec §6.1, §6.4): node
  * count with NotReady and cordoned pills, totals tiles for CPU, Memory,
  * Ephemeral storage and GPUs, the full totals table and the GPU inventory
- * by family and product. ClusterSummary is called only for a usable cluster
+ * by family and product, and storage per volume provider. The GPU inventory,
+ * Storage and Totals sections collapse; StorageSummary is read only while
+ * Storage is open. ClusterSummary is called only for a usable cluster
  * (never connecting), on demand and every 30s while the window is visible,
  * one call at a time. The last summary is cached for the cluster tree
  * tooltip, and stays shown while the cluster is stale.
@@ -167,6 +176,8 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
   const { state, error: nodesError, loading } = useSubscription(q)
   const fetchSummary = useCallback((id: string) => transport.call('ClusterSummary', id), [transport])
   const summary = usePolledCall<ClusterSummary>(usable && cluster ? cluster : null, fetchSummary, OVERVIEW_POLL_MS)
+  const storageOpen = useCollapsedSections((s) => !s.closed.Storage)
+  const storage = useStorageSummary(cluster, ALL_NAMESPACES, storageOpen)
   const cache = useSummaryCache((s) => s.set)
   useEffect(() => {
     if (cluster && summary.data) cache(cluster, summary.data)
@@ -228,7 +239,10 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
           className="ml-auto h-7 gap-1 text-xs"
           aria-label="Refresh"
           disabled={!usable || summary.busy}
-          onClick={summary.refresh}
+          onClick={() => {
+            summary.refresh()
+            storage.refresh()
+          }}
         >
           <RefreshCw aria-hidden className={cn('size-3.5', summary.busy && 'animate-spin')} />
           Refresh
@@ -256,8 +270,7 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
             <GpuTile rows={gpuRows} />
           </div>
 
-          <section aria-label="GPU inventory" className="grid gap-2">
-            <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">GPU inventory</h3>
+          <OverviewSection title="GPU inventory">
             {gpuRows.length === 0 ? (
               <p className="text-xs text-muted-foreground">No accelerator nodes in this cluster.</p>
             ) : (
@@ -266,13 +279,24 @@ export function ClusterOverview({ paneId }: { paneId: string }) {
                 {migRows.length > 0 && <Inventory rows={migRows} mig />}
               </>
             )}
-          </section>
-
-          <section aria-label="Totals" className="grid gap-2">
-            <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Totals</h3>
-            <ResourcesCard summary={{ lines: totals }} />
-          </section>
+          </OverviewSection>
         </>
+      )}
+
+      {cluster && (
+        <OverviewSection title="Storage">
+          {stale ? (
+            <p className="text-xs text-muted-foreground">Storage is not read while the cluster is unreachable.</p>
+          ) : (
+            <StorageSection summary={storage} />
+          )}
+        </OverviewSection>
+      )}
+
+      {data && (
+        <OverviewSection title="Totals">
+          <ResourcesCard summary={{ lines: totals }} />
+        </OverviewSection>
       )}
     </div>
   )

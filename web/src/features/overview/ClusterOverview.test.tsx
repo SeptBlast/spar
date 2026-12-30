@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePanes } from '@/state/panes'
 import { clusterInfo, renderWithSpar } from '@/test/spar'
-import type { ClusterSummary, GPUInventoryRow, ResourceLine } from '@/transport/types'
+import type { ClusterSummary, GPUInventoryRow, ResourceLine, StorageSummary } from '@/transport/types'
 import { ClusterOverview, OVERVIEW_POLL_MS } from './ClusterOverview'
+import { useCollapsedSections } from './collapsedSections'
 import { useSummaryCache } from './summaryCache'
 
 const line = (name: string, capacity: string, allocatable: string, requested: string, f: number): ResourceLine => ({
@@ -47,11 +48,31 @@ const SUMMARY: ClusterSummary = {
   ],
 }
 
+const STORAGE: StorageSummary = {
+  classes: [
+    {
+      name: 'gp3',
+      provisioner: 'ebs.csi.aws.com',
+      claims: 1,
+      bound: 1,
+      pending: 0,
+      lost: 0,
+      requestedBytes: 0,
+      capacityBytes: 0,
+      usedBytes: 0,
+      usedCapacityBytes: 0,
+      usedClaims: 0,
+    },
+  ],
+  volumes: {},
+}
+
 let hidden = false
 beforeEach(() => {
   hidden = false
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => (hidden ? 'hidden' : 'visible'))
   useSummaryCache.setState({ byCluster: {} })
+  useCollapsedSections.setState({ closed: {} })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -61,6 +82,7 @@ afterEach(() => {
 async function renderOverview(summary: () => Promise<ClusterSummary>) {
   const r = await renderWithSpar(<ClusterOverview paneId="pane-1" />, {
     ClusterSummary: summary,
+    StorageSummary: async () => STORAGE,
     Subscribe: async () => 'sub-1',
   })
   act(() => usePanes.getState().update('pane-1', { cluster: 'c1', view: 'overview' }))
@@ -68,8 +90,36 @@ async function renderOverview(summary: () => Promise<ClusterSummary>) {
 }
 
 const summaryCalls = (calls: unknown[][]) => calls.filter((c) => c[0] === 'ClusterSummary')
+const storageCalls = (calls: unknown[][]) => calls.filter((c) => c[0] === 'StorageSummary')
 
 describe('ClusterOverview', () => {
+  it('sections collapse, stay collapsed for the session, and a closed Storage is not read', async () => {
+    const first = await renderOverview(async () => SUMMARY)
+    expect(await screen.findByRole('region', { name: 'Provider ebs.csi.aws.com' })).toBeInTheDocument()
+    expect(storageCalls(first.t.calls)).toEqual([['StorageSummary', 'c1', []]])
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(storageCalls(first.t.calls)).toHaveLength(2))
+
+    for (const name of ['GPU inventory', 'Storage', 'Totals']) {
+      const toggle = screen.getByRole('button', { name })
+      expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      await userEvent.click(toggle)
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    }
+    expect(screen.queryByRole('table', { name: 'GPU inventory' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Provider ebs.csi.aws.com' })).toBeNull()
+    expect(screen.queryByRole('table', { name: 'Resources' })).toBeNull()
+    first.unmount()
+
+    const second = await renderOverview(async () => SUMMARY)
+    const storage = await screen.findByRole('button', { name: 'Storage' })
+    expect(storage).toHaveAttribute('aria-expanded', 'false')
+    expect(await screen.findByRole('button', { name: 'Totals' })).toHaveAttribute('aria-expanded', 'false')
+    expect(storageCalls(second.t.calls)).toEqual([])
+    await userEvent.click(storage)
+    expect(await screen.findByRole('region', { name: 'Provider ebs.csi.aws.com' })).toBeInTheDocument()
+  })
+
   it('ClusterOverview shows GPU inventory with cordoned and NotReady counts', async () => {
     const { t } = await renderOverview(async () => SUMMARY)
     const table = await screen.findByRole('table', { name: 'GPU inventory' })

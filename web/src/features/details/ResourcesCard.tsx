@@ -1,4 +1,4 @@
-import { usageLevel } from '@/features/gpu/familyTokens'
+import { usageLevel, type UsageLevel } from '@/features/gpu/familyTokens'
 import { formatQuantity } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
 import type { ResourceLine, ResourceSummary } from '@/transport/types'
@@ -16,16 +16,30 @@ function ordered(lines: ResourceLine[]): ResourceLine[] {
 const LEVEL_TEXT = { ok: 'text-usage-ok', warn: 'text-usage-warn', high: 'text-usage-high' } as const
 const LEVEL_BG = { ok: 'bg-usage-ok', warn: 'bg-usage-warn', high: 'bg-usage-high' } as const
 
-/** UsageBar draws requested/allocatable: green under 70%, amber 70–90%, red above. */
-export function UsageBar({ fraction, label }: { fraction: number; label: string }) {
+/**
+ * UsageBar draws a fraction, by default requested/allocatable: green under
+ * 70%, amber 70–90%, red above. `what` completes the accessible name and
+ * `levelOf` changes the thresholds.
+ */
+export function UsageBar({
+  fraction,
+  label,
+  what = 'requested',
+  levelOf = usageLevel,
+}: {
+  fraction: number
+  label: string
+  what?: string
+  levelOf?: (fraction: number) => UsageLevel
+}) {
   const f = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0))
   const pct = Math.round(f * 100)
-  const level = usageLevel(f)
+  const level = levelOf(f)
   return (
     <div className="flex items-center gap-1.5">
       <div
         role="progressbar"
-        aria-label={`${label} requested`}
+        aria-label={`${label} ${what}`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}

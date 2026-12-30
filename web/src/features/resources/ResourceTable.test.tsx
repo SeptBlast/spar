@@ -44,6 +44,58 @@ beforeEach(() => {
 })
 
 describe('ResourceTable', () => {
+  const G = 2 ** 30
+  const claimCols: ColumnHeader[] = [
+    { name: 'Name', type: 'string' },
+    { name: 'Capacity', type: 'string' },
+    { name: 'StorageClass', type: 'string' },
+  ]
+  const claims = () =>
+    applyEvent(EMPTY_ROWS, {
+      type: 'snapshot',
+      subId: 'sub-1',
+      columns: claimCols,
+      rows: [1, 2, 3, 4].map((i) => ({ ...row(i, ''), cells: ['100Gi', 'gp3'] })),
+    })
+  const used = (gib: number) => ({ usedBytes: gib * G, capacityBytes: 100 * G, availableBytes: (100 - gib) * G })
+
+  it('the claims table shows Used after Capacity, coloured by fullness, and sorts by it', async () => {
+    usePanes.getState().update('pane-1', { gvr: { group: '', version: 'v1', resource: 'persistentvolumeclaims' } })
+    render(
+      <ResourceTable
+        paneId="pane-1"
+        state={claims()}
+        onSelect={() => {}}
+        volumes={{
+          usage: {
+            'c1/default/pod-00001': used(80),
+            'c1/default/pod-00002': used(91),
+            'c1/default/pod-00003': used(81),
+          },
+          problem: { cluster: 'c1', message: '1 of 2 nodes did not report volume usage (n2)' },
+        }}
+      />,
+    )
+    const headers = screen.getAllByRole('columnheader').map((h) => h.textContent)
+    expect(headers.indexOf('Used')).toBe(headers.indexOf('Capacity') + 1)
+    expect(screen.getByText('80Gi (80%)')).not.toHaveClass('text-usage-warn', 'text-usage-high')
+    expect(screen.getByText('81Gi (81%)')).toHaveClass('text-usage-warn')
+    expect(screen.getByText('91Gi (91%)')).toHaveClass('text-usage-high')
+    expect(screen.getByTitle('Not mounted, or usage not reported')).toHaveTextContent('—')
+    expect(screen.getByTestId('volumes-notice')).toHaveTextContent('1 of 2 nodes')
+
+    const names = () => firstCellTexts()
+    await userEvent.click(screen.getByRole('button', { name: /^Used/ }))
+    expect(names()).toEqual(['pod-00004', 'pod-00001', 'pod-00003', 'pod-00002'])
+    await userEvent.click(screen.getByRole('button', { name: /^Used/ }))
+    expect(names()).toEqual(['pod-00002', 'pod-00003', 'pod-00001', 'pod-00004'])
+  })
+
+  it('other tables have no Used column', () => {
+    render(<ResourceTable paneId="pane-1" state={claims()} onSelect={() => {}} />)
+    expect(screen.queryByRole('columnheader', { name: /^Used/ })).toBeNull()
+  })
+
   const widths = () => usePanes.getState().columnWidths['/pods'] ?? {}
 
   it('column resize updates pane columnWidths', async () => {

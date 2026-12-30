@@ -161,6 +161,21 @@ The list under the editor names each problem; click one to jump to it. The check
 
 Both are read from the cluster every 30 seconds while shown; on a large cluster the first load can take a few rounds, shown as **Still loading events…**. Without permission to list and watch events in any selected namespace the Overview says so and pods have no event markers; namespaces you may not read are left out. The Overview covers the whole cluster, so it needs cluster-wide access.
 
+## Storage
+
+The cluster **Overview** has a **Storage** section with one card per volume provider (provisioner) and a row per StorageClass:
+
+- **Claims**, with any that are pending or lost;
+- **Requested** and **Bound** capacity of the claims;
+- **Used**: what mounted volumes hold, and the share of their size;
+- **Pool free**: the free capacity the CSI driver publishes (`CSIStorageCapacity`). Many drivers publish none.
+
+The PersistentVolumeClaim table has a sortable **Used** column, amber past 80% and red past 90%, and a claim's detail shows a usage bar, free space and inodes.
+
+Usage is known only for volumes mounted by a running pod. Spar reads it from each node's kubelet through the API server (`get` on `nodes/proxy`). Without that permission, or when a node is not ready or does not answer, a notice says so and everything else still shows. If a node rejects your credential, Spar stops reading usage until you reconnect, so that a sign-in plugin is not run again and again. Raw block volumes have no **Used** figure. A driver that does not report volume statistics leaves **Used** empty; one that shares a filesystem between volumes reports the whole filesystem for each.
+
+The figures refresh at the metrics poll interval while shown. The **GPU inventory**, **Storage** and **Totals** headings collapse their sections until you quit Spar; a collapsed Storage section reads nothing.
+
 ## Workload and node actions
 
 Actions are in the detail panel's action bar, the row menu (right-click) and ⌘K. They appear only for the kinds they apply to, and they are disabled on read-only clusters. Every action is written to the audit log with its parameters.
@@ -365,7 +380,7 @@ Spar asks in a macOS dialog before a save that adds or changes a credential plug
 |---|---|---|---|
 | Informer grace (seconds) | 60 | 10 to 3600 | How long a watch keeps running after nothing shows it |
 | Log buffer (lines) | 100,000 | 1,000 to 1,000,000 | Lines a log tab keeps; applies to tabs opened afterwards |
-| Metrics poll (seconds) | 30 | 5 to 600 | How often the Pods table asks metrics-server |
+| Metrics poll (seconds) | 30 | 5 to 600 | How often the Pods table asks metrics-server, and the Storage views and claim table and detail read usage |
 
 ## Keyboard shortcuts
 

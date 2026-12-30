@@ -5,6 +5,7 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 ## Unreleased
 
 ### Added
+- Storage: the Overview shows storage per volume provider and StorageClass (claims, requested and bound capacity, usage of mounted volumes, and the free pool capacity a CSI driver publishes); the PersistentVolumeClaim table has a sortable **Used** column and the claim detail shows a usage bar, free space and inodes. Live usage comes from the kubelet through `nodes/proxy`; without that permission the rest still shows, with a notice. The Overview's GPU inventory, Storage and Totals sections collapse.
 - YAML editor: problems against the connected cluster's own schema (unknown fields, wrong types, missing required fields, custom resources included) are marked by line as you edit, before you save. It never blocks Save.
 - Warning events: the Overview counts the last hour's Warning events and links the objects they are about, and the pod ⚠ marker (table and detail) shows a pod's latest Warning event.
 - Secret details: **Show values** (one key or all, decoded; binary values as base64) and edit one key in place. ConfigMap details: edit one key in place. A change made elsewhere since the value was loaded is reported as a conflict, not overwritten; the audit log records the key, never the value.
