@@ -61,7 +61,7 @@ export function ResourceTree({
   }
   return (
     <ul aria-label="Resources" className="grid gap-2">
-      {[...kinds.keys()].sort().map((key) => (
+      {[...kinds.keys()].sort((a, b) => a.localeCompare(b)).map((key) => (
         <li key={key} className="grid gap-1">
           <span className="font-medium text-muted-foreground">{key}</span>
           <ul aria-label={key} className="grid gap-1 border-l pl-3">
