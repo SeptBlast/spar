@@ -11,6 +11,7 @@ import (
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/forward"
+	"github.com/SeptBlast/spar/internal/helm"
 )
 
 const (
@@ -19,6 +20,8 @@ const (
 	maxDialogValue = 1000
 
 	cancelledMessage = "cancelled by user"
+	// pageReloadedMessage refuses a session asked for by a reloaded page.
+	pageReloadedMessage = "the page was reloaded"
 )
 
 // confirm asks the user, outside the webview, to approve an action. Without a
@@ -50,6 +53,7 @@ var ownInvalidMessages = []string{
 	"resourceVersion is required",
 	"secret values are masked; reveal the secret before editing",
 	"too many open sessions",
+	pageReloadedMessage,
 	forward.TooManyForwards,
 	forward.TooManySaved,
 }
@@ -78,6 +82,9 @@ func auditError(err error) string {
 		}
 	case apierr.Unreachable:
 		msg = "cluster unreachable or not connected"
+		if strings.HasPrefix(ae.Message, helm.UnreachableMessage) {
+			msg = "chart repository or registry unreachable"
+		}
 	case apierr.AuthExpired:
 		msg = "credentials expired or rejected"
 	default:

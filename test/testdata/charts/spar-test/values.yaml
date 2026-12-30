@@ -1,0 +1,15 @@
+# Pods of the Deployment.
+replicas: 1
+image: registry.k8s.io/pause:3.10
+message: hello
+# Set to create a Secret holding it.
+password: ""
+service:
+  enabled: false
+  annotations: {}
+# Set to run a Job before a rollback, or before an uninstall.
+rollbackHook: false
+rollbackHookPolicy: before-hook-creation
+deleteHook: false
+# Set to make rendering fail with this message.
+fail: ""

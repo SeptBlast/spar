@@ -131,6 +131,32 @@ Actions are in the detail panel's action bar, the row menu (right-click) and ⌘
   On a production cluster you type the node's name. The node is cordoned first. Progress shows in a dock tab, where **Cancel** stops the drain and leaves the node cordoned. Pods held by a PodDisruptionBudget are retried until the timeout.
 - Several rows selected: **Delete**, **Restart**, **Suspend**/**Resume** and **Cordon**/**Uncordon** apply to all of them. Deleting on a production cluster asks you to type `delete <count>` for that cluster. Failures are listed per object.
 
+## Helm
+
+**Helm ▸ Releases** and **Helm ▸ Charts** are in a connected cluster's navigation tree and in ⌘K. Spar uses the Helm SDK: no `helm` binary is needed, and releases made with the Helm CLI show up.
+
+**Releases** lists the latest revision of every release (all namespaces, or the one you type), and loads again on **Refresh** and after every Helm action. It needs permission to read the release Secrets. Open a release to see:
+
+- **Overview**: status, chart and notes.
+- **Values**: the ones you set, and the computed ones the templates saw.
+- **Manifest**: the rendered objects. Secret values are shown as `***`.
+- **History**: every stored revision (Spar keeps 10 on upgrade, like the CLI). **Diff** compares a revision with the latest (the latest with the one before); **Rollback** makes it current again as a new revision.
+
+**Upgrade** opens the current values in an editor. Releases do not record which repository they came from, so check the chart (`repo/name` or `oci://…`; it is filled in when exactly one of your repositories has that chart) and the version (empty means latest). **Preview** renders the new revision with a server-side dry run and shows each added, changed and removed object (objects with `helm.sh/resource-policy: keep` show as kept, since Helm leaves them), the chart's hooks, and for an install the CRDs it creates if missing. **Upgrade** applies exactly the previewed chart; if the chart or the release changed since, you are asked to preview again. By default the editor's content replaces your values; tick **Merge over the current values** to override only what you type. You can also wait for resources to be ready and roll back on failure (5 minute limit).
+
+**Charts** lists your repositories (**Add**, **Update**, **Remove**) and searches their cached indexes. Searching never contacts a repository; **Update** does, and opening a chart downloads it to show its README, versions and default values. OCI charts need no repository: enter the `oci://` reference. Private registries use your `helm registry login` or Docker credentials. **Install** works like Upgrade: values, preview, apply.
+
+Spar applies charts as the field manager `helm`, the same as the Helm CLI, so releases move freely between Spar and `helm`. If you change a field of a Helm-managed object outside Helm (Spar's YAML editor or Scale, `kubectl edit`, `kubectl scale`, an autoscaler), a later upgrade that sets the same field fails with a conflict. Spar has no equivalent of the CLI's `--force-conflicts`. Put the value in the chart's values instead, or run that one upgrade with `helm upgrade --force-conflicts`.
+
+Actions run in a dock tab with their progress. **Stop** (or closing the tab), disconnecting or making the cluster read-only stops the action: nothing more is sent, what was already sent is not undone, and an interrupted install or upgrade is recorded as failed. With **Roll back on failure**, Spar then rolls the upgrade back (or uninstalls the failed install) once, also after **Stop**, but not on a read-only or disconnected cluster; the tab says which happened and why. **Stop rollback** ends it. Reloading the window also stops the action and any automatic rollback; the release stays failed, so check its history.
+
+Guards:
+
+- On read-only clusters, install, upgrade, rollback and uninstall are refused. Viewing and previews work. An action already running is stopped; only the release's own status is still [recorded](#cluster-tags).
+- Spar applies changes as the field manager `helm`, like the CLI, so releases can be managed by both.
+- On production clusters, rollback and uninstall always ask for the release name. Install and upgrade ask when the preview deletes an object or scales a workload to zero.
+- Every action is audited with cluster, namespace, release, chart, version and revision, never with values or manifests.
+
 ## Port forwarding
 
 **Port forward…** is on Pods and Services: in the detail panel, the row menu and ⌘K, and **Forward…** beside each TCP port of a Pod's containers and of a Service (not on ExternalName Services, which have no pods). Pick a declared port or type any port number or name, and a local port (leave it blank to get a free one). Tick **Save this forward** to keep it.
@@ -173,7 +199,7 @@ A tab keeps at most the log buffer size (100,000 lines by default); older lines 
 
 **Debug** on a pod (detail panel, row menu, ⌘K) adds an ephemeral container and opens a terminal attached to it. Pick the container whose processes to share, the image (default `busybox`, set in Settings) and optionally a command (quotes and backslashes group arguments as in a shell; nothing is expanded). This works for distroless pods with no shell of their own.
 
-A command that ends before the terminal attaches shows its log instead. Reloading the window closes open log, shell, debug and node shell sessions.
+A command that ends before the terminal attaches shows its log instead. Reloading the window closes open log, shell, debug, node shell and Helm sessions.
 
 Ephemeral containers cannot be removed: each one stays in the pod spec until the pod is deleted. Debug is refused on read-only clusters, needs Kubernetes 1.23 or later, and permission for `pods/ephemeralcontainers` and `pods/attach`.
 
@@ -219,7 +245,7 @@ Open with **⌘,**. Theme, text size and cluster list options apply at once and 
 ### Cluster tags
 
 - **Production:** red accent, typed confirmation before delete, and a dialog before scaling to zero.
-- **Read-only:** Spar refuses Apply, Delete, Shell, Debug and node shells for the cluster.
+- **Read-only:** Spar refuses Apply, Delete, Shell, Debug and node shells for the cluster. If you set it (or disconnect) while a Helm action is running, the action stops, and Spar still writes that release's own release Secrets, nothing else, to record what really happened. That can run your credential plugin once more.
 - **Node shell:** allows the privileged [node shell](#node-shell). Turning it on asks for confirmation, as does changing the node shell image.
 - **Colour:** any CSS colour, instead of the automatic one.
 
@@ -271,11 +297,11 @@ Single-key shortcuts are ignored while you type in a field, the YAML editor or a
 
 Spar records changes and sensitive actions in `~/.spar/audit.jsonl`, one JSON object per line, mode `0600`. The file rotates at 10 MiB; `audit.jsonl.1` to `.5` are kept.
 
-Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`, `port-forward-start`, `port-forward-stop`, `port-forward-save`, `port-forward-delete-saved`. Failed and refused attempts are recorded too.
+Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`, `port-forward-start`, `port-forward-stop`, `port-forward-save`, `port-forward-delete-saved`, `helm-install`, `helm-upgrade`, `helm-rollback`, `helm-uninstall`, `helm-repo-add`, `helm-repo-remove`, `helm-repo-update`. A Helm action is recorded when it starts and again when it ends. Failed and refused attempts are recorded too.
 
 Fields: `ts` (UTC), `user` (your macOS user name), `cluster`, `verb`, `group`, `version`, `resource`, `namespace`, `name`, `container`, `command`, `detail`, `result` (`ok` or `error`), `error`, `appVersion`. Empty `container`, `command`, `detail`, `error` and `appVersion` are omitted.
 
-The log does not contain object contents, Secret values, log lines or what you type in a shell. It is a local record, not tamper-proof. If writing it fails, the action still runs.
+The log does not contain object contents, Secret values, Helm values or manifests, log lines or what you type in a shell. It is a local record, not tamper-proof. If writing it fails, the action still runs.
 
 ```sh
 jq -c 'select(.verb=="delete")' ~/.spar/audit.jsonl
@@ -355,5 +381,6 @@ For maintainers:
 - Catalog, hotbar, keys: `web/src/features/catalog/`, `features/keyboard/useKeymap.ts`, `features/palette/commands.ts`, `app/usePaneHistoryKeys.ts`, `features/dock/Dock.tsx`
 - Tables, details, editor: `web/src/features/resources/`, `features/details/`, `features/editor/`, `features/actions/`
 - Logs and shell: `internal/ops/`, `web/src/features/logs/`, `features/terminal/`, `features/dock/dockStore.ts`
+- Helm: `internal/helm/`, `internal/core/helm.go`, `web/src/features/helm/`
 - Port forwarding: `internal/forward/`, `internal/core/forward.go`, `web/src/features/forwards/`
 - Compare: `web/src/features/compare/`; GPU: `internal/resources/accelerator.go`, `web/src/features/gpu/`, `features/overview/`

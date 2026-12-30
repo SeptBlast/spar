@@ -1,4 +1,4 @@
-import { ArrowDownToLine, Bug, Cable, FileText, Logs, ShieldAlert, SquareTerminal, X } from 'lucide-react'
+import { ArrowDownToLine, Bug, Cable, FileText, Logs, Package, ShieldAlert, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useStore } from 'zustand'
 import { useDockStore } from '@/app/spar'
@@ -10,6 +10,7 @@ import { LogsPane } from '@/features/logs/LogsPane'
 import { TerminalPane } from '@/features/terminal/TerminalPane'
 import { cn } from '@/lib/utils'
 import { DrainPane } from './DrainPane'
+import { HelmPane } from './HelmPane'
 import { FORWARDS_TAB, isTerminal, MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT } from './dockStore'
 
 const ICONS = {
@@ -19,6 +20,7 @@ const ICONS = {
   debug: Bug,
   nodeshell: ShieldAlert,
   drain: ArrowDownToLine,
+  helm: Package,
 }
 
 /**
@@ -136,7 +138,7 @@ export function Dock() {
       )}
       {tabs.map((x) => (
         <div key={x.id} role="tabpanel" hidden={x.id !== active} className="flex min-h-0 flex-1 flex-col">
-          {x.kind === 'drain' ? <DrainPane tab={x} /> : isTerminal(x.kind) ? <TerminalPane tab={x} /> : <LogsPane tab={x} />}
+          {x.kind === 'drain' ? <DrainPane tab={x} /> : x.kind === 'helm' ? <HelmPane tab={x} /> : isTerminal(x.kind) ? <TerminalPane tab={x} /> : <LogsPane tab={x} />}
         </div>
       ))}
     </section>

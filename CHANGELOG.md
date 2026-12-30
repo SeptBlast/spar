@@ -5,6 +5,7 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 ## Unreleased
 
 ### Added
+- Helm: releases in all namespaces with values, computed values, manifest, history and revision diffs; install and upgrade with a preview of the rendered objects; rollback and uninstall; HTTP(S) and OCI chart repositories with search over the cached indexes. Actions are refused on read-only clusters and audited without values or manifests; production clusters ask for the release name. Secret values in rendered manifests are masked.
 - Port forwarding to Pods and Services, listening on `127.0.0.1` only. A forward reconnects on the same local port when its pod is replaced, for example by a rollout restart. Forwards can be saved; saved ones start only when you click. Refused on read-only clusters and audited. Pod and Service details have a **Forward…** button beside each TCP port.
 - Workload and node actions: scale, rollout restart/pause/resume/undo with a revision picker, CronJob trigger and suspend, cordon/uncordon, and drain with a preview of evictions and PodDisruptionBudget blockers. They are guarded, audited, and available from the detail panel, the row menu and ⌘K.
 - Logs (all pods) for Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and Services (and a label selector from ⌘K): one tab with a colour per pod and container, new pods joining during a rollout, a source filter, search and download. At most 50 containers stream at once.

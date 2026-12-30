@@ -1,0 +1,16 @@
+{{- if .Values.rollbackHook }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-before-rollback
+  annotations:
+    helm.sh/hook: pre-rollback
+    helm.sh/hook-delete-policy: {{ .Values.rollbackHookPolicy }}
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: hook
+          image: {{ .Values.image }}
+{{- end }}

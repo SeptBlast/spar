@@ -1,5 +1,5 @@
 import { PanelBottom, PanelRight } from 'lucide-react'
-import { useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useState, type CSSProperties } from 'react'
 import { useStore } from 'zustand'
 import { useDockStore } from '@/app/spar'
 import { usePaneHistoryKeys } from '@/app/usePaneHistoryKeys'
@@ -13,6 +13,7 @@ import { DebugPanel } from '@/features/debug/DebugPanel'
 import { CrashBanner } from '@/features/diagnostics/CrashBanner'
 import { DetailPanel } from '@/features/details/DetailPanel'
 import { Dock } from '@/features/dock/Dock'
+import { useHelm } from '@/features/helm/helmStore'
 import { useKeymap } from '@/features/keyboard/useKeymap'
 import { Splitter } from '@/features/layout/Splitter'
 import { useRefreshNav } from '@/features/nav/discovery'
@@ -32,6 +33,9 @@ import { UpdateNotice } from '@/features/updates/UpdateNotice'
 import { useUpdateChecks } from '@/features/updates/useUpdateChecks'
 import { cn } from '@/lib/utils'
 import { DETAIL_MAX_WIDTH, DETAIL_MIN_WIDTH, usePanes } from '@/state/panes'
+
+// Helm dialogs use Monaco: loaded when one is first opened.
+const HelmActionHost = lazy(() => import('@/features/helm/HelmActionHost'))
 
 /** Wails v2 treats elements with this CSS variable as a window drag region. */
 const dragRegion = { '--wails-draggable': 'drag' } as CSSProperties
@@ -99,6 +103,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   usePaneHistoryKeys()
   useUpdateChecks()
   const refreshNav = useRefreshNav()
+  const helmDialog = useHelm((s) => !!s.request)
 
   return (
     <div
@@ -204,6 +209,11 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
       />
       {settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} initialFile={settingsFile} />}
       <WorkloadActionHost />
+      {helmDialog && (
+        <Suspense fallback={null}>
+          <HelmActionHost />
+        </Suspense>
+      )}
       {comparing && (
         <CompareDialog
           paneId={comparing.paneId}

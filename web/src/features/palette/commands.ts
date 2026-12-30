@@ -32,6 +32,8 @@ export interface CommandContext {
   selection: ObjectRef | null
   /** The selection's cluster is read-only. */
   readOnly: boolean
+  /** The open Helm release's cluster is read-only. */
+  helmReadOnly?: boolean
   /** The selection's cluster has node shells enabled. */
   nodeShell?: boolean
   theme: Theme
@@ -62,6 +64,11 @@ export interface CommandContext {
     compare?(): void
     /** Diff the selection against another cluster. */
     compareWith?(): void
+    /** Helm views; releases needs a cluster. */
+    helmReleases?(): void
+    helmCharts?(): void
+    /** The release open in the focused pane. */
+    helmRelease?: { name: string; upgrade(): void; uninstall(): void }
   }
 }
 
@@ -254,6 +261,20 @@ export function buildCommands(ctx: CommandContext): Command[] {
       run: run.toggleDebug,
     },
   )
+  if (run.helmReleases) {
+    out.push({ id: 'view:helm-releases', title: 'Helm releases', group: 'View', keywords: ['helm', 'chart'], run: run.helmReleases })
+  }
+  if (run.helmCharts) {
+    out.push({ id: 'view:helm-charts', title: 'Helm charts', group: 'View', keywords: ['helm', 'repository'], run: run.helmCharts })
+  }
+  if (run.helmRelease) {
+    const { name, upgrade, uninstall } = run.helmRelease
+    const disabled = ctx.helmReadOnly ? READ_ONLY : undefined
+    out.push(
+      { id: 'action:helm-upgrade', title: `Upgrade release ${name}…`, group: 'Actions', keywords: ['helm', name], disabled, run: upgrade },
+      { id: 'action:helm-uninstall', title: `Uninstall release ${name}…`, group: 'Actions', keywords: ['helm', name], disabled, run: uninstall },
+    )
+  }
   if (run.showForwards) {
     out.push({
       id: 'view:port-forwards',

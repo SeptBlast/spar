@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Merge, Unplug, X } from 'lucide-react'
-import { Fragment, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useClusterStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
@@ -21,6 +21,11 @@ import { formatAbsolute } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { MIN_PANE_SIZE, usePane, usePanes } from '@/state/panes'
 import type { ObjectRef } from '@/transport/types'
+
+// The Helm views use Monaco: loaded on first use, off the startup path.
+const ReleasesView = lazy(() => import('@/features/helm/ReleasesView'))
+const ChartsView = lazy(() => import('@/features/helm/ChartsView'))
+const helmLoading = <Centered>Loading Helm…</Centered>
 
 /**
  * The workspace (spec §6.2): up to four panes side by side ('h') or stacked
@@ -146,6 +151,13 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
 
   let body
   if (!loaded) body = <Centered>Loading kubeconfig contexts…</Centered>
+  // Repositories and charts are local: no cluster is needed to browse them.
+  else if (pane?.view === 'helm-charts')
+    body = (
+      <Suspense fallback={helmLoading}>
+        <ChartsView paneId={paneId} />
+      </Suspense>
+    )
   // No cluster chosen yet: list them all here, not only in the catalog.
   else if (!info) body = <ClusterPicker store={clusters} />
   else if (merged && missingIds.length === compare.length)
@@ -162,6 +174,12 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
     )
   else if (pane?.view === 'overview') body = <ClusterOverview paneId={paneId} />
   else if (pane?.view === 'applications') body = <ApplicationsView paneId={paneId} />
+  else if (pane?.view === 'helm-releases')
+    body = (
+      <Suspense fallback={helmLoading}>
+        <ReleasesView paneId={paneId} />
+      </Suspense>
+    )
   else if (!pane?.gvr) body = <Centered>Pick an entry in the cluster's navigation tree.</Centered>
   else
     body = (

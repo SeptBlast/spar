@@ -50,7 +50,7 @@ export function DrainPane({ tab }: { tab: DockTab }) {
           {outcome.text}
         </span>
         {tab.status === 'live' && (
-          <Button variant="outline" size="xs" className="ml-auto" onClick={() => dock.getState().cancelDrain(tab.id)}>
+          <Button variant="outline" size="xs" className="ml-auto" onClick={() => dock.getState().cancelSession(tab.id)}>
             Cancel drain
           </Button>
         )}

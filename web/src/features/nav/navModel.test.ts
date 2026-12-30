@@ -66,6 +66,12 @@ describe('buildNav', () => {
     expect(labels(onlyNew)).toEqual(['Events'])
   })
 
+  it('Helm lists Releases and Charts where Secrets are served', () => {
+    expect(findNode(buildNav(CORE.filter((t) => t.gvr.resource !== 'secrets')), 'helm')).toBeUndefined()
+    const nav = buildNav([...CORE, rt('', 'secrets', 'Secret', 'Config')])
+    expect(labels(children(nav, 'helm'))).toEqual(['Releases', 'Charts'])
+  })
+
   it('Device Resources appears only with resource.k8s.io kinds', () => {
     expect(findNode(buildNav(CORE), 'device')).toBeUndefined()
     const nav = buildNav([

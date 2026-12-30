@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"helm.sh/helm/v4/pkg/action"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/clock"
@@ -22,6 +24,7 @@ import (
 	"github.com/SeptBlast/spar/internal/config"
 	"github.com/SeptBlast/spar/internal/event"
 	"github.com/SeptBlast/spar/internal/forward"
+	"github.com/SeptBlast/spar/internal/helm"
 	"github.com/SeptBlast/spar/internal/ops"
 	"github.com/SeptBlast/spar/internal/stream"
 )
@@ -63,6 +66,8 @@ type (
 	execFunc func(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface, req ops.ExecRequest, s *ops.Session, out func([]byte)) error
 
 	multiLogsFunc func(ctx context.Context, kube kubernetes.Interface, req ops.MultiLogsRequest, selector string, emit func(ops.MultiLog), opts ops.MultiOptions) error
+
+	helmConfigFunc func(conn *cluster.Conn, namespace string, gate *helm.Gate) (*action.Configuration, error)
 )
 
 // Core implements API.
@@ -98,6 +103,10 @@ type Core struct {
 	savedForwards *forward.Store
 	// forwardClock times port-forward outages; tests replace it.
 	forwardClock clock.PassiveClock
+	// helmStore holds the chart repositories and caches; helmConfig builds
+	// Helm over a connection, and tests replace it.
+	helmStore  *helm.Store
+	helmConfig helmConfigFunc
 	// shellPoll and shellStartTimeout pace the wait for a debug container
 	// or node shell to run; tests shorten them.
 	shellPoll         time.Duration
@@ -140,6 +149,12 @@ type Core struct {
 	metricsAPI map[string]metricsProbe
 
 	shutdownOnce sync.Once
+	// stopping is set once Shutdown begins: nothing new is written.
+	stopping atomic.Bool
+	// recoveryMu (a leaf) guards recoveries, the running automatic Helm
+	// rollbacks by session.
+	recoveryMu sync.Mutex
+	recoveries map[string]helmRecovery
 }
 
 var _ API = (*Core)(nil)
@@ -175,6 +190,9 @@ func New(deps Deps) *Core {
 		forwardClock:      clock.RealClock{},
 		drainRetryDelay:   drainRetryDelay,
 		confirmFn:         deps.Confirm,
+		helmStore:         helm.NewStore(filepath.Join(deps.ConfigDir, "helm")),
+		helmConfig:        helmActionConfig,
+		recoveries:        map[string]helmRecovery{},
 	}
 	if deps.ConfigError != "" {
 		c.configError.Store(&deps.ConfigError)
@@ -201,6 +219,7 @@ func New(deps Deps) *Core {
 
 // dropCluster is the cluster manager's disconnect hook.
 func (c *Core) dropCluster(id string, conn *cluster.Conn) {
+	c.stopRecovery("", id)
 	reason := apierr.New(apierr.Unreachable, "the connection to cluster %q was replaced or removed", id)
 	for _, info := range c.clusters.List() {
 		switch {
@@ -278,6 +297,7 @@ func (c *Core) DisconnectCluster(_ context.Context, id string) (err error) {
 	}
 	c.stopCleanup(id)
 	c.sessions.CloseCluster(id)
+	c.stopRecovery("", id)
 	c.stopForwards(id, fmt.Sprintf("cluster %q was disconnected", id))
 	if conn != nil {
 		c.hub.DropCluster(id, conn, apierr.New(apierr.Unreachable, "cluster %q was disconnected; connect to continue", id))
@@ -346,27 +366,30 @@ func tagChange(prev, next config.ClusterTags) string {
 	return s
 }
 
-// closeReadOnlyShells ends the shells, debug terminals, node shells, drains
-// and port-forwards of id if it is now read-only, and its node shells if they
+// closeReadOnlyShells ends the shells, debug terminals, node shells, drains,
+// Helm actions and port-forwards of id if it is now read-only, and its node shells if they
 // are no longer enabled. Log sessions only read and stay.
 func (c *Core) closeReadOnlyShells(id string) {
 	switch tags := c.tags(id); {
 	case tags.ReadOnly:
-		c.sessions.CloseCluster(id, ops.KindExec, "drain", ops.KindDebug, ops.KindNodeShell)
+		c.sessions.CloseCluster(id, ops.KindExec, "drain", helmSession, ops.KindDebug, ops.KindNodeShell)
+		c.stopRecovery("", id)
 		c.stopForwards(id, readOnlyMessage)
 	case !tags.NodeShell:
 		c.sessions.CloseCluster(id, ops.KindNodeShell)
 	}
 }
 
-// FrontendReady is called by each new page of the UI. The log, shell, debug
-// and node shell sessions of an earlier page (a webview reload) have no tab
-// any more and are closed. Drains run on.
+// FrontendReady is called by each new page of the UI. The log, shell, debug,
+// node shell and Helm sessions of an earlier page (a webview reload) have no
+// tab any more and are closed, and no automatic Helm undo goes on. Drains run
+// on.
 func (c *Core) FrontendReady(_ context.Context) error {
 	c.pageMu.Lock()
 	defer c.pageMu.Unlock()
 	c.page++
-	c.sessions.CloseKinds("logs", ops.KindExec, ops.KindDebug, ops.KindNodeShell)
+	c.sessions.CloseKinds("logs", ops.KindExec, ops.KindDebug, ops.KindNodeShell, helmSession)
+	c.stopRecoveries()
 	return nil
 }
 
@@ -456,6 +479,7 @@ func (c *Core) Debug(_ context.Context) (DebugInfo, error) {
 // informer cache and the cluster manager, in that order. Idempotent.
 func (c *Core) Shutdown(timeout time.Duration) {
 	c.shutdownOnce.Do(func() {
+		c.stopping.Store(true)
 		// Ports are freed and stops audited before anything is waited for.
 		for _, f := range c.forwards.Close() {
 			c.auditForwardStop(f)

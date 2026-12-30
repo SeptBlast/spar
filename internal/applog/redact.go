@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,6 +36,25 @@ func scrub(s string) string {
 	return secretValue.ReplaceAllString(s, masked)
 }
 
+// SafeRef is a URL or chart reference without what may hold credentials:
+// userinfo, query and fragment. It is for the audit log and messages.
+func SafeRef(ref string) string {
+	u, err := url.Parse(ref)
+	// Opaque is "user:password@host" written without "//".
+	if err != nil || u.Opaque != "" {
+		return "unreadable"
+	}
+	if u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" {
+		return ref
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String()
+}
+
+// urlKey reports the attributes under which the Helm SDK logs repository and
+// chart URLs.
+func urlKey(key string) bool { return key == "url" || key == "source" }
+
 // redact is the ReplaceAttr of the log: defence in depth, so that a secret
 // passed to a log call by mistake does not reach the disk. It is not a licence
 // to log credentials.
@@ -44,7 +64,11 @@ func redact(groups []string, a slog.Attr) slog.Attr {
 	}
 	switch a.Value.Kind() {
 	case slog.KindString:
-		a.Value = slog.StringValue(scrub(a.Value.String()))
+		s := a.Value.String()
+		if urlKey(a.Key) && strings.Contains(s, "://") {
+			s = SafeRef(s)
+		}
+		a.Value = slog.StringValue(scrub(s))
 	case slog.KindAny:
 		switch v := a.Value.Any().(type) {
 		case slog.Level, *slog.Source:

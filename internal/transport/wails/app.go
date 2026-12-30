@@ -504,6 +504,112 @@ func (a *App) StartSavedForward(id string) (forward.Forward, error) {
 	})
 }
 
+// HelmReleases binds core.API.HelmReleases.
+func (a *App) HelmReleases(cluster, namespace string) ([]core.HelmRelease, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]core.HelmRelease, error) {
+		return api.HelmReleases(ctx, cluster, namespace)
+	})
+}
+
+// HelmRelease binds core.API.HelmRelease.
+func (a *App) HelmRelease(cluster, namespace, name string, revision int) (core.HelmReleaseDetail, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.HelmReleaseDetail, error) {
+		return api.HelmRelease(ctx, cluster, namespace, name, revision)
+	})
+}
+
+// HelmHistory binds core.API.HelmHistory.
+func (a *App) HelmHistory(cluster, namespace, name string) ([]core.HelmRevision, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]core.HelmRevision, error) {
+		return api.HelmHistory(ctx, cluster, namespace, name)
+	})
+}
+
+// HelmDiffRevisions binds core.API.HelmDiffRevisions.
+func (a *App) HelmDiffRevisions(cluster, namespace, name string, from, to int) (core.HelmDiff, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.HelmDiff, error) {
+		return api.HelmDiffRevisions(ctx, cluster, namespace, name, from, to)
+	})
+}
+
+// HelmUpgradePreview binds core.API.HelmUpgradePreview.
+func (a *App) HelmUpgradePreview(req core.HelmUpgradeRequest) (core.HelmPlan, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.HelmPlan, error) {
+		return api.HelmUpgradePreview(ctx, req)
+	})
+}
+
+// HelmInstallPreview binds core.API.HelmInstallPreview.
+func (a *App) HelmInstallPreview(req core.HelmInstallRequest) (core.HelmPlan, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.HelmPlan, error) {
+		return api.HelmInstallPreview(ctx, req)
+	})
+}
+
+// HelmInstall binds core.API.HelmInstall.
+func (a *App) HelmInstall(req core.HelmInstallRequest) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) {
+		return api.HelmInstall(ctx, req)
+	})
+}
+
+// HelmUpgrade binds core.API.HelmUpgrade.
+func (a *App) HelmUpgrade(req core.HelmUpgradeRequest) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) {
+		return api.HelmUpgrade(ctx, req)
+	})
+}
+
+// HelmRollback binds core.API.HelmRollback.
+func (a *App) HelmRollback(cluster, namespace, name string, revision int, opts core.ActionOptions) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) {
+		return api.HelmRollback(ctx, cluster, namespace, name, revision, opts)
+	})
+}
+
+// HelmUninstall binds core.API.HelmUninstall.
+func (a *App) HelmUninstall(cluster, namespace, name string, opts core.HelmUninstallOptions) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) {
+		return api.HelmUninstall(ctx, cluster, namespace, name, opts)
+	})
+}
+
+// HelmRepos binds core.API.HelmRepos.
+func (a *App) HelmRepos() ([]core.HelmRepo, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]core.HelmRepo, error) {
+		return api.HelmRepos(ctx)
+	})
+}
+
+// HelmAddRepo binds core.API.HelmAddRepo.
+func (a *App) HelmAddRepo(repo core.HelmRepoSpec) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.HelmAddRepo(ctx, repo) })
+}
+
+// HelmRemoveRepo binds core.API.HelmRemoveRepo.
+func (a *App) HelmRemoveRepo(name string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.HelmRemoveRepo(ctx, name) })
+}
+
+// HelmUpdateRepos binds core.API.HelmUpdateRepos.
+func (a *App) HelmUpdateRepos(names []string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.HelmUpdateRepos(ctx, names) })
+}
+
+// HelmSearchCharts binds core.API.HelmSearchCharts.
+func (a *App) HelmSearchCharts(query string) ([]core.HelmChartVersion, error) {
+	return call1(a, func(ctx context.Context, api core.API) ([]core.HelmChartVersion, error) {
+		return api.HelmSearchCharts(ctx, query)
+	})
+}
+
+// HelmChartInfo binds core.API.HelmChartInfo.
+func (a *App) HelmChartInfo(ref core.HelmChartRef) (core.HelmChartInfo, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.HelmChartInfo, error) {
+		return api.HelmChartInfo(ctx, ref)
+	})
+}
+
 // SaveTextFile asks the user where to save content with a native dialog (the
 // webview cannot download files) and writes it there, readable by the user
 // only. saved is false when the user cancels. It is desktop-only, not part of
