@@ -50,7 +50,7 @@ Phases follow spec §11. ✅ = working on the branch, 🚧 = in progress, the re
    - ✅ Every kubeconfig context, files and folders, live reload on change; EKS / exec-auth and auth-provider (SSO) contexts.
    - ✅ Health states per cluster; connects **only when you ask** (click, expand, hotbar, Connect); expired credentials stop that cluster and wait for you.
    - ✅ **Cluster catalog:** tree grouped by kubeconfig source, EKS/GKE/AKS detection with in-house glyphs, a stable colour per cluster, production ring and read-only lock, a pinned **hotbar** (drag or Alt+←/→, ⌥⌘1–9).
-   - ✅ **Navigation tree** per cluster, driven by discovery: Overview, Applications (grouped by `part-of` / `name`), Nodes, Workloads, Config, Network (incl. Gateway API), Storage, **Device Resources (DRA)**, Namespaces, Events, Access Control, Custom Resources.
+   - ✅ **Navigation tree** per cluster, driven by discovery: Overview, Applications (grouped by `part-of` / `name`), Nodes, Workloads, Config, Network (with Ingress and Gateway API subfolders), Storage, **Device Resources (DRA)**, Namespaces, Events, Access Control, Custom Resources.
    - ✅ Live tables for any resource or CRD (with `additionalPrinterColumns`), namespace / label / search filters, virtualised for 10k+ rows; gzip-LIST cold sync (5.7k pods in about 4 s on a remote cluster).
    - ✅ **Pod table:** container status circles (init first), QoS, Controlled By / Node / Namespace links with back/forward, warnings, metrics-server CPU and Memory.
    - ✅ Detail panel (Overview, YAML, Events), YAML editor with conflict detection, guarded delete, Secret reveal on confirm.

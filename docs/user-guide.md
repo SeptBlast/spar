@@ -68,7 +68,7 @@ Sort order and **Hide unreachable clusters** are in **Settings > General**.
 
 ## Navigation
 
-Expanding a connected cluster shows its navigation tree, built from what the API server serves: Overview, Applications (workloads grouped by their `part-of` or `name` labels), Nodes, Workloads, Config, Network (including Gateway API), Storage, Device Resources (DRA), Namespaces, Events, Access Control and Custom Resources. Entries the cluster does not serve are hidden.
+Expanding a connected cluster shows its navigation tree, built from what the API server serves: Overview, Applications (workloads grouped by their `part-of` or `name` labels), Nodes, Workloads, Config, Network (Services, Endpoints, EndpointSlices and NetworkPolicies, with **Ingress** and **Gateway** subfolders), Storage, Device Resources (DRA), Namespaces, Events, Access Control and Custom Resources. Entries the cluster does not serve are hidden.
 
 Links in tables and details (for example Controlled By, Node, Namespace) open the target in the same pane. Go back and forward with ⌘[ and ⌘].
 
