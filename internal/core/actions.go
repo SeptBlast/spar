@@ -14,9 +14,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/client-go/rest"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/cluster"
+	"github.com/SeptBlast/spar/internal/resources"
 	"github.com/SeptBlast/spar/internal/stream"
 )
 
@@ -51,6 +53,32 @@ type DeleteResult struct {
 	Error *apierr.Error    `json:"error,omitempty"`
 }
 
+// validGVR refuses a resource type whose parts could make another API path
+// than the one they name: client-go joins them into the URL, resolving "..",
+// so "configmaps/../secrets" would read Secrets past every check on them. Only
+// the core group is empty.
+func validGVR(g resources.GVR) error {
+	for _, s := range []string{g.Group, g.Version, g.Resource} {
+		if len(rest.IsValidPathSegmentName(s)) != 0 {
+			return apierr.New(apierr.Invalid, "invalid resource type")
+		}
+	}
+	if g.Version == "" || g.Resource == "" {
+		return apierr.New(apierr.Invalid, "invalid resource type")
+	}
+	return nil
+}
+
+// validRef is validGVR for a ref to one object, whose namespace and name are
+// path segments too. Every method that builds a request from a caller's ref
+// checks it.
+func validRef(ref stream.ObjectRef) error {
+	if ref.Name == "" || len(rest.IsValidPathSegmentName(ref.Name)) != 0 || len(rest.IsValidPathSegmentName(ref.Namespace)) != 0 {
+		return apierr.New(apierr.Invalid, "invalid object reference")
+	}
+	return validGVR(ref.GVR)
+}
+
 // requireResource refuses a ref that does not name one object of group and
 // one of the resources.
 func requireResource(ref stream.ObjectRef, group string, resources ...string) error {
@@ -60,7 +88,7 @@ func requireResource(ref stream.ObjectRef, group string, resources ...string) er
 	if ref.Name == "" || (ref.GVR.Resource != "nodes" && ref.Namespace == "") {
 		return apierr.New(apierr.Invalid, "namespace and name are required")
 	}
-	return nil
+	return validRef(ref)
 }
 
 // writeConn is conn for a mutation: read-only clusters are refused.
@@ -224,6 +252,9 @@ func (c *Core) DeleteMany(ctx context.Context, refs []stream.ObjectRef, opts Del
 }
 
 func (c *Core) deleteOne(ctx context.Context, ref stream.ObjectRef, count int, confirm string) error {
+	if err := validRef(ref); err != nil {
+		return err
+	}
 	tags := c.tags(ref.Cluster)
 	if tags.ReadOnly {
 		return apierr.New(apierr.Forbidden, readOnlyMessage)

@@ -33,6 +33,7 @@ type API interface {
 	Events(ctx context.Context, ref stream.ObjectRef) ([]EventItem, error)
 	Apply(ctx context.Context, ref stream.ObjectRef, yaml string, resourceVersion string) (*Object, error)
 	Delete(ctx context.Context, ref stream.ObjectRef, opts DeleteOptions) error
+	SetDataKey(ctx context.Context, ref stream.ObjectRef, key, value, resourceVersion string) (*Object, error)
 	OpenLogs(ctx context.Context, req ops.LogsRequest) (string, error)
 	OpenExec(ctx context.Context, req ops.ExecRequest) (string, error)
 	SessionInput(ctx context.Context, id string, data string) error
@@ -93,7 +94,8 @@ type API interface {
 	Warnings(ctx context.Context, cluster string, namespaces []string) (WarningSummary, error)
 }
 
-// GetOptions tunes Get. RevealSecret returns Secret values unmasked.
+// GetOptions tunes Get. RevealSecret returns Secret values unmasked; it is
+// refused on production clusters.
 type GetOptions struct {
 	RevealSecret bool `json:"revealSecret"`
 }

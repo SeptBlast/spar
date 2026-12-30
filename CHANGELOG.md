@@ -7,6 +7,7 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 ### Added
 - YAML editor: problems against the connected cluster's own schema (unknown fields, wrong types, missing required fields, custom resources included) are marked by line as you edit, before you save. It never blocks Save.
 - Warning events: the Overview counts the last hour's Warning events and links the objects they are about, and the pod ⚠ marker (table and detail) shows a pod's latest Warning event.
+- Secret details: **Show values** (one key or all, decoded; binary values as base64) and edit one key in place. ConfigMap details: edit one key in place. A change made elsewhere since the value was loaded is reported as a conflict, not overwritten; the audit log records the key, never the value.
 - Helm: releases in all namespaces with values, computed values, manifest, history and revision diffs; install and upgrade with a preview of the rendered objects; rollback and uninstall; HTTP(S) and OCI chart repositories with search over the cached indexes. Actions are refused on read-only clusters and audited without values or manifests; production clusters ask for the release name. Secret values in rendered manifests are masked.
 - Port forwarding to Pods and Services, listening on `127.0.0.1` only. A forward reconnects on the same local port when its pod is replaced, for example by a rollout restart. Forwards can be saved; saved ones start only when you click. Refused on read-only clusters and audited. Pod and Service details have a **Forward…** button beside each TCP port.
 - Workload and node actions: scale, rollout restart/pause/resume/undo with a revision picker, CronJob trigger and suspend, cordon/uncordon, and drain with a preview of evictions and PodDisruptionBudget blockers. They are guarded, audited, and available from the detail panel, the row menu and ⌘K.
@@ -40,8 +41,10 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 - CRD columns follow the listed version; faster detail loading and fewer duplicate informers.
 
 ### Security
+- A crafted resource reference (with `..` in the group, version or resource) can no longer read a Secret unmasked and unaudited.
 - Phase 0 hardening: cluster guard tags bound to their kubeconfig file and context; reloads tear down stale connections; native confirmation for clearing guards, adding kubeconfig sources, adding credential plugins and production scale-to-zero; complete, sanitized and rotated audit log; output and session limits; call timeouts; tighter CSP and webview hardening; dependency updates (`golang.org/x/net` v0.64.0, `monaco-editor` 0.58, `dompurify` 3.5).
 
 ### Changed
+- Production clusters no longer reveal Secret values: Show, Edit and the YAML tab's Reveal are disabled for Secrets, and Secrets cannot be edited from the Secret editor or YAML there. Refused reveals are audited.
 - Requires macOS 13 (Ventura) or later.
 - Navigation: Network keeps Services, Endpoints, EndpointSlices and NetworkPolicies at the top, with Ingresses and IngressClasses in an **Ingress** folder and the Gateway API kinds in a **Gateway** folder. A folder appears only when the cluster serves one of its kinds.

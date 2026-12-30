@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 70 methods"]
+    api["core.API<br/>internal/core, 71 methods"]
     wa --> api
     ws -.-> api
 
@@ -170,7 +170,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set, helm); PLANNED (metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 70 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 71 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -184,9 +184,9 @@ flowchart TB
 | 8 | `Subscribe` | `(stream.Query) → subID` | only if connected | Starts a table subscription; snapshot pushed before the id returns; multi-cluster header check | T16 |
 | 9 | `SubscribeObject` | `(ObjectRef) → subID` | only if connected | Detail subscription on one object; access checked first; `object` / `object-deleted` pushes | T16 |
 | 10 | `Unsubscribe` | `(id) → error` | no | Ends a subscription; informers released after the grace period | T16 |
-| 11 | `Get` | `(ObjectRef, GetOptions) → *Object` | only if connected | One live object as YAML; Secret masked unless `revealSecret` (reveal is audited); managedFields stripped | T16 |
+| 11 | `Get` | `(ObjectRef, GetOptions) → *Object` | only if connected | One live object as YAML; Secret masked unless `revealSecret` (refused on production; audited, refusals included); managedFields stripped | T16 |
 | 12 | `Events` | `(ObjectRef) → []EventItem` | only if connected | Events about an object, newest first, at most 100; object looked up as metadata only | T16 |
-| 13 | `Apply` | `(ObjectRef, yaml, resourceVersion) → *Object` | only if connected | Replaces an object; `readOnly` → forbidden; RV required; ref must match; masked values refused; production scale-to-zero confirmed; audited | T16 |
+| 13 | `Apply` | `(ObjectRef, yaml, resourceVersion) → *Object` | only if connected | Replaces an object; `readOnly` and production Secrets → forbidden; RV required; ref must match; masked values refused; production scale-to-zero confirmed; audited | T16 |
 | 14 | `Delete` | `(ObjectRef, DeleteOptions) → error` | only if connected | Deletes an object; `readOnly` → forbidden; `production` needs `Confirm == name`; audited | T16 |
 | 15 | `OpenLogs` | `(ops.LogsRequest) → sessionID` | only if connected | Log stream session; batches of 50 ms or 500 lines; audited as `open-logs` | T16 |
 | 16 | `OpenExec` | `(ops.ExecRequest) → sessionID` | only if connected | Interactive shell or command; `readOnly` → forbidden; bash then sh; audited | T16 |
@@ -244,6 +244,7 @@ flowchart TB
 | 68 | `HelmChartInfo` | `(HelmChartRef) → HelmChartInfo` | no (repository or registry) | Downloads the chart: README, default values, versions | C4 |
 | 69 | `ValidateYAML` | `(cluster, yaml) → YAMLValidation` | only if connected | Read-only allowed. Checks the manifest against the cluster's OpenAPI v3 schema (`internal/schema`); GETs only; an unavailable schema is `available: false`, not an error | C8 |
 | 70 | `Warnings` | `(cluster, namespaces) → WarningSummary` | only if connected | Read-only allowed. Warning events of the last hour by involved object, from the Events table's informers, scoped by `cache.Scopes` (denied namespaces skipped); `syncing` while a first load takes long | C8 |
+| 71 | `SetDataKey` | `(ObjectRef, key, value, resourceVersion) → *Object` | only if connected | Replaces one existing `data` key of a ConfigMap (text) or Secret (base64); stale RV → `conflict`; `readOnly` and production Secrets → forbidden; audited as `apply` with the key, never the value | port |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -588,7 +589,7 @@ sequenceDiagram
 
     UI->>Core: Apply(ref, yaml, resourceVersion)
     Note over Core: defer record("apply") runs on every exit.<br/>Production scale to 0 asks for native confirmation<br/>before the PUT, then rechecks readOnly and the Conn
-    alt cluster tag readOnly
+    alt cluster tag readOnly, or a Secret on a production cluster
         Core-->>UI: forbidden
     else resourceVersion empty
         Core-->>UI: invalid
@@ -787,7 +788,8 @@ flowchart TB
 ### 8.5 Detail panel and overview registry (Tasks 20, 31)
 
 - `DetailPanel` has **Overview | YAML | Events** tabs. It holds an object subscription (`useObjectSubscription`) and renders `overviewFor(ref)` from `overviews/registry.ts` (keyed `<group>/<resource>`), falling back to the generic Overview (metadata, labels, annotations, owners, conditions). Kind-specific renderers cover Pods, workloads, Jobs, CronJobs, Services, Ingresses, NetworkPolicies, ConfigMaps, Secrets, PVCs, PVs, Nodes and Namespaces.
-- **YAML tab:** `YamlEditor` is a `React.lazy` chunk (main bundle 3.26 MB → 499 kB in Task 20). Secrets load masked; **Reveal** re-fetches with `revealSecret` after a confirm click. Save calls `Apply` with the loaded RV; a `conflict` opens `ConflictDialog` (yours vs theirs, reload or re-apply).
+- **YAML tab:** `YamlEditor` is a `React.lazy` chunk (main bundle 3.26 MB → 499 kB in Task 20). Secrets load masked; **Reveal** re-fetches with `revealSecret` after a confirm click (disabled on read-only and production clusters). Save calls `Apply` with the loaded RV; a `conflict` opens `ConflictDialog` (yours vs theirs, reload or re-apply).
+- **Key editor:** `KeyValueEditor` in the ConfigMap and Secret overviews edits one key through `SetDataKey`; for Secrets it shows values on demand (revealed `Get`), holds them only in component state and drops them on hide, unmount, a change to the object, read-only or production. Leaving an edited value asks first (`leaveGuard`, as in the YAML tab).
 - **Delete:** `ConfirmDeleteDialog` with type-the-name on production; `GuardedButton` and `useClusterGuards` disable mutating actions on read-only clusters.
 - **BUILT (Task 31):** `PodOverview` registered for `/pods`, with `PropertiesTable`, `VolumesSection` (grouped by type), `ContainerSection` (init and main, status, ports with a disabled **Forward…**, env with `valueFrom` shown as a reference only, mounts, `ProbeChips`, requests and limits incl. accelerators), current usage from `PodMetrics`, and `DetailActions` (Logs, Shell, Edit, Delete, Copy name, Copy kubectl) behind the guards. It also carries Task 20's deferred minors (conflict-on-delete, bulk retry of failures only, re-mask on read-only, last-applied filtering, lazy YAML tab). Built in `18d6700` and `fd77108`, reviewed.
 
@@ -961,6 +963,7 @@ For `Apply`, `Delete` and `OpenExec` the code checks the `readOnly` tag and vali
 | Production ring, read-only lock, disabled actions | `ClusterAvatar`, `GuardedButton`, `useClusterGuards` | BUILT |
 | Audit entry for every mutation and exec, including refusals | `core.record` → `audit.FileLogger` | BUILT |
 | Secrets cached as metadata only | `cache.newEntry` (metadata informer) | BUILT |
+| Secret values never revealed or written on production clusters | `core.Get`, `core.Apply`, `core.SetDataKey`; disabled controls in `KeyValueEditor` and `YamlEditor` | BUILT |
 | Secret values masked unless revealed; masked values cannot be applied | `core.render`, `core.Apply`, `YamlEditor` reveal confirm | BUILT (re-mask when a cluster turns read-only: Task 31) |
 | `managedFields` and last-applied stripped | `cache.StripTransform`, `core.render` | BUILT |
 | `~/.spar` `0700`, files `0600`, atomic config writes | `config` | BUILT |

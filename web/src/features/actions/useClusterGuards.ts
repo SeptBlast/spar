@@ -3,13 +3,15 @@ import { useClusterStore } from '@/app/spar'
 
 /** Tooltip on every mutate control of a read-only cluster. */
 export const READ_ONLY_TOOLTIP = 'Cluster is read-only'
+/** Why a Secret's values cannot be shown or edited on a production cluster. */
+export const PROD_SECRET_TOOLTIP = 'Secret values are hidden on production clusters'
 /** Why "Shell" on a node is disabled on a cluster that has not enabled it. */
 export const NODE_SHELL_DISABLED = 'Node shell is not enabled for this cluster (Settings → Clusters)'
 
 export interface ClusterGuards {
   /** Every mutation (save, delete, reveal-for-edit) is disabled. */
   readOnly: boolean
-  /** Deletes need typed confirmation; the app shell gets a red accent. */
+  /** Deletes need typed confirmation, Secret values stay hidden; the app shell gets a red accent. */
   production: boolean
 }
 

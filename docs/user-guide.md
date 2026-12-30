@@ -102,7 +102,18 @@ Open the **YAML** tab, edit, and press **Save**. Spar replaces the object using 
 - Leaving an edited YAML tab, or selecting another object, asks first. **Closing the window does not ask.**
 - Scaling to zero replicas on a production cluster asks in a macOS dialog.
 
-Secrets load with values shown as `***` and cannot be edited until you press **Reveal** and confirm. Revealing is written to the audit log.
+Secrets load with values shown as `***` and cannot be edited until you press **Reveal** and confirm. Revealing is written to the audit log. On a [production](#cluster-tags) cluster Reveal is disabled, so a Secret's YAML cannot be edited or saved there; use `kubectl` for that.
+
+## ConfigMap and Secret values
+
+The **Overview** tab of a ConfigMap or Secret lists its keys and lets you change one at a time (the pencil beside the key).
+
+- Secret values stay hidden until you press **Show values**, or the eye beside one key. Each time is written to the audit log. **Hide values**, leaving the Overview tab or selecting another object discards them.
+- Values that are not UTF-8 text are shown and edited as base64.
+- A ConfigMap's `binaryData` keys are listed but not editable.
+- Save changes only that key, and only if the object is unchanged since you loaded the value. Otherwise you are told and nothing is saved: cancel and open the value again. The audit log records the key, not the value.
+- Editing is disabled on read-only clusters and for immutable objects. On read-only clusters Secret values are not shown either.
+- On production clusters Secret values are never shown and Secrets cannot be edited. ConfigMaps can.
 
 ### Schema problems
 
@@ -260,7 +271,7 @@ Open with **⌘,**. Theme, text size and cluster list options apply at once and 
 
 ### Cluster tags
 
-- **Production:** red accent, typed confirmation before delete, and a dialog before scaling to zero.
+- **Production:** red accent, typed confirmation before delete, a dialog before scaling to zero, and [Secret values](#configmap-and-secret-values) are never shown or edited.
 - **Read-only:** Spar refuses Apply, Delete, Shell, Debug and node shells for the cluster. If you set it (or disconnect) while a Helm action is running, the action stops, and Spar still writes that release's own release Secrets, nothing else, to record what really happened. That can run your credential plugin once more.
 - **Node shell:** allows the privileged [node shell](#node-shell). Turning it on asks for confirmation, as does changing the node shell image.
 - **Colour:** any CSS colour, instead of the automatic one.

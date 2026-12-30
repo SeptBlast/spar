@@ -30,7 +30,8 @@ These checks are in Go, so the UI cannot skip them.
 | Control | Behaviour |
 |---|---|
 | Explicit connect (ADR 0008) | Only Connect dials a cluster. Every other call fails on a cluster that is not connected. A failed first connect and credential-plugin contexts are never retried in the background |
-| Read-only tag | Apply, Delete and Shell are refused. Open shells are closed when the tag is set |
+| Production Secrets | Revealing a Secret is refused (and audited as refused), and so is writing one: Apply and single-key edits. Masked reads work. `kubectl` and other tools are not affected |
+| Read-only tag | Apply, single-key edits, Delete and Shell are refused. Open shells are closed when the tag is set |
 | Production delete | The delete request must carry the object's name |
 | Scale to zero | On a production cluster, needs a native dialog |
 | Helm | Install, upgrade, rollback and uninstall are refused on read-only clusters. On production, rollback and uninstall need the release name; install and upgrade need it when the rendered change deletes an object or scales a workload to zero. An apply is refused if the chart or release differs from the preview. Tagging a cluster read-only stops a running action before its next request, and no automatic rollback follows. Secret values in rendered manifests are masked; the Helm SDK's log records are not written to `spar.log`. Helm uses the connection you opened |
@@ -60,7 +61,8 @@ No remote or inline scripts can run. Inline styles are allowed for the UI librar
 - A shell is a real shell: what you run in it is limited by the container and your RBAC, not by the Production tag, and keystrokes are not recorded.
 - The typed-name check for production delete stops mistakes. It is not a defence against a compromised webview, which knows the name. Deleting on a cluster without the Production tag is confirmed in the webview only. The native dialogs above are the controls that hold against a compromised webview.
 - The audit log is a local file you can edit. If writing it fails, the action still happens and the failure goes to Spar's log.
-- A revealed Secret is in the webview's memory until you close it, change selection or the cluster becomes read-only. Fetching a single Secret brings its values into the backend even while they are masked in the UI.
+- The production rule hides values from Spar's UI, not from the identity: RBAC still allows reading them. A Secret held in a Helm release's values is shown by the Helm view as before.
+- A revealed Secret is in the webview's memory until you hide or close it, change selection or tab, or the cluster becomes read-only or production. Fetching a single Secret brings its values into the backend even while they are masked in the UI.
 - When a token expires, client-go may run the credential plugin once more before Spar sees the error.
 
 ## What Spar never does

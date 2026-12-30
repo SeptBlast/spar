@@ -285,6 +285,13 @@ func (a *App) Apply(ref stream.ObjectRef, yaml string, resourceVersion string) (
 	})
 }
 
+// SetDataKey binds core.API.SetDataKey.
+func (a *App) SetDataKey(ref stream.ObjectRef, key, value, resourceVersion string) (*core.Object, error) {
+	return call1(a, func(ctx context.Context, api core.API) (*core.Object, error) {
+		return api.SetDataKey(ctx, ref, key, value, resourceVersion)
+	})
+}
+
 // Delete binds core.API.Delete.
 func (a *App) Delete(ref stream.ObjectRef, opts core.DeleteOptions) error {
 	return call0(a, func(ctx context.Context, api core.API) error { return api.Delete(ctx, ref, opts) })

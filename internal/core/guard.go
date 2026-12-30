@@ -52,6 +52,7 @@ var ownInvalidMessages = []string{
 	"type the object name to confirm",
 	"resourceVersion is required",
 	"secret values are masked; reveal the secret before editing",
+	invalidBase64Message,
 	"too many open sessions",
 	pageReloadedMessage,
 	forward.TooManyForwards,

@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
+import { PROD_SECRET_TOOLTIP, READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
 import { useIntents } from '@/state/intents'
 import { usePanes } from '@/state/panes'
 import { clusterInfo, renderWithSpar } from '@/test/spar'
@@ -492,6 +492,35 @@ describe('DetailPanel secrets', () => {
     const b = screen.getByRole('button', { name: 'Reveal' })
     expect(b).toBeDisabled()
     expect(b.closest('[title]')).toHaveAttribute('title', READ_ONLY_TOOLTIP)
+  })
+
+  it('asks before a tab change discards an edited key', async () => {
+    await openSecret('db')
+    await userEvent.click(await screen.findByRole('button', { name: 'Show password' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit password' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Value of password' }), '!')
+    await userEvent.click(screen.getByRole('tab', { name: 'YAML' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('unsaved changes')
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(screen.getByRole('tab', { name: 'YAML' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('production disables Reveal and re-masks a revealed Secret', async () => {
+    const { t } = await openSecret('db')
+    const editor = await yamlTab()
+    await waitFor(() => expect((editor as HTMLTextAreaElement).value).toContain('"***"'))
+    await userEvent.click(screen.getByRole('button', { name: 'Reveal' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Show values' }))
+    await waitFor(() => expect((editor as HTMLTextAreaElement).value).toContain('c2VjcmV0'))
+    act(() => t.emit({ type: 'cluster-state', cluster: clusterInfo('c1', { tags: { production: true, readOnly: false } }) }))
+    expect(screen.queryByDisplayValue(/c2VjcmV0/)).toBeNull()
+    const masked = await screen.findByRole('textbox', { name: 'YAML editor' })
+    await waitFor(() => expect((masked as HTMLTextAreaElement).value).toContain('"***"'))
+    expect(masked).toHaveAttribute('readonly')
+    const b = screen.getByRole('button', { name: 'Reveal' })
+    expect(b).toBeDisabled()
+    expect(b.closest('[title]')).toHaveAttribute('title', PROD_SECRET_TOOLTIP)
   })
 
   it('keyboard and palette intents honour the read-only guard', async () => {

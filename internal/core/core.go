@@ -418,6 +418,9 @@ func (c *Core) SetHotbar(_ context.Context, ids []string) error {
 // Subscribe starts a table subscription. Across several clusters the column
 // headers must be identical, since the hub takes them from the first one.
 func (c *Core) Subscribe(ctx context.Context, q stream.Query) (string, error) {
+	if err := validGVR(q.GVR); err != nil {
+		return "", err
+	}
 	var first []string
 	for i, id := range q.Clusters {
 		if _, err := c.conn(ctx, id); err != nil {
@@ -454,6 +457,9 @@ func (c *Core) Subscribe(ctx context.Context, q stream.Query) (string, error) {
 
 // SubscribeObject starts a detail subscription on one object.
 func (c *Core) SubscribeObject(ctx context.Context, ref stream.ObjectRef) (string, error) {
+	if err := validRef(ref); err != nil {
+		return "", err
+	}
 	conn, err := c.conn(ctx, ref.Cluster)
 	if err != nil {
 		return "", err

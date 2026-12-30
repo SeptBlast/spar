@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { GuardedButton } from '@/features/actions/GuardedButton'
+import { PROD_SECRET_TOOLTIP, useClusterGuards } from '@/features/actions/useClusterGuards'
 import { isSecretRef } from '@/features/details/useObjectSubscription'
 import { Editor, monaco } from '@/lib/monaco'
 import { isCancelled, toSparError } from '@/transport/transport'
@@ -44,12 +45,15 @@ interface Base {
  *   revealSecret after a confirm click and then allows editing. Revealed
  *   values live in this component's state only: the panel remounts the
  *   editor per selection, so closing or changing the selection re-masks,
- *   and so does the cluster turning read-only.
+ *   and so does the cluster turning read-only or production. Reveal is
+ *   disabled on both (the backend refuses it on production).
  */
 export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorProps) {
   const transport = useTransport()
   const theme = useEditorTheme()
   const secret = isSecretRef(objRef)
+  const { production } = useClusterGuards(objRef.cluster)
+  const hidden = secret && production ? PROD_SECRET_TOOLTIP : undefined
 
   const [base, setBase] = useState<Base | null>(null)
   const [text, setText] = useState('')
@@ -115,10 +119,11 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverRV])
 
-  // A revealed Secret is re-masked the moment the cluster turns read-only:
+  // A revealed Secret is re-masked the moment the cluster turns read-only
+  // or production:
   // nothing revealed renders from that render on (`masking`), and the
   // effect drops the revealed text and loads the masked version.
-  const masking = secret && revealed && readOnly
+  const masking = secret && revealed && (readOnly || production)
   useEffect(() => {
     if (!masking) return
     setRevealed(false)
@@ -218,7 +223,14 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
           Save
         </GuardedButton>
         {secret && !revealed && (
-          <GuardedButton size="xs" variant="outline" readOnly={readOnly} disabled={deleted} onClick={() => setConfirmReveal(true)}>
+          <GuardedButton
+            size="xs"
+            variant="outline"
+            readOnly={readOnly}
+            reason={hidden}
+            disabled={deleted}
+            onClick={() => setConfirmReveal(true)}
+          >
             <Eye aria-hidden />
             Reveal
           </GuardedButton>
@@ -228,7 +240,7 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
         {base && <span className="ml-auto text-muted-foreground">rv {base.rv}</span>}
       </div>
 
-      {confirmReveal && (
+      {confirmReveal && !readOnly && !hidden && (
         <div role="group" aria-label="Reveal secret values" className="flex items-center gap-2 border-b bg-status-warn/10 px-2 py-1.5 text-xs">
           <span className="flex-1">Show this Secret's values in plain text?</span>
           <Button size="xs" variant="outline" onClick={() => setConfirmReveal(false)}>
