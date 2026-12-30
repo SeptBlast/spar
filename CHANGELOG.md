@@ -40,3 +40,4 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 
 ### Changed
 - Requires macOS 13 (Ventura) or later.
+- Navigation: Network keeps Services, Endpoints, EndpointSlices and NetworkPolicies at the top, with Ingresses and IngressClasses in an **Ingress** folder and the Gateway API kinds in a **Gateway** folder. A folder appears only when the cluster serves one of its kinds.
