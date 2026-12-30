@@ -64,6 +64,8 @@ export interface CommandContext {
     compare?(): void
     /** Diff the selection against another cluster. */
     compareWith?(): void
+    /** Cloud account discovery dialog; opening it runs nothing. */
+    cloudAccounts?(): void
     /** Helm views; releases needs a cluster. */
     helmReleases?(): void
     helmCharts?(): void
@@ -266,6 +268,15 @@ export function buildCommands(ctx: CommandContext): Command[] {
       run: run.toggleDebug,
     },
   )
+  if (run.cloudAccounts) {
+    out.push({
+      id: 'view:cloud-accounts',
+      title: 'Connect cloud account… (discover clusters)',
+      group: 'View',
+      keywords: ['cloud', 'discover', 'eks', 'gke', 'aks', 'aws', 'azure', 'gcp', 'kubeconfig'],
+      run: run.cloudAccounts,
+    })
+  }
   if (run.helmReleases) {
     out.push({ id: 'view:helm-releases', title: 'Helm releases', group: 'View', keywords: ['helm', 'chart'], run: run.helmReleases })
   }

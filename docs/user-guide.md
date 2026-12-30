@@ -50,6 +50,36 @@ An app opened from Finder or the Dock gets a very short `PATH`. At startup Spar 
 
 Plugins run without a terminal. A plugin that needs you to type something cannot prompt you; sign in from a terminal first (for example `aws sso login`), then connect.
 
+## Cloud accounts
+
+**Connect cloud account…** (under **Cloud accounts** in the catalog, or ⌘K) finds managed clusters with the command-line tools you already use and are signed in to:
+
+| Tab | Tool | What you can choose |
+|---|---|---|
+| AWS (EKS) | `aws` | Profiles (**List profiles**) and regions; by default the current profile and its region |
+| Google Cloud (GKE) | `gcloud` | Projects (**List projects**); by default `gcloud`'s current project |
+| Azure (AKS) | `az` | Subscriptions (**List subscriptions**); by default `az`'s current subscription |
+
+Spar runs these tools only when you press **List…**, **Discover** or **Add selected**, never at startup or in the background. **Cancel**, or closing the dialog, stops the running command. A missing tool is reported with how to install it, and a tool's own error (an expired sign-in, a missing permission) is shown with anything that looks like a credential removed. Sign in from a terminal (`aws sso login`, `gcloud auth login`, `az login`) and try again.
+
+Tick clusters and press **Add selected**. Spar writes them to `~/.spar/kubeconfigs/eks.yaml`, `gke.yaml` or `aks.yaml` (mode `0600`) and switches that folder on as an extra source (`cloudKubeconfigs` in `config.yaml`). Your list of sources is not touched, so an empty list keeps following `$KUBECONFIG` or `~/.kube/config`. **Settings > Kubeconfig sources** shows the folder as a separate checkbox. Adding does not connect.
+
+The entries match the vendors' own commands and hold no tokens:
+
+- **EKS**, as `aws eks update-kubeconfig`: context named by the cluster ARN, credentials from `aws eks get-token`, with `AWS_PROFILE` when you used a profile.
+- **GKE**, as `gcloud container clusters get-credentials`: context `gke_<project>_<location>_<name>`, credentials from `gke-gcloud-auth-plugin`, which uses `gcloud`'s active account.
+- **AKS**: context named after the cluster, credentials from `kubelogin get-token --login azurecli`. Spar runs `az aks get-credentials --file -` (never `--admin`) to read the server address and CA certificate. Clusters without Microsoft Entra ID only have static certificates, which Spar does not store: add those yourself.
+
+Connecting needs the matching plugin (`aws`, `gke-gcloud-auth-plugin` or `kubelogin`) on your `PATH`.
+
+Before writing, Spar asks in a macOS dialog, listing the contexts to add or update, how each new one signs in, any change of profile or command (listed first), and the new kubeconfig source. **Cancel** writes nothing. Entries that are already up to date are only counted. An add too large to show in full is refused: pick fewer clusters at a time (at most 25 new or changed ones, fewer when their descriptions are long). If a file changes while the dialog is open, nothing is written.
+
+Searching writes nothing; only **Add selected** does. Adding a cluster again sets its server, CA certificate and credential command in the existing entry, keeping the context's name, namespace and tags and anything else you added, such as `proxy-url`; the results say what would change, and the previous file is kept as a `.bak` copy. An EKS cluster found through two profiles can be added with only one of them, and rows that would change credentials are not ticked by **Select all**. **Select all** ticks only clusters not yet added, and no more than one confirmation can show; add them and it offers the next ones.
+
+Nothing is removed by itself: contexts Spar added earlier that a complete search no longer finds are listed with a **Remove** button. A search that the tool reports as incomplete lists none. A new entry for a cluster that another context marks as production or read-only takes over that protection, whether that context uses the same API server or names the same cluster.
+
+A GKE cluster whose IP endpoints are turned off is added with its DNS endpoint. If that endpoint does not allow external traffic, Spar says so: it is reachable only from a network that can reach it.
+
 ## Catalog and hotbar
 
 The catalog on the left lists clusters grouped by kubeconfig source. Connected clusters move to a **Connected** group. A box at the top filters by name or provider.
@@ -367,7 +397,7 @@ Single-key shortcuts are ignored while you type in a field, the YAML editor or a
 
 Spar records changes and sensitive actions in `~/.spar/audit.jsonl`, one JSON object per line, mode `0600`. The file rotates at 10 MiB; `audit.jsonl.1` to `.5` are kept.
 
-Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`, `port-forward-start`, `port-forward-stop`, `port-forward-save`, `port-forward-delete-saved`, `helm-install`, `helm-upgrade`, `helm-rollback`, `helm-uninstall`, `helm-repo-add`, `helm-repo-remove`, `helm-repo-update`, `argocd-sync`, `argocd-refresh`, `flux-reconcile` (`detail` says `reset=true` or `false`), `flux-suspend` (`detail` says `suspend=true` or `false`). A Helm action is recorded when it starts and again when it ends. Failed and refused attempts are recorded too.
+Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`, `port-forward-start`, `port-forward-stop`, `port-forward-save`, `port-forward-delete-saved`, `helm-install`, `helm-upgrade`, `helm-rollback`, `helm-uninstall`, `helm-repo-add`, `helm-repo-remove`, `helm-repo-update`, `argocd-sync`, `argocd-refresh`, `flux-reconcile` (`detail` says `reset=true` or `false`), `flux-suspend` (`detail` says `suspend=true` or `false`), `cloud-scopes`, `cloud-discover`, `cloud-add`. A Helm action is recorded when it starts and again when it ends. Failed and refused attempts are recorded too.
 
 Fields: `ts` (UTC), `user` (your macOS user name), `cluster`, `verb`, `group`, `version`, `resource`, `namespace`, `name`, `container`, `command`, `detail`, `result` (`ok` or `error`), `error`, `appVersion`. Empty `container`, `command`, `detail`, `error` and `appVersion` are omitted.
 
@@ -414,7 +444,8 @@ metricsPollSeconds: 30
 | Key | Type | Meaning |
 |---|---|---|
 | `version` | number | Format version of the file, currently 1. Spar maintains it |
-| `kubeconfigs` | list of paths | Files or folders: absolute paths, or starting with `~/`. Variables such as `$HOME` are not expanded. Empty: `$KUBECONFIG`, else `~/.kube/config` |
+| `kubeconfigs` | list of paths | Files or folders: absolute paths, or starting with `~/`. Variables such as `$HOME` are not expanded. Empty: `$KUBECONFIG`, else `~/.kube/config`. Contexts from [cloud accounts](#cloud-accounts) are switched on separately |
+| `cloudKubeconfigs` | bool | Also load `~/.spar/kubeconfigs`, the clusters added from cloud accounts, whatever `kubeconfigs` says |
 | `clusters` | map | Tags, keyed by cluster ID: the context name, or `name@file` when repeated |
 | `clusters.<id>.production` | bool | Production guard |
 | `clusters.<id>.readOnly` | bool | Read-only guard |
@@ -451,6 +482,7 @@ For maintainers:
 - Catalog, hotbar, keys: `web/src/features/catalog/`, `features/keyboard/useKeymap.ts`, `features/palette/commands.ts`, `app/usePaneHistoryKeys.ts`, `features/dock/Dock.tsx`
 - Tables, details, editor: `web/src/features/resources/`, `features/details/`, `features/editor/`, `features/actions/`
 - Logs and shell: `internal/ops/`, `web/src/features/logs/`, `features/terminal/`, `features/dock/dockStore.ts`
+- Cloud accounts: `internal/cloud/`, `internal/core/cloud.go`, `web/src/features/cloud/`
 - Helm: `internal/helm/`, `internal/core/helm.go`, `web/src/features/helm/`
 - GitOps: `internal/core/gitops.go`, `internal/resources/gitops.go`, `web/src/features/gitops/`
 - Port forwarding: `internal/forward/`, `internal/core/forward.go`, `web/src/features/forwards/`

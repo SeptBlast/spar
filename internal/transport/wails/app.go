@@ -775,3 +775,29 @@ func (a *App) GitOpsDrift(clusterID string) (core.GitOpsDrift, error) {
 		return api.GitOpsDrift(ctx, clusterID)
 	})
 }
+
+// CloudScopes binds core.API.CloudScopes.
+func (a *App) CloudScopes(id, provider string) (core.CloudScopeList, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.CloudScopeList, error) {
+		return api.CloudScopes(ctx, id, provider)
+	})
+}
+
+// CloudDiscover binds core.API.CloudDiscover.
+func (a *App) CloudDiscover(req core.CloudDiscoverRequest) (core.CloudDiscovery, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.CloudDiscovery, error) {
+		return api.CloudDiscover(ctx, req)
+	})
+}
+
+// CloudAdd binds core.API.CloudAdd.
+func (a *App) CloudAdd(req core.CloudAddRequest) (core.CloudAddResult, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.CloudAddResult, error) {
+		return api.CloudAdd(ctx, req)
+	})
+}
+
+// CloudCancel binds core.API.CloudCancel.
+func (a *App) CloudCancel(id string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.CloudCancel(ctx, id) })
+}

@@ -41,6 +41,8 @@ var nonMutatingAPI = []string{
 	"ValidateYAML", "Warnings", "GitOpsDrift",
 	// The Security Center only reads.
 	"SecurityPosture", "SecurityFix", "SecurityReports", "SecurityReport",
+	// Cloud discovery reads the user's cloud accounts and writes Spar's own kubeconfigs.
+	"CloudScopes", "CloudDiscover", "CloudAdd", "CloudCancel",
 }
 
 // Spec §11.1 criterion 6: a read-only cluster refuses every mutation, nothing

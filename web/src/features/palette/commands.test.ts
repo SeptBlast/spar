@@ -48,6 +48,14 @@ function ctx(over: Partial<CommandContext> = {}): CommandContext {
 const byId = (cmds: ReturnType<typeof buildCommands>, id: string) => cmds.find((c) => c.id === id)
 
 describe('buildCommands', () => {
+  it('offers cloud discovery without a cluster or selection', () => {
+    let opened = 0
+    const base = ctx()
+    const c = { ...base, clusters: [], selection: null, run: { ...base.run, cloudAccounts: () => opened++ } }
+    byId(buildCommands(c), 'view:cloud-accounts')?.run()
+    expect(opened).toBe(1)
+  })
+
   it('buildCommands disables mutations on read-only', () => {
     const cmds = buildCommands(ctx({ readOnly: true }))
     for (const id of ['action:shell', 'action:delete']) expect(byId(cmds, id)?.disabled).toBe('Cluster is read-only')

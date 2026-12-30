@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/cloud"
 	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/config"
 	"github.com/SeptBlast/spar/internal/event"
@@ -43,7 +44,11 @@ type Settings struct {
 	// KubeconfigSources are files or folders; empty means DefaultSources.
 	KubeconfigSources []string `json:"kubeconfigSources"`
 	// DefaultSources is read-only: what an empty KubeconfigSources uses.
-	DefaultSources       []string                      `json:"defaultSources"`
+	DefaultSources []string `json:"defaultSources"`
+	// CloudKubeconfigs includes CloudKubeconfigDir (read-only), the clusters
+	// added from cloud accounts, beside KubeconfigSources.
+	CloudKubeconfigs     bool                          `json:"cloudKubeconfigs"`
+	CloudKubeconfigDir   string                        `json:"cloudKubeconfigDir"`
 	Clusters             map[string]config.ClusterTags `json:"clusters"`
 	Hotbar               []string                      `json:"hotbar"`
 	InformerGraceSeconds int                           `json:"informerGraceSeconds"`
@@ -105,6 +110,8 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 		ConfigError:          configError,
 		ConfigWarnings:       cfg.Warnings(),
 		KubeconfigSources:    nonNil(cfg.Kubeconfigs),
+		CloudKubeconfigs:     cfg.CloudKubeconfigs,
+		CloudKubeconfigDir:   cloud.Dir(c.dir),
 		DefaultSources:       nonNil(cluster.DefaultSources()),
 		Clusters:             clusters,
 		Hotbar:               nonNil(cfg.Hotbar),
@@ -162,6 +169,7 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	next := prev.Clone()
 	next.DiscardWarnings()
 	next.Kubeconfigs = asWritten(sources, prev.Kubeconfigs)
+	next.CloudKubeconfigs = s.CloudKubeconfigs
 	next.Clusters = s.Clusters
 	next.Hotbar = dedupe(s.Hotbar)
 	next.InformerGraceSeconds = s.InformerGraceSeconds
@@ -170,6 +178,12 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	next.DebugImage = storedImage(s.DebugImage)
 	next.NodeShellImage = storedImage(s.NodeShellImage)
 	changes := diffSettings(prev, sources, s.Clusters)
+	switch {
+	case next.CloudKubeconfigs && !prev.CloudKubeconfigs:
+		changes.added = append(changes.added, cloud.Dir(c.dir))
+	case prev.CloudKubeconfigs && !next.CloudKubeconfigs:
+		changes.removed = append(changes.removed, cloud.Dir(c.dir))
+	}
 	if old, cur := imageOrDefault(prev.DebugImage), imageOrDefault(next.DebugImage); old != cur {
 		changes.debugImage = fmt.Sprintf("debug image %q->%q", old, cur)
 	}
@@ -191,8 +205,8 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	c.configError.Store(nil)
 
 	c.cache.SetGrace(time.Duration(s.InformerGraceSeconds) * time.Second)
-	if !slices.Equal(prev.Kubeconfigs, next.Kubeconfigs) {
-		c.clusters.SetSources(EffectiveSources(next.Kubeconfigs))
+	if !slices.Equal(prev.Kubeconfigs, next.Kubeconfigs) || prev.CloudKubeconfigs != next.CloudKubeconfigs {
+		c.clusters.SetSources(configSources(next, c.dir))
 	}
 	// Tags may have changed: refresh every cluster in the UI.
 	for _, info := range c.clusters.List() {
@@ -306,6 +320,16 @@ func EffectiveSources(sources []string) []string {
 	out := make([]string, len(sources))
 	for i, s := range sources {
 		out[i] = expandHome(s)
+	}
+	return out
+}
+
+// configSources is every source cfg puts in effect: EffectiveSources of its
+// list, plus the cloud folder under home when it is switched on.
+func configSources(cfg *config.Config, home string) []string {
+	out := EffectiveSources(cfg.Kubeconfigs)
+	if dir := cloud.Dir(home); cfg.CloudKubeconfigs && !slices.ContainsFunc(out, func(s string) bool { return filepath.Clean(s) == dir }) {
+		out = append(slices.Clip(out), dir)
 	}
 	return out
 }

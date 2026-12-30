@@ -23,6 +23,8 @@ const (
 	Invalid     Code = "invalid"
 	AuthExpired Code = "auth_expired"
 	Internal    Code = "internal"
+	// Unavailable means a program or feature this needs is not present.
+	Unavailable Code = "unavailable"
 )
 
 // Error is the error type returned across the backend/UI boundary.

@@ -10,6 +10,7 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/cloud"
 	"github.com/SeptBlast/spar/internal/forward"
 	"github.com/SeptBlast/spar/internal/helm"
 )
@@ -90,6 +91,11 @@ func auditError(err error) string {
 		if strings.HasPrefix(ae.Message, helm.UnreachableMessage) {
 			msg = "chart repository or registry unreachable"
 		}
+		if strings.HasPrefix(ae.Message, cloud.UnreachableMessage) {
+			msg = cloud.UnreachableMessage
+		}
+	case apierr.Unavailable:
+		msg = "a required command-line tool is not installed"
 	case apierr.AuthExpired:
 		msg = "credentials expired or rejected"
 	default:

@@ -20,6 +20,7 @@ import (
 	"github.com/SeptBlast/spar/internal/audit"
 	"github.com/SeptBlast/spar/internal/buildinfo"
 	"github.com/SeptBlast/spar/internal/cache"
+	"github.com/SeptBlast/spar/internal/cloud"
 	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/config"
 	"github.com/SeptBlast/spar/internal/event"
@@ -159,6 +160,14 @@ type Core struct {
 	// cluster and path.
 	schemaMu sync.Mutex
 	schemas  map[string]cachedSchema
+
+	// cloud runs the cloud CLIs. cloudMu (a leaf) guards cloudRuns, the
+	// cancellable runs by caller id, and cloudFound, what was discovered and
+	// may be added.
+	cloud      *cloud.Client
+	cloudMu    sync.Mutex
+	cloudRuns  map[string]context.CancelFunc
+	cloudFound map[string]cloud.Cluster
 }
 
 var _ API = (*Core)(nil)
@@ -198,6 +207,9 @@ func New(deps Deps) *Core {
 		helmConfig:        helmActionConfig,
 		recoveries:        map[string]helmRecovery{},
 		schemas:           map[string]cachedSchema{},
+		cloud:             &cloud.Client{},
+		cloudRuns:         map[string]context.CancelFunc{},
+		cloudFound:        map[string]cloud.Cluster{},
 	}
 	if deps.ConfigError != "" {
 		c.configError.Store(&deps.ConfigError)
@@ -396,6 +408,7 @@ func (c *Core) FrontendReady(_ context.Context) error {
 	c.page++
 	c.sessions.CloseKinds("logs", ops.KindExec, ops.KindDebug, ops.KindNodeShell, helmSession)
 	c.stopRecoveries()
+	c.stopCloudRuns()
 	return nil
 }
 

@@ -65,7 +65,7 @@ func Bootstrap(ctx context.Context, emit event.Emitter, opts Options) (*Core, fu
 		return nil, nil, apierr.New(apierr.Internal, "open audit log: %v", err)
 	}
 
-	sources := EffectiveSources(cfg.Kubeconfigs)
+	sources := configSources(cfg, dir)
 	clusters := cluster.NewManager(cfg, sources, emit, cluster.ManagerOptions{})
 	// Called under cache.Manager's mutex: Get only, never Connect.
 	informers := cache.NewManager(func(id string) (*cluster.Conn, bool) { return clusters.Get(id) }, cache.Options{

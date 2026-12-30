@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 80 methods"]
+    api["core.API<br/>internal/core, 84 methods"]
     wa --> api
     ws -.-> api
 
@@ -170,7 +170,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set, helm); PLANNED (metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 80 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 84 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -254,6 +254,10 @@ flowchart TB
 | 78 | `SecurityFix` | `(ObjectRef, check) → SecurityFix` | only if connected | Gets the one object; before/after YAML of the suggested change; changes nothing; never a Secret | C6 |
 | 79 | `SecurityReports` | `(cluster, namespace) → SecurityReports` | only if connected | Trivy Operator reports with severity counts, listed on demand; empty without the CRDs | C6 |
 | 80 | `SecurityReport` | `(ObjectRef) → TrivyReportDetail` | only if connected | One report's findings; an exposed secret's match is never returned | C6 |
+| 81 | `CloudScopes` | `(id, provider) → CloudScopeList` | no (runs `aws`, `gcloud` or `az`) | Profiles, projects or subscriptions; audited | C7 |
+| 82 | `CloudDiscover` | `(CloudDiscoverRequest) → CloudDiscovery` | no (runs the CLI) | EKS, GKE or AKS clusters of one scope; writes nothing; audited | C7 |
+| 83 | `CloudAdd` | `(CloudAddRequest) → CloudAddResult` | no (runs `az` for AKS) | Asks in a native dialog, then writes discovered clusters to `~/.spar/kubeconfigs` and switches on `cloudKubeconfigs`; audited | C7 |
+| 84 | `CloudCancel` | `(id) → error` | no | Kills the command of a running call | C7 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -286,9 +290,11 @@ flowchart TB
     buildinfo["buildinfo<br/>Version"]
     helm["helm<br/>Helm v4 SDK wrapper,<br/>repositories, manifest diff"]
     security["security<br/>posture checks, fixes,<br/>Trivy reports"]
+    cloud["cloud<br/>aws, gcloud, az discovery,<br/>managed kubeconfigs"]
 
     core --> helm
     core --> security
+    core --> cloud
     security --> resources
     security --> stream
 
@@ -320,13 +326,15 @@ flowchart TB
     cache --> cluster
     cache --> resources
 
+    cloud --> cluster
+
     cluster --> config
     cluster --> event
 
     ops --> event
 
     classDef built fill:#dcfce7,stroke:#15803d,color:#14532d
-    class cmd,wails,core,stream,cache,cluster,ops,resources,audit,config,event,apierr,buildinfo,helm built
+    class cmd,wails,core,stream,cache,cluster,ops,resources,audit,config,event,apierr,buildinfo,helm,cloud built
 ```
 
 Notes:
@@ -343,6 +351,7 @@ Notes:
 | `event` | Push envelope and emitter type. Fields that would reference later packages are `any`. | `Event`, `Emitter func(Event)` |
 | `config` | `~/.spar` (or `$SPAR_HOME`), dir tightened to `0700`, atomic `0600` writes of `config.yaml`: kubeconfig sources, per-cluster `ClusterTags{Production, ReadOnly, Color, File, Context}`, `Hotbar`, informer grace, log buffer and metrics poll settings. | `Dir`, `Load`, `Save`, `Clone`, `ClusterTags` |
 | `cluster` | Kubeconfig loading (files and folders), fsnotify watch with 300 ms debounce, per-cluster connection (`Conn{REST, Dynamic, Kube, Metadata, ExecAuth}`), health states, bounded probe, single-flight connect, gated retry, provider detection, tags bound to (file, context) and hotbar, disconnect, auth-expiry marking with disconnect hooks, guarded kubeconfig editing with backups. | `Manager.Connect/Disconnect/Get/Has/List/Tags/SetTags/Hotbar/SetHotbar/UpdateConfig/MarkAuthExpired/MarkDegraded/OnDisconnect/Reload/SetSources/Watch/ReadKubeconfig/WriteKubeconfig/RenameContext/DeleteContext/SetContextNamespace/Close`, `IsAuthError`, `DetectProviderFor`, `State` |
+| `cloud` | EKS, GKE and AKS discovery through the user's `aws`, `gcloud` and `az`: direct exec (no shell), time and output limits, process-group kill, redacted errors, identifier validation; vendor-style kubeconfig entries with exec plugins in `~/.spar/kubeconfigs` (`0600`), merged without removing anything. Runs only on a `Cloud*` call. | `Client.Scopes/Discover/Credentials`, `Load`, `Put`, `Changes`, `SameCluster`, `Gone`, `StateOf` |
 | `resources` | Discovery into `ResourceType` and category (incl. `Device Resources` for `resource.k8s.io`, Gateway API under Network), built-in and CRD (`additionalPrinterColumns`, JSONPath) columns, status classification, accelerator table and detection, Pod container states, owner links and warnings. | `Discover`, `Category`, `ColumnsFor`, `NodeAccelerator`, `AcceleratorResources`, `PodContainers`, `ControllerOwner`, `PodWarning`, `PodNotReadySince` |
 | `cache` | Shared dynamic informers keyed by `(cluster, GVR, namespace)`; ref counting; idle grace (60 s default, configurable); metadata-only informers for Secrets; strip transform; SSAR scope selection; gzip-LIST initial sync (WatchList opt-in); cold-start timing; entries built on a replaced connection are rebuilt; RBAC refusal fails `Acquire` promptly; auth-error stop of a connection's informers. | `Manager.Acquire/Peek/SetGrace/StopCluster/Timings/ActiveCount/Shutdown`, `Handle.Store/AddHandler/Release/Conn`, `Options{Grace, WatchList, OnAuthError, OnForbidden}`, `Scopes`, `StripTransform`, `SyncTiming`, `WithSSAR` |
 | `stream` | Per-subscription event streams over shared informers: filter, rows, 150 ms coalesced deltas, resync on overflow (2,000 keys), object subscriptions, terminal `error` on cluster drop. Rows carry `accelerator`, `containers`, `owner`, `warning`, `notReadySince`. | `Hub.Subscribe/SubscribeObject/Unsubscribe/DropCluster/Count/Close`, `Query`, `Row`, `Coalescer`, `Matcher`, `BuildRow` |
@@ -769,7 +778,7 @@ flowchart TB
 
 ### 8.1 Catalog tree (Task 28, spec §6.3)
 
-- `ClusterTree` groups contexts under **Local kubeconfigs** by `Info.source` (file or folder; label is the basename, tooltip the full path). A disabled **Cloud accounts (Phase 2)** group holds a disabled *Connect cloud account…* button.
+- `ClusterTree` groups contexts under **Local kubeconfigs** by `Info.source` (file or folder; label is the basename, tooltip the full path). The **Cloud accounts** group holds *Connect cloud account…*, which opens `features/cloud/CloudDialog` (provider tabs, scope pickers, results to add); opening it calls nothing. Added clusters are listed under their kubeconfig source.
 - Provider detection is backend-side (`cluster.DetectProviderFor`): EKS by `arn:<partition>:eks:` or `*.eks.amazonaws.com`, GKE by `gke_` or `*.gke.goog`, AKS by `*.azmk8s.io`, else generic. Hosts are matched by domain suffix on the parsed hostname. Glyphs are in-house SVG monograms, no vendor logos (ADR 0007).
 - `clusterColor(id, override)` derives a stable hue (FNV-1a + murmur finaliser) rendered as `oklch(var(--cluster-l) var(--cluster-c) hue)`; a test checks all 360 hues reach 4.5:1 in both themes. The override is `tags.color`, edited in Settings.
 - Connected clusters are listed first in a **Connected** group; the list has search, sort, hide-unreachable and a per-row menu, and **D** or the row button disconnects.
@@ -1180,7 +1189,7 @@ All Phase 1 tasks are merged. Still open before v1: the final whole-codebase rev
 | GitOps: Argo CD and Flux tables, resource tree, actions, drift list | `internal/core/gitops.go`, `internal/resources/gitops.go`; `web/src/features/gitops` | 2 (C5) | BUILT |
 | Security Center: posture checks, suggested fixes, Trivy Operator reports | `internal/security`, `internal/core/security.go`; `web/src/features/security` | 2 (C6) | BUILT |
 | Schema validation in the YAML editor, Warning events | `internal/schema`, `internal/core/validate.go`, `internal/core/warnings.go` | 2 (C8) | BUILT |
-| Cloud discovery | … | 2 (C7) | PLANNED |
+| Cloud discovery: EKS, GKE and AKS through the user's CLIs, managed kubeconfigs | `internal/cloud`, `internal/core/cloud.go`; `web/src/features/cloud` | 2 (C7) | BUILT |
 | Prometheus/Mimir, DCGM, charts, Cost | `internal/metrics` | 3 | PLANNED |
 | AI providers, context builder, redaction | `internal/ai` | 4 | PLANNED |
 | WS transport, OIDC, impersonation, Vault | `internal/transport/ws`, `cmd/spar-server` | 5 | PLANNED |

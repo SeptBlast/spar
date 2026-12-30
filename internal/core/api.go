@@ -103,6 +103,12 @@ type API interface {
 	SecurityFix(ctx context.Context, ref stream.ObjectRef, check string) (SecurityFix, error)
 	SecurityReports(ctx context.Context, cluster, namespace string) (SecurityReports, error)
 	SecurityReport(ctx context.Context, ref stream.ObjectRef) (TrivyReportDetail, error)
+	// Cloud account discovery (spec §6.3). These run the user's aws, gcloud
+	// or az: the UI calls them only on a button press. None dials a cluster.
+	CloudScopes(ctx context.Context, id, provider string) (CloudScopeList, error)
+	CloudDiscover(ctx context.Context, req CloudDiscoverRequest) (CloudDiscovery, error)
+	CloudAdd(ctx context.Context, req CloudAddRequest) (CloudAddResult, error)
+	CloudCancel(ctx context.Context, id string) error
 }
 
 // GetOptions tunes Get. RevealSecret returns Secret values unmasked; it is

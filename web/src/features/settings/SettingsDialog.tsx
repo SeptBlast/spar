@@ -353,6 +353,17 @@ export function SettingsDialog({
                   One absolute file or folder per line (~/ is expanded). Leave empty to use the defaults:{' '}
                   <span className="font-mono">{settings.defaultSources.join(', ') || 'none'}</span>.
                 </p>
+                <label className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={settings.cloudKubeconfigs}
+                    onChange={(e) => patch({ cloudKubeconfigs: e.target.checked })}
+                  />
+                  <span>
+                    Also include clusters added from cloud accounts (
+                    <span className="font-mono break-all">{settings.cloudKubeconfigDir}</span>)
+                  </span>
+                </label>
               </Section>
             </TabsContent>
 
