@@ -55,7 +55,7 @@ describe('NavTree', () => {
       .getAllByRole('treeitem')
       .filter((el) => el.getAttribute('aria-level') === '3')
       .map((el) => el.getAttribute('aria-label'))
-    expect(top).toEqual(['Overview', 'Applications', 'Nodes', 'Workloads', 'Config', 'Namespaces', 'Custom Resources'])
+    expect(top).toEqual(['Overview', 'Applications', 'Nodes', 'Workloads', 'Config', 'Namespaces', 'Security', 'Custom Resources'])
     expect(screen.queryByRole('treeitem', { name: 'Network' })).toBeNull()
 
     expect(item('Workloads')).toHaveAttribute('aria-expanded', 'false')

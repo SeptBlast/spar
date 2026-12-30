@@ -9,6 +9,7 @@ import { Editor, monaco } from '@/lib/monaco'
 import { isCancelled, toSparError } from '@/transport/transport'
 import type { KubeObject, ObjectRef } from '@/transport/types'
 import { ConflictDialog } from './ConflictDialog'
+import { sameRef, useEditorDraft } from './draft'
 import { setLeaveGuard } from './leaveGuard'
 import { SchemaProblems } from './SchemaProblems'
 import { useEditorTheme } from './theme'
@@ -95,7 +96,11 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
         setError(null)
         return true
       } catch (e) {
-        if (seq === loadSeq.current) setError(toSparError(e).message)
+        if (seq !== loadSeq.current) return false
+        // A suggestion for an object that would not load is not kept.
+        const { draft, clear } = useEditorDraft.getState()
+        if (draft && sameRef(draft.ref, objRef)) clear()
+        setError(toSparError(e).message)
         return false
       }
     },
@@ -109,6 +114,32 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
       seq.current++
     }
   }, [fetchYaml])
+
+  // A suggested change (Security Center) lands as unsaved edits; Save goes
+  // through Apply as for typed ones.
+  const draft = useEditorDraft((s) => s.draft)
+  const loadFailed = !base && !!error
+  // A suggestion for an object whose load failed tries the load again.
+  useEffect(() => {
+    if (loadFailed && draft && sameRef(draft.ref, objRef)) void fetchYaml(false)
+    // Only a new draft retries: a second failure drops it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft])
+  useEffect(() => {
+    if (!base || !draft || !sameRef(draft.ref, objRef)) return
+    useEditorDraft.getState().clear()
+    if (textRef.current !== base.yaml) {
+      setError('The suggested fix was not loaded: save or discard your changes, then open it again.')
+      return
+    }
+    textRef.current = draft.yaml
+    setText(draft.yaml)
+    // Save is checked against the version the fix was made from.
+    if (draft.resourceVersion !== base.rv) {
+      setBase({ yaml: base.yaml, rv: draft.resourceVersion })
+      setServerChanged(true)
+    }
+  }, [draft, base, objRef])
 
   // A server-side change: reload when clean, flag it when dirty.
   useEffect(() => {
@@ -275,9 +306,16 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
       )}
 
       {error && (
-        <p role="alert" className="border-b px-2 py-1.5 text-xs text-status-error">
-          {error}
-        </p>
+        <div className="flex items-center gap-2 border-b px-2 py-1.5 text-xs">
+          <p role="alert" className="flex-1 text-status-error">
+            {error}
+          </p>
+          {loadFailed && (
+            <Button size="xs" variant="outline" onClick={() => void fetchYaml(false)}>
+              Retry
+            </Button>
+          )}
+        </div>
       )}
 
       <div className="min-h-0 flex-1">

@@ -202,6 +202,31 @@ Guards:
 - On production clusters, rollback and uninstall always ask for the release name. Install and upgrade ask when the preview deletes an object or scales a workload to zero.
 - Every action is audited with cluster, namespace, release, chart, version and revision, never with values or manifests.
 
+## Security Center
+
+**Security ▸ Posture** and **Security ▸ Vulnerabilities** are in a connected cluster's navigation tree and in ⌘K. Both only read, so they work on read-only clusters.
+
+**Posture** checks the cluster when you open it and on **Refresh**; nothing is installed in the cluster and nothing runs in the background. It checks:
+
+| Check | Severity |
+|---|---|
+| Privileged containers | critical |
+| `cluster-admin` bound to anything but the control plane’s own identities (`system:anonymous`, `system:authenticated` and `system:nodes` count; the EKS add-on manager and kubeadm’s admin binding do not) | critical (high for a RoleBinding) |
+| `hostPath`, `hostNetwork`, `hostPID`, `hostIPC` | high |
+| Wildcard (`*`) RBAC rules in Roles and ClusterRoles you made | high |
+| May run as root; privilege escalation allowed; Secrets as environment variables | medium |
+| Namespace without a NetworkPolicy, or without an enforced Pod Security level | medium |
+| Missing CPU or memory limits, `latest` or untagged images, missing probes | low |
+| `default` ServiceAccount mounting its token | low |
+
+Workloads are checked by their pod template, so replicas are not reported one by one. Pods with no controller, or a controller Spar does not know, are checked directly, once per controller. The namespace and ServiceAccount checks leave out `kube-system`, `kube-public` and `kube-node-lease`.
+
+Filter by namespace, severity or check. Select a finding to see why it matters and the suggested change as a before and after diff. **Open in editor** loads the change into the object's YAML tab as unsaved edits; you review it and press **Save**, with the same guards as any edit. It is not offered for Pods and Jobs, whose specs cannot be changed, or for new objects such as a default-deny NetworkPolicy: use **Copy fixed YAML** (for Pods and Jobs, without what the cluster added, so that it can create them again). Some fixes contain placeholders (`REPLACE_WITH_VERSION`, `REPLACE_WITH_RESOURCES`, `REPLACE_WITH_API_GROUP`, `REPLACE_WITH_URL`, `REPLACE_WITH_PORT`), which Spar refuses to save in a workload or role until you replace them, or defaults you should adjust, and a default-deny policy blocks all traffic until you add allow rules.
+
+If your account cannot list some resources, the view says which were not checked; choosing a namespace helps when you only have access to that one. Secrets are never read.
+
+**Vulnerabilities** appears when the cluster serves the [Trivy Operator](https://github.com/aquasecurity/trivy-operator) reports. Spar runs no scanner. It shows vulnerability, configuration audit, exposed secret and RBAC assessment reports per workload (vulnerabilities also per image), with counts by severity. Open a group, then a report, to see its findings. The matched text of an exposed secret is never shown: the report’s YAML shows it as `***`, and such a report cannot be saved from Spar.
+
 ## Port forwarding
 
 **Port forward…** is on Pods and Services: in the detail panel, the row menu and ⌘K, and **Forward…** beside each TCP port of a Pod's containers and of a Service (not on ExternalName Services, which have no pods). Pick a declared port or type any port number or name, and a local port (leave it blank to get a free one). Tick **Save this forward** to keep it.

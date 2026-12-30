@@ -10,7 +10,14 @@ import type { GVR, ResourceType } from '@/transport/types'
  */
 
 /** The cluster views a pane can show besides a resource table. */
-export type NavView = 'overview' | 'applications' | 'helm-releases' | 'helm-charts' | 'gitops-drift'
+export type NavView =
+  | 'overview'
+  | 'applications'
+  | 'helm-releases'
+  | 'helm-charts'
+  | 'gitops-drift'
+  | 'security-posture'
+  | 'security-vulnerabilities'
 
 export type NavNode =
   | { kind: 'view'; id: string; label: string; view: NavView }
@@ -120,6 +127,15 @@ const EVENTS = w(['', 'events.k8s.io'], 'events', 'Events')
 
 /** The workload kinds the Applications view groups (apps/v1). */
 export const APPLICATION_RESOURCES = ['deployments', 'statefulsets', 'daemonsets'] as const
+
+/** The Trivy Operator's report group and the kinds Security ▸ Vulnerabilities reads. */
+const TRIVY_GROUP = 'aquasecurity.github.io'
+const TRIVY_REPORTS = ['vulnerabilityreports', 'configauditreports', 'exposedsecretreports', 'rbacassessmentreports']
+
+/** hasTrivyReports: the cluster serves at least one Trivy Operator report. */
+export function hasTrivyReports(types: ResourceType[]): boolean {
+  return types.some((t) => t.gvr.group === TRIVY_GROUP && TRIVY_REPORTS.includes(t.gvr.resource))
+}
 
 /** Groups whose kinds have a home outside Custom Resources. */
 const NOT_CUSTOM = new Set([GATEWAY_GROUP, DRA_GROUP])
@@ -256,6 +272,21 @@ export function buildNav(types: ResourceType[]): NavNode[] {
         : [],
     ),
     folder('gitops', 'GitOps', gitops),
+    folder('security', 'Security', [
+      ...(index.has(typeKey('', 'pods'))
+        ? [{ kind: 'view' as const, id: 'security/posture', label: 'Posture', view: 'security-posture' as const }]
+        : []),
+      ...(hasTrivyReports(types)
+        ? [
+            {
+              kind: 'view' as const,
+              id: 'security/vulnerabilities',
+              label: 'Vulnerabilities',
+              view: 'security-vulnerabilities' as const,
+            },
+          ]
+        : []),
+    ]),
     folder('custom', 'Custom Resources', customGroups),
   ]
   return nodes.filter((n): n is NavNode => n !== null)

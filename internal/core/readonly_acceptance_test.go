@@ -39,6 +39,8 @@ var nonMutatingAPI = []string{
 	"HelmReleases", "HelmRelease", "HelmHistory", "HelmDiffRevisions", "HelmUpgradePreview", "HelmInstallPreview",
 	"HelmRepos", "HelmAddRepo", "HelmRemoveRepo", "HelmUpdateRepos", "HelmSearchCharts", "HelmChartInfo",
 	"ValidateYAML", "Warnings", "GitOpsDrift",
+	// The Security Center only reads.
+	"SecurityPosture", "SecurityFix", "SecurityReports", "SecurityReport",
 }
 
 // Spec §11.1 criterion 6: a read-only cluster refuses every mutation, nothing

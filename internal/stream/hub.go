@@ -276,7 +276,7 @@ func (h *Hub) SubscribeObject(ctx context.Context, ref ObjectRef) (string, error
 	obj, exists, err := hd.Store().GetByKey(key)
 	var m map[string]any
 	if err == nil && exists {
-		m = objectMap(obj)
+		m = s.objectView(obj)
 	}
 	if m == nil {
 		s.mu.Unlock()
@@ -596,7 +596,7 @@ func (s *subscription) objectHandler() toolscache.ResourceEventHandler {
 		if !s.isRef(obj) {
 			return
 		}
-		m := objectMap(obj)
+		m := s.objectView(obj)
 		if m == nil {
 			return
 		}
@@ -637,6 +637,15 @@ func (s *subscription) objectHandler() toolscache.ResourceEventHandler {
 func (s *subscription) isRef(obj any) bool {
 	o, ok := obj.(metav1.Object)
 	return ok && o.GetName() == s.ref.Name && o.GetNamespace() == s.ref.Namespace
+}
+
+// objectView is the copy of obj an object subscription sends.
+func (s *subscription) objectView(obj any) map[string]any {
+	m := objectMap(obj)
+	if m != nil {
+		resources.MaskExposedSecrets(s.ref.GVR, m)
+	}
+	return m
 }
 
 // objectMap returns a copy of obj's content as a plain map, or nil.

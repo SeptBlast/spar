@@ -617,6 +617,34 @@ func (a *App) HelmChartInfo(ref core.HelmChartRef) (core.HelmChartInfo, error) {
 	})
 }
 
+// SecurityPosture binds core.API.SecurityPosture.
+func (a *App) SecurityPosture(cluster string, q core.SecurityQuery) (core.SecurityPosture, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.SecurityPosture, error) {
+		return api.SecurityPosture(ctx, cluster, q)
+	})
+}
+
+// SecurityFix binds core.API.SecurityFix.
+func (a *App) SecurityFix(ref stream.ObjectRef, check string) (core.SecurityFix, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.SecurityFix, error) {
+		return api.SecurityFix(ctx, ref, check)
+	})
+}
+
+// SecurityReports binds core.API.SecurityReports.
+func (a *App) SecurityReports(cluster, namespace string) (core.SecurityReports, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.SecurityReports, error) {
+		return api.SecurityReports(ctx, cluster, namespace)
+	})
+}
+
+// SecurityReport binds core.API.SecurityReport.
+func (a *App) SecurityReport(ref stream.ObjectRef) (core.TrivyReportDetail, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.TrivyReportDetail, error) {
+		return api.SecurityReport(ctx, ref)
+	})
+}
+
 // SaveTextFile asks the user where to save content with a native dialog (the
 // webview cannot download files) and writes it there, readable by the user
 // only. saved is false when the user cancels. It is desktop-only, not part of

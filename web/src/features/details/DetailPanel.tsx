@@ -6,6 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { podTarget } from '@/features/dock/podTarget'
+import { sameRef, useEditorDraft } from '@/features/editor/draft'
 import { confirmLeave } from '@/features/editor/leaveGuard'
 import { AcceleratorIcon } from '@/features/gpu/AcceleratorIcon'
 import { useIntents } from '@/state/intents'
@@ -43,7 +44,11 @@ export function DetailPanel({ paneId }: { paneId: string }) {
   return <ObjectDetails key={JSON.stringify(selection)} paneId={paneId} objRef={selection} />
 }
 
-function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }) {
+function ObjectDetails({ paneId, objRef: given }: { paneId: string; objRef: ObjectRef }) {
+  // An equal selection from elsewhere is a new object but the same panel (the
+  // key is its JSON): keeping the first one stops the editor loading again
+  // over its text.
+  const [objRef] = useState(given)
   const update = usePanes((s) => s.update)
   const dock = useDockStore()
   const { readOnly, production } = useClusterGuards(objRef.cluster)
@@ -76,6 +81,13 @@ function ObjectDetails({ paneId, objRef }: { paneId: string; objRef: ObjectRef }
     // Handlers read the latest render; only a new intent re-runs this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intent])
+  // A suggested fix waiting for this object opens the editor.
+  const hasDraft = useEditorDraft((s) => !!s.draft && sameRef(s.draft.ref, objRef))
+  useEffect(() => {
+    if (hasDraft) setTab('yaml')
+    // Only a new draft switches tabs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasDraft])
   const kindOverview = overviewFor(objRef)
   const node = isNodesRef(objRef)
   const nodeResources = useNodeResources(objRef, node)

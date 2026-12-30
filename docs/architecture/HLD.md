@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 76 methods"]
+    api["core.API<br/>internal/core, 80 methods"]
     wa --> api
     ws -.-> api
 
@@ -170,7 +170,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set, helm); PLANNED (metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 76 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 80 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -186,7 +186,7 @@ flowchart TB
 | 10 | `Unsubscribe` | `(id) → error` | no | Ends a subscription; informers released after the grace period | T16 |
 | 11 | `Get` | `(ObjectRef, GetOptions) → *Object` | only if connected | One live object as YAML; Secret masked unless `revealSecret` (refused on production; audited, refusals included); managedFields stripped | T16 |
 | 12 | `Events` | `(ObjectRef) → []EventItem` | only if connected | Events about an object, newest first, at most 100; object looked up as metadata only | T16 |
-| 13 | `Apply` | `(ObjectRef, yaml, resourceVersion) → *Object` | only if connected | Replaces an object; `readOnly` and production Secrets → forbidden; RV required; ref must match; masked values refused; production scale-to-zero confirmed; audited | T16 |
+| 13 | `Apply` | `(ObjectRef, yaml, resourceVersion) → *Object` | only if connected | Replaces an object; `readOnly` and production Secrets → forbidden; RV required; ref must match; masked values refused; production scale-to-zero confirmed; audited; unfilled `REPLACE_WITH_…` placeholders (workloads and roles) and masked exposed-secret reports refused | T16 |
 | 14 | `Delete` | `(ObjectRef, DeleteOptions) → error` | only if connected | Deletes an object; `readOnly` → forbidden; `production` needs `Confirm == name`; audited | T16 |
 | 15 | `OpenLogs` | `(ops.LogsRequest) → sessionID` | only if connected | Log stream session; batches of 50 ms or 500 lines; audited as `open-logs` | T16 |
 | 16 | `OpenExec` | `(ops.ExecRequest) → sessionID` | only if connected | Interactive shell or command; `readOnly` → forbidden; bash then sh; audited | T16 |
@@ -250,6 +250,10 @@ flowchart TB
 | 74 | `FluxReconcile` | `(ref, reset) → error` | only if connected | `reconcile.fluxcd.io/requestedAt` annotation (`reset`, HelmRelease only, adds `resetAt`); refuses a suspended object; `readOnly` → forbidden; audited | C5 |
 | 75 | `FluxSuspend` | `(ref, suspend) → error` | only if connected | `spec.suspend`; `readOnly` → forbidden; audited | C5 |
 | 76 | `GitOpsDrift` | `(cluster) → GitOpsDrift` | only if connected | Lists Applications and Flux objects and returns the drifted ones; kinds that fail to list are reported (auth, unreachable and cancellation fail the read); read-only allowed | C5 |
+| 77 | `SecurityPosture` | `(cluster, SecurityQuery) → SecurityPosture` | only if connected | Built-in checks on the informer cache (lists and watches opened by this call); unreadable resources are reported as skipped; read-only allowed | C6 |
+| 78 | `SecurityFix` | `(ObjectRef, check) → SecurityFix` | only if connected | Gets the one object; before/after YAML of the suggested change; changes nothing; never a Secret | C6 |
+| 79 | `SecurityReports` | `(cluster, namespace) → SecurityReports` | only if connected | Trivy Operator reports with severity counts, listed on demand; empty without the CRDs | C6 |
+| 80 | `SecurityReport` | `(ObjectRef) → TrivyReportDetail` | only if connected | One report's findings; an exposed secret's match is never returned | C6 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -281,8 +285,12 @@ flowchart TB
     apierr["apierr<br/>Error, Code, FromK8s"]
     buildinfo["buildinfo<br/>Version"]
     helm["helm<br/>Helm v4 SDK wrapper,<br/>repositories, manifest diff"]
+    security["security<br/>posture checks, fixes,<br/>Trivy reports"]
 
     core --> helm
+    core --> security
+    security --> resources
+    security --> stream
 
     cmd --> wails
     cmd --> buildinfo
@@ -1170,7 +1178,9 @@ All Phase 1 tasks are merged. Still open before v1: the final whole-codebase rev
 | Port-forward with reconnect and saved forwards | `internal/forward`, `internal/core/forward.go`; `web/src/features/forwards` | 2 (C3) | BUILT |
 | Helm: releases, history and diff, rollback, uninstall, install and upgrade with rendered preview, repositories and charts (Helm v4, ADR 0009) | `internal/helm`, `internal/core/helm.go`; `web/src/features/helm`, `features/dock/HelmPane.tsx` | 2 (C4) | BUILT |
 | GitOps: Argo CD and Flux tables, resource tree, actions, drift list | `internal/core/gitops.go`, `internal/resources/gitops.go`; `web/src/features/gitops` | 2 (C5) | BUILT |
-| Cloud discovery, Security Center, schema validation | … | 2 (C6-C8) | PLANNED |
+| Security Center: posture checks, suggested fixes, Trivy Operator reports | `internal/security`, `internal/core/security.go`; `web/src/features/security` | 2 (C6) | BUILT |
+| Schema validation in the YAML editor, Warning events | `internal/schema`, `internal/core/validate.go`, `internal/core/warnings.go` | 2 (C8) | BUILT |
+| Cloud discovery | … | 2 (C7) | PLANNED |
 | Prometheus/Mimir, DCGM, charts, Cost | `internal/metrics` | 3 | PLANNED |
 | AI providers, context builder, redaction | `internal/ai` | 4 | PLANNED |
 | WS transport, OIDC, impersonation, Vault | `internal/transport/ws`, `cmd/spar-server` | 5 | PLANNED |

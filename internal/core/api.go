@@ -98,6 +98,11 @@ type API interface {
 	FluxReconcile(ctx context.Context, ref stream.ObjectRef, reset bool) error
 	FluxSuspend(ctx context.Context, ref stream.ObjectRef, suspend bool) error
 	GitOpsDrift(ctx context.Context, clusterID string) (GitOpsDrift, error)
+	// Security Center (spec §6.9). All reads, allowed on read-only clusters.
+	SecurityPosture(ctx context.Context, cluster string, q SecurityQuery) (SecurityPosture, error)
+	SecurityFix(ctx context.Context, ref stream.ObjectRef, check string) (SecurityFix, error)
+	SecurityReports(ctx context.Context, cluster, namespace string) (SecurityReports, error)
+	SecurityReport(ctx context.Context, ref stream.ObjectRef) (TrivyReportDetail, error)
 }
 
 // GetOptions tunes Get. RevealSecret returns Secret values unmasked; it is

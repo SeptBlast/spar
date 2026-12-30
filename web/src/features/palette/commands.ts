@@ -69,6 +69,9 @@ export interface CommandContext {
     helmCharts?(): void
     /** The drift list, on a cluster with Argo CD or Flux. */
     gitopsDrift?(): void
+    /** Security Center views; both need a cluster. */
+    securityPosture?(): void
+    securityVulnerabilities?(): void
     /** The release open in the focused pane. */
     helmRelease?: { name: string; upgrade(): void; uninstall(): void }
   }
@@ -271,6 +274,24 @@ export function buildCommands(ctx: CommandContext): Command[] {
   }
   if (run.gitopsDrift) {
     out.push({ id: 'view:gitops-drift', title: 'GitOps drift', group: 'View', keywords: ['argo', 'flux', 'sync'], run: run.gitopsDrift })
+  }
+  if (run.securityPosture) {
+    out.push({
+      id: 'view:security-posture',
+      title: 'Security posture',
+      group: 'View',
+      keywords: ['security', 'audit', 'findings', 'rbac'],
+      run: run.securityPosture,
+    })
+  }
+  if (run.securityVulnerabilities) {
+    out.push({
+      id: 'view:security-vulnerabilities',
+      title: 'Vulnerability reports',
+      group: 'View',
+      keywords: ['security', 'trivy', 'cve', 'image'],
+      run: run.securityVulnerabilities,
+    })
   }
   if (run.helmRelease) {
     const { name, upgrade, uninstall } = run.helmRelease

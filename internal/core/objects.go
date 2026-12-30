@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -16,6 +17,8 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/resources"
+	"github.com/SeptBlast/spar/internal/security"
 	"github.com/SeptBlast/spar/internal/stream"
 )
 
@@ -74,6 +77,7 @@ func render(ref stream.ObjectRef, u *unstructured.Unstructured, reveal bool) (*O
 			u.SetAnnotations(ann)
 		}
 	}
+	resources.MaskExposedSecrets(ref.GVR, u.Object)
 	b, err := yaml.Marshal(u.Object)
 	if err != nil {
 		return nil, apierr.New(apierr.Internal, "encode object: %v", err)
@@ -208,6 +212,12 @@ func (c *Core) Apply(ctx context.Context, ref stream.ObjectRef, yamlText string,
 	if isSecret(ref) && hasMaskedValue(u) {
 		return nil, apierr.New(apierr.Invalid, "secret values are masked; reveal the secret before editing")
 	}
+	if resources.HasMaskedExposedSecret(ref.GVR, u.Object) {
+		return nil, apierr.New(apierr.Invalid, "the matched text of exposed secrets is masked; edit this report with kubectl")
+	}
+	if p := unfilledPlaceholder(u.Object); p != "" && security.MayHoldPlaceholder(ref.GVR) {
+		return nil, apierr.New(apierr.Invalid, "replace %s with a real value before saving", p)
+	}
 	u.SetResourceVersion(resourceVersion)
 
 	conn, err := c.conn(ctx, ref.Cluster)
@@ -336,6 +346,36 @@ func replicasOf(u *unstructured.Unstructured) (float64, bool) {
 		return n, true
 	}
 	return 0, false
+}
+
+// unfilledPlaceholder finds a placeholder of a suggested fix that was left
+// in a value of v, or "". The last-applied annotation is history, not the
+// object.
+func unfilledPlaceholder(v any) string {
+	switch v := v.(type) {
+	case string:
+		for _, p := range security.Placeholders {
+			if strings.Contains(v, p) {
+				return p
+			}
+		}
+	case map[string]any:
+		for key, child := range v {
+			if key == lastAppliedAnnotation {
+				continue
+			}
+			if p := unfilledPlaceholder(child); p != "" {
+				return p
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if p := unfilledPlaceholder(child); p != "" {
+				return p
+			}
+		}
+	}
+	return ""
 }
 
 // hasMaskedValue reports whether a Secret's data or stringData still holds

@@ -18,6 +18,7 @@ import { servesGitOps } from '@/features/gitops/kinds'
 import { useHelm } from '@/features/helm/helmStore'
 import { runNav } from '@/features/keyboard/keyActions'
 import { useDiscovery } from '@/features/nav/discovery'
+import { hasTrivyReports } from '@/features/nav/navModel'
 import { usePaneCluster } from '@/features/resources/useSubscription'
 import { useTheme } from '@/features/theme/theme'
 import { useIntents } from '@/state/intents'
@@ -98,6 +99,11 @@ export function CommandPalette({
         gitopsDrift:
           cluster && types && servesGitOps(types)
             ? () => update(paneId, { cluster, view: 'gitops-drift' })
+            : undefined,
+        securityPosture: cluster ? () => update(paneId, { cluster, view: 'security-posture' }) : undefined,
+        securityVulnerabilities:
+          cluster && types && hasTrivyReports(types)
+            ? () => update(paneId, { cluster, view: 'security-vulnerabilities' })
             : undefined,
         helmRelease: release
           ? {
