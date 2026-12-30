@@ -123,6 +123,9 @@ type backendOpts struct {
 	wrap func(http.RoundTripper) http.RoundTripper
 	// audit, when set, is the audit log.
 	audit audit.Logger
+	// degradeOnForbidden marks the cluster degraded when an informer is
+	// refused, as core.Bootstrap does.
+	degradeOnForbidden bool
 }
 
 type backend struct {
@@ -142,9 +145,14 @@ func newBackend(t testing.TB, kubeconfig, id string, o backendOpts) *backend {
 		cfg.Clusters[id] = o.tags
 	}
 	clusters := cluster.NewManager(cfg, []string{kubeconfig}, ev.emit, cluster.ManagerOptions{WrapTransport: o.wrap})
-	informers := cache.NewManager(func(cid string) (*cluster.Conn, bool) { return clusters.Get(cid) },
-		cache.Options{Grace: o.grace, WatchList: o.watchList,
-			OnAuthError: func(cid string, conn *cluster.Conn, err error) { clusters.MarkAuthExpired(cid, conn, err.Error()) }})
+	opts := cache.Options{Grace: o.grace, WatchList: o.watchList,
+		OnAuthError: func(cid string, conn *cluster.Conn, err error) { clusters.MarkAuthExpired(cid, conn, err.Error()) }}
+	if o.degradeOnForbidden {
+		opts.OnForbidden = func(cid string, _ *cluster.Conn, gvr resources.GVR, _ error) {
+			clusters.MarkDegraded(cid, "access denied to "+gvr.Resource)
+		}
+	}
+	informers := cache.NewManager(func(cid string) (*cluster.Conn, bool) { return clusters.Get(cid) }, opts)
 	c := core.New(core.Deps{
 		Config: cfg, ConfigDir: t.TempDir(), Clusters: clusters, Cache: informers, Emit: ev.emit, Audit: o.audit,
 	})

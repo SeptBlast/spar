@@ -493,6 +493,99 @@ export interface GitOpsDrift {
   errors: string[] | null
 }
 
+export type Severity = 'critical' | 'high' | 'medium' | 'low'
+
+/** security.CheckInfo */
+export interface SecurityCheck {
+  id: string
+  title: string
+  severity: Severity
+  why: string
+  remedy: string
+}
+
+/** security.Finding; id is stable across scans. */
+export interface SecurityFinding {
+  id: string
+  check: string
+  severity: Severity
+  kind: string
+  ref: ObjectRef
+  title: string
+}
+
+/** core.SecurityQuery; '' matches everything. */
+export interface SecurityQuery {
+  namespace: string
+  severity: string
+  check: string
+}
+
+/** core.SecurityPosture */
+export interface SecurityPosture {
+  findings: SecurityFinding[]
+  summary: { total: number; bySeverity: Record<string, number>; byCheck: Record<string, number> }
+  checks: SecurityCheck[]
+  /** Resources that could not be read; their checks did not run. */
+  skipped: string[]
+}
+
+/** core.SecurityFix; before is empty for a new object. */
+export interface SecurityFix {
+  ref: ObjectRef
+  before: string
+  after: string
+  resourceVersion: string
+  created: boolean
+  editable: boolean
+}
+
+export type TrivyReportType = 'vulnerability' | 'config-audit' | 'exposed-secret' | 'rbac-assessment'
+
+export interface SeverityCounts {
+  critical: number
+  high: number
+  medium: number
+  low: number
+  unknown: number
+}
+
+/** security.Report */
+export interface TrivyReport {
+  ref: ObjectRef
+  type: TrivyReportType
+  workloadKind: string
+  workloadName: string
+  container: string
+  image: string
+  counts: SeverityCounts
+}
+
+/** core.SecurityReports; types are the report kinds the cluster serves. */
+export interface SecurityReports {
+  types: TrivyReportType[]
+  reports: TrivyReport[]
+  skipped: string[]
+}
+
+export interface TrivyReportItem {
+  id: string
+  severity: string
+  title: string
+  detail: string
+  package: string
+  installed: string
+  fixed: string
+  target: string
+  link: string
+}
+
+/** security.ReportDetail */
+export interface TrivyReportDetail extends TrivyReport {
+  items: TrivyReportItem[]
+  truncated: number
+}
+
 /** helm.Release: the latest revision of one release. */
 export interface HelmRelease {
   namespace: string
@@ -782,6 +875,13 @@ export interface ApiMethods {
   FluxSuspend(ref: ObjectRef, suspend: boolean): Promise<void>
   /** Drifted Argo CD Applications and Flux objects that are stalled or not ready. */
   GitOpsDrift(clusterID: string): Promise<GitOpsDrift>
+  /** Built-in posture checks on the informer cache; read-only. */
+  SecurityPosture(cluster: string, query: SecurityQuery): Promise<SecurityPosture>
+  /** The suggested change for one finding; changes nothing. */
+  SecurityFix(ref: ObjectRef, check: string): Promise<SecurityFix>
+  /** Trivy Operator reports; namespace '' lists all namespaces. */
+  SecurityReports(cluster: string, namespace: string): Promise<SecurityReports>
+  SecurityReport(ref: ObjectRef): Promise<TrivyReportDetail>
 }
 
 export type ApiMethodName = keyof ApiMethods
@@ -864,6 +964,10 @@ export const API_METHODS = [
   'FluxReconcile',
   'FluxSuspend',
   'GitOpsDrift',
+  'SecurityPosture',
+  'SecurityFix',
+  'SecurityReports',
+  'SecurityReport',
 ] as const satisfies readonly ApiMethodName[]
 
 // Compile-time check that API_METHODS lists every ApiMethods key.

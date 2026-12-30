@@ -51,6 +51,7 @@ describe('buildNav', () => {
       'Namespaces',
       'Events',
       'Access Control',
+    'Security',
     ])
     // Spec order inside a folder, absent kinds (DaemonSets, Jobs, …) hidden.
     expect(labels(children(nav, 'workloads'))).toEqual(['Pods', 'Deployments', 'StatefulSets'])
@@ -59,11 +60,23 @@ describe('buildNav', () => {
     expect(events?.kind === 'type' && events.type.gvr.group).toBe('')
     // A cluster without apps has no Applications, without nodes no Overview/Nodes.
     const bare = buildNav([rt('', 'pods', 'Pod', 'Workloads'), rt('', 'configmaps', 'ConfigMap', 'Config')])
-    expect(labels(bare)).toEqual(['Workloads', 'Config'])
+    expect(labels(bare)).toEqual(['Workloads', 'Config', 'Security'])
     expect(buildNav([])).toEqual([])
     // Only the events.k8s.io group: Events still appears.
     const onlyNew = buildNav([rt('events.k8s.io', 'events', 'Event', 'Cluster')])
     expect(labels(onlyNew)).toEqual(['Events'])
+  })
+
+  it('Security lists Posture with Pods, and Vulnerabilities only with Trivy reports', () => {
+    expect(labels(children(buildNav(CORE), 'security'))).toEqual(['Posture'])
+    const trivy: ResourceType = {
+      ...CORE[0],
+      gvr: { group: 'aquasecurity.github.io', version: 'v1alpha1', resource: 'configauditreports' },
+      kind: 'ConfigAuditReport',
+      category: 'Custom Resources',
+    }
+    expect(labels(children(buildNav([...CORE, trivy]), 'security'))).toEqual(['Posture', 'Vulnerabilities'])
+    expect(findNode(buildNav(CORE.filter((t) => t.gvr.resource !== 'pods')), 'security')).toBeUndefined()
   })
 
   it('Helm lists Releases and Charts where Secrets are served', () => {
@@ -111,6 +124,7 @@ describe('buildNav', () => {
       'Namespaces',
       'Events',
       'Access Control',
+    'Security',
     ])
     // Fixed order, ResourceClaimTemplates absent.
     expect(labels(children(nav, 'device'))).toEqual(['DeviceClasses', 'ResourceSlices', 'ResourceClaims'])

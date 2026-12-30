@@ -104,3 +104,15 @@ describe('buildCommands', () => {
     }
   })
 })
+
+it('offers the Security Center views it is given', () => {
+  const securityPosture = vi.fn()
+  const securityVulnerabilities = vi.fn()
+  const base = ctx()
+  expect(byId(buildCommands(base), 'view:security-posture')).toBeUndefined()
+  const cmds = buildCommands({ ...base, run: { ...base.run, securityPosture, securityVulnerabilities } })
+  byId(cmds, 'view:security-posture')!.run()
+  byId(cmds, 'view:security-vulnerabilities')!.run()
+  expect(securityPosture).toHaveBeenCalled()
+  expect(securityVulnerabilities).toHaveBeenCalled()
+})

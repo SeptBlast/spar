@@ -28,6 +28,10 @@ import type { ObjectRef } from '@/transport/types'
 const ReleasesView = lazy(() => import('@/features/helm/ReleasesView'))
 const ChartsView = lazy(() => import('@/features/helm/ChartsView'))
 const helmLoading = <Centered>Loading Helm…</Centered>
+// The posture view shows fixes in a Monaco diff.
+const PostureView = lazy(() => import('@/features/security/PostureView'))
+const VulnerabilitiesView = lazy(() => import('@/features/security/VulnerabilitiesView'))
+const securityLoading = <Centered>Loading Security Center…</Centered>
 
 /**
  * The workspace (spec §6.2): up to four panes side by side ('h') or stacked
@@ -183,7 +187,14 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
         <ReleasesView paneId={paneId} />
       </Suspense>
     )
-  else if (!pane?.gvr) body = <Centered>Pick an entry in the cluster's navigation tree.</Centered>
+  else if (pane?.view === 'security-posture' || pane?.view === 'security-vulnerabilities') {
+    const View = pane.view === 'security-posture' ? PostureView : VulnerabilitiesView
+    body = (
+      <Suspense fallback={securityLoading}>
+        <View key={cluster} paneId={paneId} />
+      </Suspense>
+    )
+  } else if (!pane?.gvr) body = <Centered>Pick an entry in the cluster's navigation tree.</Centered>
   else
     body = (
       <>
