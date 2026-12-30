@@ -160,3 +160,13 @@ func TestDiffManifestsKeptByResourcePolicy(t *testing.T) {
 	assert.Equal(t, Kept, d.changes[0].Change)
 	assert.Empty(t, d.risks)
 }
+
+// The UI selects changes by ID, also those with nothing else to tell them
+// apart.
+func TestChangeIDsAreDistinct(t *testing.T) {
+	const cm = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: twice\ndata:\n  a: "
+	d := diffManifests("", "---\n"+cm+"one\n---\n"+cm+"two\n---\n{unreadable\n", "team", manifestKeeps)
+	require.Len(t, d.changes, 3)
+	ids := []string{d.changes[0].ID, d.changes[1].ID, d.changes[2].ID}
+	assert.Equal(t, []string{"/ConfigMap/team/twice", "/ConfigMap/team/twice#1", "unparsed/2"}, ids)
+}

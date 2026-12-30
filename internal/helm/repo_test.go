@@ -103,3 +103,31 @@ func TestLoadChartTakesOnlyRepositoryAndOCIRefs(t *testing.T) {
 	_, err := s.Fetch(helm.ChartRef{Chart: "unknown/chart"})
 	assert.Equal(t, apierr.NotFound, codeOf(t, err))
 }
+
+// A library chart can be read about, not installed.
+func TestLibraryChartInfo(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "lib")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	for name, content := range map[string]string{
+		"Chart.yaml":  "apiVersion: v2\nname: lib\nversion: 0.1.0\ntype: library\n",
+		"values.yaml": "a: 1\n",
+		"README.md":   "# lib\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	s := helm.NewStore(t.TempDir())
+	require.NoError(t, s.AddRepo(helm.RepoSpec{Name: "local", URL: helmtest.Repo(t, dir, "0.1.0").URL}))
+
+	info, err := s.ChartInfo(helm.ChartRef{Chart: "local/lib"})
+	require.NoError(t, err)
+	assert.Equal(t, "0.1.0", info.Version)
+	assert.Equal(t, "# lib\n", info.Readme)
+	assert.Equal(t, "a: 1\n", info.Values)
+	assert.Equal(t, []string{"0.1.0"}, info.Versions)
+
+	archive, err := s.Fetch(helm.ChartRef{Chart: "local/lib"})
+	require.NoError(t, err)
+	_, err = archive.Load()
+	assert.Equal(t, apierr.Invalid, codeOf(t, err))
+	assert.ErrorContains(t, err, "library charts cannot be installed")
+}

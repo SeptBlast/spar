@@ -49,6 +49,9 @@ const (
 // ObjectChange is one object of a rendered manifest that differs between two
 // revisions. Current or New is empty when the object is added or removed.
 type ObjectChange struct {
+	// ID tells the changes of one comparison apart, also those of documents
+	// with the same group, kind, namespace and name, and unreadable ones.
+	ID         string `json:"id"`
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
 	Namespace  string `json:"namespace"`

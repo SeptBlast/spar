@@ -299,18 +299,6 @@ func (s *Store) Search(query string) ([]ChartVersion, error) {
 	return out[:min(len(out), maxSearchResults)], nil
 }
 
-// SafeRef is a chart reference without any credentials in it, for the audit
-// log and messages.
-func SafeRef(ref string) string {
-	if u, err := url.Parse(ref); err == nil && u.User != nil {
-		u.User = nil
-		return u.String()
-	} else if err != nil {
-		return "unreadable"
-	}
-	return ref
-}
-
 // checkRef accepts "repo/name" of an added repository and "oci://" refs;
 // local paths and plain URLs are refused.
 func (s *Store) checkRef(ref string) error {
@@ -418,7 +406,7 @@ func (s *Store) Fetch(ref ChartRef) (*Archive, error) {
 	}
 	a := &Archive{ref: ref.Chart, data: data, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data)), Version: tag}
 	if !registry.IsOCI(ref.Chart) {
-		c, err := a.Load()
+		c, err := a.read()
 		if err != nil {
 			return nil, err
 		}
@@ -427,11 +415,21 @@ func (s *Store) Fetch(ref ChartRef) (*Archive, error) {
 	return a, nil
 }
 
-// Load returns a fresh copy of the chart: Helm changes the charts it renders.
-func (a *Archive) Load() (*chart.Chart, error) {
+// read returns a fresh copy of the chart, installable or not.
+func (a *Archive) read() (*chart.Chart, error) {
 	c, err := loader.LoadArchive(bytes.NewReader(a.data))
 	if err != nil {
 		return nil, apierr.New(apierr.Invalid, "load chart %s: %v", a.ref, err)
+	}
+	return c, nil
+}
+
+// Load returns a fresh copy of the chart to install or upgrade: Helm changes
+// the charts it renders.
+func (a *Archive) Load() (*chart.Chart, error) {
+	c, err := a.read()
+	if err != nil {
+		return nil, err
 	}
 	if t := c.Metadata.Type; t != "" && t != "application" {
 		return nil, apierr.New(apierr.Invalid, "%s charts cannot be installed", t)
@@ -452,7 +450,7 @@ func (s *Store) ChartInfo(ref ChartRef) (ChartInfo, error) {
 	if err != nil {
 		return ChartInfo{}, err
 	}
-	c, err := archive.Load()
+	c, err := archive.read()
 	if err != nil {
 		return ChartInfo{}, err
 	}

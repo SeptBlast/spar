@@ -16,6 +16,7 @@ import (
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
 
 	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/applog"
 	"github.com/SeptBlast/spar/internal/audit"
 	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/event"
@@ -234,6 +235,10 @@ func (c *Core) checkedChart(clusterID string, conn *cluster.Conn, cfg *action.Co
 	if err != nil {
 		return nil, helm.State{}, wrap(err)
 	}
+	// Refuses a chart that cannot be installed before a session starts.
+	if _, err := archive.Load(); err != nil {
+		return nil, helm.State{}, wrap(err)
+	}
 	latest, err := helm.Latest(cfg, release)
 	if err != nil {
 		return nil, helm.State{}, c.helmError(clusterID, conn, err)
@@ -267,6 +272,8 @@ type helmOp struct {
 	own helm.Own
 	// undoFrom, when set, undoes a failure (RollbackOnFailure).
 	undoFrom *helmRecover
+	// page is the UI page that asked for the action.
+	page uint64
 }
 
 // errHelmStopped is the failure of an action whose SDK call reports success
@@ -285,7 +292,8 @@ func (o *helmOp) attempt(cfg *action.Configuration, gate *helm.Gate, own helm.Ow
 	if err == nil && gate.Refused() {
 		err = errHelmStopped
 	}
-	if err != nil {
+	// A release that moved on got no write: there is nothing to record.
+	if err != nil && !errors.Is(err, helm.ErrMoved) {
 		// The reason is stored in the release, which values must not reach.
 		why := "Spar: the action failed or was stopped before it finished"
 		if aerr := helm.Abandon(cfg, o.release, before, own, gate.Refused(), why); aerr != nil {
@@ -349,7 +357,7 @@ func (o *helmOp) permit(ctx context.Context, conn *cluster.Conn) func() error {
 // start runs the action in a session whose progress arrives as session-data
 // lines; a successful one ends with "done". Closing the session stops the
 // action: no further request is sent, and the session ends once the SDK has
-// recorded the outcome.
+// recorded the outcome. A page that reloaded since it asked gets no session.
 func (o *helmOp) start(conn *cluster.Conn, run helmRun) (string, error) {
 	c := o.c
 	// The session is reserved before anything changes and waits to be told
@@ -357,7 +365,7 @@ func (o *helmOp) start(conn *cluster.Conn, run helmRun) (string, error) {
 	ready := make(chan bool, 1)
 	ok := false
 	defer func() { ready <- ok }()
-	id, err := c.sessions.Start(c.ctx, o.cluster, helmSession, func(ctx context.Context, s *ops.Session) error {
+	id, err := c.startSession(o.page, o.cluster, helmSession, func(ctx context.Context, s *ops.Session) error {
 		if !<-ready {
 			return nil
 		}
@@ -432,7 +440,7 @@ type helmRecover struct {
 type helmUndo struct{ message, detail string }
 
 // helmRecovery is a running automatic rollback or uninstall, which a second
-// Stop, a disconnect or a read-only tag cancels.
+// Stop, a disconnect, a read-only tag or a page reload cancels.
 type helmRecovery struct {
 	cluster string
 	cancel  context.CancelFunc
@@ -450,9 +458,19 @@ func (c *Core) stopRecovery(session, clusterID string) {
 	}
 }
 
+// stopRecoveries cancels every automatic undo.
+func (c *Core) stopRecoveries() {
+	c.recoveryMu.Lock()
+	defer c.recoveryMu.Unlock()
+	for _, r := range c.recoveries {
+		r.cancel()
+	}
+}
+
 // undo uninstalls a failed install, or rolls a failed upgrade back, at most
 // once and with a wait of its own. Only a revision this action created is
-// undone. A read-only or disconnected cluster gets no further writes.
+// undone, and only while it is the latest. A read-only or disconnected cluster
+// gets no further writes, and a reloaded page's action is not undone.
 func (o *helmOp) undo(session string, conn *cluster.Conn, line func(string, ...any)) helmUndo {
 	c := o.c
 	before := o.undoFrom.revision
@@ -461,8 +479,8 @@ func (o *helmOp) undo(session string, conn *cluster.Conn, line func(string, ...a
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, o.undoFrom.timeout)
 	defer cancel()
-	// Registered before the guards are checked: a tag or disconnect after the
-	// check cancels it.
+	// Registered before the guards are checked: a tag, disconnect or reload
+	// after the check cancels it.
 	c.recoveryMu.Lock()
 	c.recoveries[session] = helmRecovery{cluster: o.cluster, cancel: cancel}
 	c.recoveryMu.Unlock()
@@ -471,6 +489,10 @@ func (o *helmOp) undo(session string, conn *cluster.Conn, line func(string, ...a
 		delete(c.recoveries, session)
 		c.recoveryMu.Unlock()
 	}()
+
+	if c.pageGen() != o.page {
+		return skip("the page was reloaded, and the release stays failed", "page-reloaded")
+	}
 
 	verb := "helm-rollback"
 	if before == 0 {
@@ -514,6 +536,9 @@ func (o *helmOp) undo(session string, conn *cluster.Conn, line func(string, ...a
 	}
 	u.record("start "+u.detail, nil)
 	err = u.attempt(cfg, gate, own, func() error {
+		// Another client may have taken the release over since it was checked,
+		// the start entry's write included.
+		helm.Pin(cfg, latest)
 		if before == 0 {
 			return helm.Uninstall(ctx, cfg, o.release, false, true)
 		}
@@ -521,6 +546,9 @@ func (o *helmOp) undo(session string, conn *cluster.Conn, line func(string, ...a
 		return err
 	})
 	switch {
+	case errors.Is(err, helm.ErrMoved):
+		u.record("failed "+u.detail, apierr.New(apierr.Conflict, "the release changed"))
+		return skip("the latest revision is not the one this action created", "not-ours")
 	case err != nil && ctx.Err() != nil:
 		u.record("cancelled "+u.detail, apierr.New(apierr.Conflict, "cancelled"))
 		return helmUndo{message: "undoing it was stopped", detail: "rollbackCancelled"}
@@ -543,7 +571,7 @@ func (c *Core) needsConfirm(clusterID, release, confirm string) bool {
 }
 
 func chartDetail(chart, version string, revision int) string {
-	s := "chart=" + helm.SafeRef(chart) + " version=" + version
+	s := "chart=" + applog.SafeRef(chart) + " version=" + version
 	if revision > 0 {
 		s += " revision=" + strconv.Itoa(revision)
 	}
@@ -571,7 +599,7 @@ func recovery(rollbackOnFailure bool, revision, timeoutSeconds int) *helmRecover
 // production cluster a plan with risks needs Confirm to equal the release
 // name.
 func (c *Core) HelmInstall(ctx context.Context, req HelmInstallRequest) (id string, err error) {
-	op := &helmOp{c: c, verb: "helm-install", cluster: req.Cluster, namespace: req.Namespace, release: req.Release,
+	op := &helmOp{c: c, page: c.pageGen(), verb: "helm-install", cluster: req.Cluster, namespace: req.Namespace, release: req.Release,
 		detail: chartDetail(req.Chart, req.Version, 0)}
 	defer func() { op.refused(err) }()
 	conn, cfg, err := op.write(ctx)
@@ -614,7 +642,7 @@ func (c *Core) HelmInstall(ctx context.Context, req HelmInstallRequest) (id stri
 // production cluster a plan with risks needs Confirm to equal the release
 // name.
 func (c *Core) HelmUpgrade(ctx context.Context, req HelmUpgradeRequest) (id string, err error) {
-	op := &helmOp{c: c, verb: "helm-upgrade", cluster: req.Cluster, namespace: req.Namespace, release: req.Release,
+	op := &helmOp{c: c, page: c.pageGen(), verb: "helm-upgrade", cluster: req.Cluster, namespace: req.Namespace, release: req.Release,
 		detail: chartDetail(req.Chart, req.Version, 0)}
 	defer func() { op.refused(err) }()
 	conn, cfg, err := op.write(ctx)
@@ -660,7 +688,7 @@ func (c *Core) HelmUpgrade(ctx context.Context, req HelmUpgradeRequest) (id stri
 // returns its id. A production cluster needs Confirm to equal the release
 // name.
 func (c *Core) HelmRollback(ctx context.Context, clusterID, namespace, name string, revision int, opts ActionOptions) (id string, err error) {
-	op := &helmOp{c: c, verb: "helm-rollback", cluster: clusterID, namespace: namespace, release: name,
+	op := &helmOp{c: c, page: c.pageGen(), verb: "helm-rollback", cluster: clusterID, namespace: namespace, release: name,
 		detail: "revision=" + strconv.Itoa(revision)}
 	defer func() { op.refused(err) }()
 	conn, cfg, err := op.write(ctx)
@@ -695,7 +723,7 @@ func (c *Core) HelmRollback(ctx context.Context, clusterID, namespace, name stri
 // A production cluster needs Confirm to equal the release name.
 func (c *Core) HelmUninstall(ctx context.Context, clusterID, namespace, name string, opts HelmUninstallOptions) (id string, err error) {
 	keep := fmt.Sprintf(" keepHistory=%t", opts.KeepHistory)
-	op := &helmOp{c: c, verb: "helm-uninstall", cluster: clusterID, namespace: namespace, release: name,
+	op := &helmOp{c: c, page: c.pageGen(), verb: "helm-uninstall", cluster: clusterID, namespace: namespace, release: name,
 		detail: strings.TrimSpace(keep)}
 	defer func() { op.refused(err) }()
 	conn, cfg, err := op.write(ctx)
@@ -733,7 +761,7 @@ func (c *Core) recordRepo(verb, name, detail string, err error) {
 
 // HelmAddRepo adds an HTTP(S) chart repository after downloading its index.
 func (c *Core) HelmAddRepo(_ context.Context, spec HelmRepoSpec) (err error) {
-	defer func() { c.recordRepo("helm-repo-add", spec.Name, "url="+helm.SafeRef(spec.URL), err) }()
+	defer func() { c.recordRepo("helm-repo-add", spec.Name, "url="+applog.SafeRef(spec.URL), err) }()
 	return wrap(c.helmStore.AddRepo(spec))
 }
 

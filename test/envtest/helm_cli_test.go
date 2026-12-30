@@ -17,6 +17,10 @@ import (
 	chart "helm.sh/helm/v4/pkg/chart/v2"
 	"helm.sh/helm/v4/pkg/chart/v2/loader"
 	"helm.sh/helm/v4/pkg/kube"
+	ri "helm.sh/helm/v4/pkg/release"
+	rcommon "helm.sh/helm/v4/pkg/release/common"
+	release "helm.sh/helm/v4/pkg/release/v1"
+	"helm.sh/helm/v4/pkg/storage/driver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/SeptBlast/spar/internal/core"
@@ -96,4 +100,69 @@ func TestEnvtestHelmStopDuringPreDeleteHook(t *testing.T) {
 	// Still a release that can be upgraded.
 	id, err := r.upgrade("replicas: 2", false)
 	sessionDone(t, r.ev, id, err)
+}
+
+// onUpdate runs hook before the first release write that at matches.
+type onUpdate struct {
+	driver.Driver
+	at   func(*release.Release) bool
+	hook *func()
+}
+
+func (d onUpdate) Update(key string, rel ri.Releaser) error {
+	if h := *d.hook; h != nil && d.at(rel.(*release.Release)) {
+		*d.hook = nil
+		h()
+	}
+	return d.Driver.Update(key, rel)
+}
+
+// A CLI upgrade that completes while Spar records a refused upgrade leaves one
+// deployed revision, its own.
+func TestEnvtestHelmAbandonDuringACLIUpgrade(t *testing.T) {
+	for name, at := range map[string]func(*release.Release) bool{
+		"before the first write": func(*release.Release) bool { return true },
+		"before the restore":     func(r *release.Release) bool { return r.Info.Status == rcommon.StatusDeployed },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newStopRig(t)
+			r.install("")
+			var before helm.Snapshot
+			r.asCLI(func(cfg *action.Configuration, c *chart.Chart) {
+				var err error
+				before, err = helm.Before(cfg, "app")
+				require.NoError(t, err)
+				up := action.NewUpgrade(cfg)
+				up.Namespace, up.WaitStrategy, up.ResetValues = r.ns, kube.HookOnlyStrategy, true
+				up.Labels = map[string]string{"spar.dev/action": "abc"}
+				_, err = up.RunWithContext(context.Background(), "app", c, map[string]any{"replicas": 2})
+				require.NoError(t, err)
+			})
+			hook := func() {
+				r.asCLI(func(cfg *action.Configuration, c *chart.Chart) {
+					up := action.NewUpgrade(cfg)
+					up.Namespace, up.WaitStrategy, up.ResetValues = r.ns, kube.HookOnlyStrategy, true
+					_, err := up.RunWithContext(context.Background(), "app", c, map[string]any{"replicas": 3})
+					require.NoError(t, err)
+				})
+			}
+			r.asCLI(func(cfg *action.Configuration, _ *chart.Chart) {
+				cfg.Releases.Driver = onUpdate{cfg.Releases.Driver, at, &hook}
+				require.NoError(t, helm.Abandon(cfg, "app", before, helm.Own{Action: "abc"}, true, "stopped"))
+			})
+			require.Nil(t, hook, "the CLI upgraded meanwhile")
+
+			assert.Equal(t, []string{"superseded", r2Status(name), "deployed"}, r.statuses())
+		})
+	}
+}
+
+// r2Status is the refused revision's status: failed when the CLI finished
+// before Spar's write, superseded when the CLI read the revision after Spar
+// marked it failed.
+func r2Status(name string) string {
+	if name == "before the first write" {
+		return "failed"
+	}
+	return "superseded"
 }

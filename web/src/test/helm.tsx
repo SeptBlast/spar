@@ -55,7 +55,7 @@ export const plan = (risks: string[] = [], over: Partial<HelmPlan> = {}): HelmPl
   current: '',
   new: '',
   changes: [
-    { apiVersion: 'apps/v1', kind: 'Deployment', namespace: 'team-a', name: 'web', change: 'changed', current: 'replicas: 2', new: 'replicas: 0' },
+    { id: 'apps/Deployment/team-a/web', apiVersion: 'apps/v1', kind: 'Deployment', namespace: 'team-a', name: 'web', change: 'changed', current: 'replicas: 2', new: 'replicas: 0' },
   ],
   risks,
   hooks: [{ kind: 'Job', name: 'migrate', events: ['pre-upgrade'] }],

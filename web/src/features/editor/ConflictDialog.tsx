@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import {
@@ -13,6 +13,7 @@ import { DiffEditor } from '@/lib/monaco'
 import { isCancelled, toSparError } from '@/transport/transport'
 import type { KubeObject, ObjectRef } from '@/transport/types'
 import { useEditorTheme } from './theme'
+import { useDiffModelDisposal } from './useDiffModelDisposal'
 
 interface ConflictDialogProps {
   objRef: ObjectRef
@@ -44,20 +45,7 @@ export function ConflictDialog({ objRef, mine, reveal, deleted = false, onApplie
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  // @monaco-editor/react disposes the diff models before the widget lets go
-  // of them ("TextModel got disposed before DiffEditorWidget model got
-  // reset"). Keep the models on unmount and dispose them once the widget
-  // itself is gone.
-  type DiffModels = { original: { dispose(): void }; modified: { dispose(): void } }
-  const models = useRef<DiffModels | null>(null)
-  useEffect(
-    () => () => {
-      const m = models.current
-      models.current = null
-      if (m) setTimeout(() => (m.original.dispose(), m.modified.dispose()), 0)
-    },
-    [],
-  )
+  const keepModels = useDiffModelDisposal()
 
   const fetchLatest = useCallback(async () => {
     const obj = await transport.call('Get', objRef, { revealSecret: reveal })
@@ -124,9 +112,7 @@ export function ConflictDialog({ objRef, mine, reveal, deleted = false, onApplie
               theme={theme}
               keepCurrentOriginalModel
               keepCurrentModifiedModel
-              onMount={(ed) => {
-                models.current = ed.getModel()
-              }}
+              onMount={keepModels}
               options={{ readOnly: true, originalEditable: false, renderSideBySide: true, minimap: { enabled: false } }}
             />
           ) : (

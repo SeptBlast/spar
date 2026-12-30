@@ -16,8 +16,8 @@ const diff: HelmDiff = {
   fromManifest: '',
   toManifest: '',
   changes: [
-    { apiVersion: 'v1', kind: 'ConfigMap', namespace: 'team-a', name: 'cfg', change: 'added', current: '', new: 'a: 1' },
-    { apiVersion: 'v1', kind: 'Secret', namespace: 'team-a', name: 'key', change: 'kept', current: 'b: 1', new: 'b: 2' },
+    { id: '/ConfigMap/team-a/cfg', apiVersion: 'v1', kind: 'ConfigMap', namespace: 'team-a', name: 'cfg', change: 'added', current: '', new: 'a: 1' },
+    { id: '/Secret/team-a/key', apiVersion: 'v1', kind: 'Secret', namespace: 'team-a', name: 'key', change: 'kept', current: 'b: 1', new: 'b: 2' },
   ],
 }
 

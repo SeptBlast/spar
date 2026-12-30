@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useEditorTheme } from '@/features/editor/theme'
+import { useDiffModelDisposal } from '@/features/editor/useDiffModelDisposal'
 import { DiffEditor } from '@/lib/monaco'
 import { cn } from '@/lib/utils'
 import type { HelmObjectChange } from '@/transport/types'
@@ -11,11 +12,10 @@ const CHANGE_CLASS: Record<HelmObjectChange['change'], string> = {
   kept: 'bg-muted text-muted-foreground',
 }
 
-const keyOf = (c: HelmObjectChange) => `${c.kind}/${c.namespace}/${c.name}`
-
 /** A side-by-side YAML diff. */
 export function YamlDiff({ label, original, modified }: { label: string; original: string; modified: string }) {
   const theme = useEditorTheme()
+  const keepModels = useDiffModelDisposal()
   return (
     <div role="group" aria-label={label} className="h-64 overflow-hidden rounded border">
       <DiffEditor
@@ -23,9 +23,9 @@ export function YamlDiff({ label, original, modified }: { label: string; origina
         modified={modified}
         language="yaml"
         theme={theme}
-        // The models are released with the widget; disposing them first throws.
         keepCurrentOriginalModel
         keepCurrentModifiedModel
+        onMount={keepModels}
         options={{ readOnly: true, originalEditable: false, automaticLayout: true, minimap: { enabled: false } }}
       />
     </div>
@@ -36,17 +36,17 @@ export function YamlDiff({ label, original, modified }: { label: string; origina
 export function ObjectChanges({ changes }: { changes: HelmObjectChange[] }) {
   const [picked, setPicked] = useState<string | null>(null)
   if (changes.length === 0) return <p className="text-sm text-muted-foreground">No differences in the rendered objects.</p>
-  const shown = changes.find((c) => keyOf(c) === picked) ?? changes[0]
+  const shown = changes.find((c) => c.id === picked) ?? changes[0]
   return (
     <div className="grid gap-2">
       <ul aria-label="Changed objects" className="grid max-h-36 gap-0.5 overflow-y-auto text-xs">
         {changes.map((c) => (
-          <li key={keyOf(c)}>
+          <li key={c.id}>
             <button
               type="button"
               aria-pressed={c === shown}
               className={cn('flex w-full items-center gap-2 rounded px-1 py-0.5 text-left', c === shown && 'bg-accent')}
-              onClick={() => setPicked(keyOf(c))}
+              onClick={() => setPicked(c.id)}
             >
               <span className={cn('rounded px-1.5 font-medium', CHANGE_CLASS[c.change])}>{c.change === 'kept' ? 'kept (resource-policy)' : c.change}</span>
               <span className="truncate font-mono">
@@ -56,7 +56,7 @@ export function ObjectChanges({ changes }: { changes: HelmObjectChange[] }) {
           </li>
         ))}
       </ul>
-      <YamlDiff key={keyOf(shown)} label={`Diff of ${shown.kind} ${shown.name}`} original={shown.current} modified={shown.new} />
+      <YamlDiff key={shown.id} label={`Diff of ${shown.kind} ${shown.name}`} original={shown.current} modified={shown.new} />
     </div>
   )
 }

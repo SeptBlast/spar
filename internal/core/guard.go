@@ -20,6 +20,8 @@ const (
 	maxDialogValue = 1000
 
 	cancelledMessage = "cancelled by user"
+	// pageReloadedMessage refuses a session asked for by a reloaded page.
+	pageReloadedMessage = "the page was reloaded"
 )
 
 // confirm asks the user, outside the webview, to approve an action. Without a
@@ -51,6 +53,7 @@ var ownInvalidMessages = []string{
 	"resourceVersion is required",
 	"secret values are masked; reveal the secret before editing",
 	"too many open sessions",
+	pageReloadedMessage,
 	forward.TooManyForwards,
 	forward.TooManySaved,
 }

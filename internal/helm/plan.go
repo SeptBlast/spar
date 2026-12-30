@@ -198,7 +198,7 @@ func diffManifests(current, next, namespace string, keeps func(object) bool) man
 	d := manifestDiff{changes: []ObjectChange{}, risks: []string{}}
 	change := func(o object, kind, before, after string) {
 		d.changes = append(d.changes, ObjectChange{
-			APIVersion: o.apiVersion, Kind: o.kind, Namespace: o.namespace, Name: o.name,
+			ID: o.key, APIVersion: o.apiVersion, Kind: o.kind, Namespace: o.namespace, Name: o.name,
 			Change: kind, Current: before, New: after,
 		})
 	}

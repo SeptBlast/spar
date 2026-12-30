@@ -64,7 +64,7 @@ func (c *Core) startSession(page uint64, clusterID, kind string, run func(contex
 	c.pageMu.RLock()
 	defer c.pageMu.RUnlock()
 	if page != c.page {
-		return "", apierr.New(apierr.Invalid, "the page was reloaded")
+		return "", apierr.New(apierr.Invalid, pageReloadedMessage)
 	}
 	return c.sessions.Start(c.ctx, clusterID, kind, run)
 }

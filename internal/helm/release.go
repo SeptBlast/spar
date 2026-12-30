@@ -415,11 +415,15 @@ func Latest(cfg *action.Configuration, name string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
+	return stateOf(r), nil
+}
+
+func stateOf(r *release.Release) State {
 	s := State{Revision: r.Version, Action: r.Labels[actionLabel]}
 	if r.Info != nil {
 		s.Status, s.Deployed = r.Info.Status.String(), r.Info.LastDeployed.UTC().Format(time.RFC3339Nano)
 	}
-	return s, nil
+	return s
 }
 
 // Snapshot is a release before an action, for Abandon.
@@ -492,9 +496,7 @@ func Abandon(cfg *action.Configuration, name string, before Snapshot, own Own, r
 		return err
 	}
 	var r *release.Release
-	latest := 0
 	for _, x := range all {
-		latest = max(latest, x.Version)
 		if x.Info != nil && own.owns(x, before) {
 			r = x
 		}
@@ -510,26 +512,91 @@ func Abandon(cfg *action.Configuration, name string, before Snapshot, own Own, r
 		}
 	case status.IsPending():
 	case status == rcommon.StatusDeployed && refused:
-		// The revision it replaced is still the one to start from, unless a
-		// later one has taken over since.
-		if r.Version != latest {
-			break
+		// Marked first, so that two revisions are never deployed.
+		r.SetStatus(rcommon.StatusFailed, why)
+		if err := cfg.Releases.Update(r); err != nil {
+			return err
 		}
-		for _, n := range before.deployed {
-			old, err := revision(cfg, name, n)
-			if err != nil {
-				continue // pruned
-			}
-			old.SetStatus(rcommon.StatusDeployed, old.Info.Description)
-			if err := cfg.Releases.Update(old); err != nil {
-				return err
-			}
-		}
+		return redeploy(cfg, name, r.Version, before.deployed)
 	default:
 		return nil
 	}
 	r.SetStatus(rcommon.StatusFailed, why)
 	return cfg.Releases.Update(r)
+}
+
+// redeploy makes the revisions that refused revision n replaced deployed
+// again, as they are still the ones to start from, unless a later revision has
+// taken over. Update is unconditional (only Create fails on a taken revision),
+// so the history is read again afterwards: a revision another client added
+// meanwhile takes it back.
+//
+// Two narrow windows remain around a concurrent CLI. Two revisions stay
+// deployed if it reads the history between the SDK's deployed write and this
+// restore, and creates its revision after the second read. An automatic
+// uninstall (see Pin) does not see a revision created between its pinned read
+// and the first "uninstalling" write. Closing either needs a placeholder
+// revision that takes the next number with Create.
+func redeploy(cfg *action.Configuration, name string, n int, deployed []int) error {
+	if latest, err := Latest(cfg, name); err != nil || latest.Revision > n {
+		return err
+	}
+	var restored []*release.Release
+	for _, v := range deployed {
+		old, err := revision(cfg, name, v)
+		if err != nil {
+			continue // pruned
+		}
+		old.SetStatus(rcommon.StatusDeployed, old.Info.Description)
+		if err := cfg.Releases.Update(old); err != nil {
+			return err
+		}
+		restored = append(restored, old)
+	}
+	if latest, err := Latest(cfg, name); err != nil || latest.Revision <= n {
+		return err
+	}
+	for _, old := range restored {
+		old.SetStatus(rcommon.StatusSuperseded, old.Info.Description)
+		if err := cfg.Releases.Update(old); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ErrMoved is a release whose latest revision is no longer the expected one.
+var ErrMoved = errors.New("the release changed")
+
+// Pin makes the next action of cfg act only while the latest revision of its
+// release is want: the history read the SDK acts on fails with
+// ErrMoved otherwise. An uninstall refuses upgrades once it has started, and a
+// rollback cannot create a revision another client has taken.
+func Pin(cfg *action.Configuration, want State) {
+	cfg.Releases.Driver = &pinned{Driver: cfg.Releases.Driver, want: want}
+}
+
+type pinned struct {
+	driver.Driver
+	want    State
+	checked bool
+}
+
+// Query checks the first history read, which is the one an action starts from.
+func (p *pinned) Query(labels map[string]string) ([]ri.Releaser, error) {
+	found, err := p.Driver.Query(labels)
+	if err != nil || p.checked || labels["status"] != "" {
+		return found, err
+	}
+	all, err := releases(found)
+	if err != nil {
+		return nil, err
+	}
+	p.checked = true
+	if len(all) == 0 || stateOf(slices.MaxFunc(all, func(a, b *release.Release) int { return a.Version - b.Version })) != p.want {
+		return nil, ErrMoved
+	}
+	return found, nil
 }
 
 // RollbackTarget is the newest revision before n that was deployed: where a

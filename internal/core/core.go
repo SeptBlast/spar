@@ -380,14 +380,16 @@ func (c *Core) closeReadOnlyShells(id string) {
 	}
 }
 
-// FrontendReady is called by each new page of the UI. The log, shell, debug
-// and node shell sessions of an earlier page (a webview reload) have no tab
-// any more and are closed. Drains run on.
+// FrontendReady is called by each new page of the UI. The log, shell, debug,
+// node shell and Helm sessions of an earlier page (a webview reload) have no
+// tab any more and are closed, and no automatic Helm undo goes on. Drains run
+// on.
 func (c *Core) FrontendReady(_ context.Context) error {
 	c.pageMu.Lock()
 	defer c.pageMu.Unlock()
 	c.page++
-	c.sessions.CloseKinds("logs", ops.KindExec, ops.KindDebug, ops.KindNodeShell)
+	c.sessions.CloseKinds("logs", ops.KindExec, ops.KindDebug, ops.KindNodeShell, helmSession)
+	c.stopRecoveries()
 	return nil
 }
 

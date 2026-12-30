@@ -148,7 +148,7 @@ Actions are in the detail panel's action bar, the row menu (right-click) and ⌘
 
 Spar applies charts as the field manager `helm`, the same as the Helm CLI, so releases move freely between Spar and `helm`. If you change a field of a Helm-managed object outside Helm (Spar's YAML editor or Scale, `kubectl edit`, `kubectl scale`, an autoscaler), a later upgrade that sets the same field fails with a conflict. Spar has no equivalent of the CLI's `--force-conflicts`. Put the value in the chart's values instead, or run that one upgrade with `helm upgrade --force-conflicts`.
 
-Actions run in a dock tab with their progress. **Stop** (or closing the tab), disconnecting or making the cluster read-only stops the action: nothing more is sent, what was already sent is not undone, and an interrupted install or upgrade is recorded as failed. With **Roll back on failure**, Spar then rolls the upgrade back (or uninstalls the failed install) once, also after **Stop**, but not on a read-only or disconnected cluster; the tab says which happened and why. **Stop rollback** ends it.
+Actions run in a dock tab with their progress. **Stop** (or closing the tab), disconnecting or making the cluster read-only stops the action: nothing more is sent, what was already sent is not undone, and an interrupted install or upgrade is recorded as failed. With **Roll back on failure**, Spar then rolls the upgrade back (or uninstalls the failed install) once, also after **Stop**, but not on a read-only or disconnected cluster; the tab says which happened and why. **Stop rollback** ends it. Reloading the window also stops the action and any automatic rollback; the release stays failed, so check its history.
 
 Guards:
 
@@ -199,7 +199,7 @@ A tab keeps at most the log buffer size (100,000 lines by default); older lines 
 
 **Debug** on a pod (detail panel, row menu, ⌘K) adds an ephemeral container and opens a terminal attached to it. Pick the container whose processes to share, the image (default `busybox`, set in Settings) and optionally a command (quotes and backslashes group arguments as in a shell; nothing is expanded). This works for distroless pods with no shell of their own.
 
-A command that ends before the terminal attaches shows its log instead. Reloading the window closes open log, shell, debug and node shell sessions.
+A command that ends before the terminal attaches shows its log instead. Reloading the window closes open log, shell, debug, node shell and Helm sessions.
 
 Ephemeral containers cannot be removed: each one stays in the pod spec until the pod is deleted. Debug is refused on read-only clusters, needs Kubernetes 1.23 or later, and permission for `pods/ephemeralcontainers` and `pods/attach`.
 

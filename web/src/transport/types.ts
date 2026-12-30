@@ -475,6 +475,8 @@ export interface HelmRevision extends HelmRelease {
 
 /** One object that differs between two rendered manifests. */
 export interface HelmObjectChange {
+  /** Unique within one comparison. */
+  id: string
   apiVersion: string
   kind: string
   namespace: string
