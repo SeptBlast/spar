@@ -83,6 +83,11 @@ if [[ "$SIGN" == 1 ]]; then
   notarize "$dist/Spar-notarize.zip"
   rm "$dist/Spar-notarize.zip"
   xcrun stapler staple "$app"
+else
+  # The license files added above break Wails' ad-hoc seal; re-seal so the
+  # unsigned app still verifies and launches.
+  codesign --force --deep --sign - "$app"
+  codesign --verify --deep --strict "$app"
 fi
 
 echo "==> Creating $(basename "$dmg")"
