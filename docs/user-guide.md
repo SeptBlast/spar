@@ -133,7 +133,7 @@ Actions are in the detail panel's action bar, the row menu (right-click) and ⌘
 
 ## Port forwarding
 
-**Port forward…** is on Pods and Services: in the detail panel, the row menu and ⌘K, and **Forward…** beside each TCP port of a Pod's containers. Pick a declared port or type any port number or name, and a local port (leave it blank to get a free one). Tick **Save this forward** to keep it.
+**Port forward…** is on Pods and Services: in the detail panel, the row menu and ⌘K, and **Forward…** beside each TCP port of a Pod's containers and of a Service (not on ExternalName Services, which have no pods). Pick a declared port or type any port number or name, and a local port (leave it blank to get a free one). Tick **Save this forward** to keep it.
 
 - Spar listens on `127.0.0.1` only, so nothing else on your network can reach the forward. A local port that is already in use is refused.
 - A Service forward goes to one ready pod behind the Service, on the port the Service's `targetPort` points to (named ports included).

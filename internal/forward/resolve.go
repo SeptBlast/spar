@@ -84,6 +84,9 @@ func resolveService(ctx context.Context, kube kubernetes.Interface, t Target, pr
 	if err != nil {
 		return Backend{}, err
 	}
+	if svc.Spec.Type == corev1.ServiceTypeExternalName {
+		return Backend{}, apierr.New(apierr.Invalid, "service %s is an ExternalName service and has no pods to forward to", t.Name)
+	}
 	sp, err := servicePort(svc, t.Port)
 	if err != nil {
 		return Backend{}, err

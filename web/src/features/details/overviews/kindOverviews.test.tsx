@@ -2,10 +2,14 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { renderWithSpar } from '@/test/spar'
+import { useActionRequest } from '@/features/actions/actionStore'
+import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
+import { clusterInfo, renderWithSpar } from '@/test/spar'
 import type { MemoryHandlers } from '@/transport/memory'
 import type { ObjectRef, Query, Row } from '@/transport/types'
+import { TCP_ONLY_TOOLTIP } from './ContainerSection'
 import { overviewFor } from './registry'
+import { EXTERNAL_NAME_TOOLTIP } from './ResourceOverviews'
 
 const ref = (group: string, resource: string, name: string, namespace = 'ml'): ObjectRef => ({
   cluster: 'c1',
@@ -44,7 +48,7 @@ async function show(objRef: ObjectRef, object: Record<string, unknown>, pods: Ro
     Unsubscribe: async () => {},
     ...handlers,
   })
-  return { onSelect, subs, t: r.t }
+  return { onSelect, subs, t: r.t, unmount: r.unmount }
 }
 
 describe('workload overviews', () => {
@@ -152,6 +156,45 @@ describe('network overviews', () => {
     expect(within(ports).getByText('80/TCP')).toBeInTheDocument()
     expect(within(ports).getByText('8080')).toBeInTheDocument()
     expect(within(ports).getByText('(node port 31080)')).toBeInTheDocument()
+  })
+
+  it('a Service port asks to forward that port, by name or else by number', async () => {
+    await show(ref('', 'services', 'web'), {
+      kind: 'Service',
+      metadata: { name: 'web' },
+      spec: { selector: { app: 'web' }, ports: [{ name: 'http', port: 80, targetPort: 8080 }, { port: 9090 }] },
+    })
+    expect(screen.getAllByRole('button', { name: /^Forward…/ })).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Forward… http: 80/TCP' }))
+    expect(useActionRequest.getState().request).toMatchObject({ action: 'forward', targets: [{ name: 'web', gvr: { resource: 'services' } }], port: 'http' })
+    await userEvent.click(screen.getByRole('button', { name: 'Forward… 9090/TCP' }))
+    expect(useActionRequest.getState().request).toMatchObject({ action: 'forward', port: '9090' })
+  })
+
+  it('a Service cannot forward UDP ports, ExternalName services or on a read-only cluster', async () => {
+    const udp = { name: 'dns', port: 53, protocol: 'UDP' }
+    const { unmount } = await show(ref('', 'services', 'dns'), { kind: 'Service', metadata: { name: 'dns' }, spec: { selector: { app: 'dns' }, ports: [udp] } })
+    let b = screen.getByRole('button', { name: 'Forward… dns: 53/UDP' })
+    expect(b).toBeDisabled()
+    expect(b.parentElement).toHaveAttribute('title', TCP_ONLY_TOOLTIP)
+    unmount()
+
+    const ext = await show(ref('', 'services', 'ext'), {
+      kind: 'Service',
+      metadata: { name: 'ext' },
+      spec: { type: 'ExternalName', externalName: 'db.example.com', ports: [{ port: 5432 }] },
+    })
+    b = screen.getByRole('button', { name: 'Forward… 5432/TCP' })
+    expect(b).toBeDisabled()
+    expect(b.parentElement).toHaveAttribute('title', EXTERNAL_NAME_TOOLTIP)
+    ext.unmount()
+
+    await show(ref('', 'services', 'web'), { kind: 'Service', metadata: { name: 'web' }, spec: { selector: { app: 'web' }, ports: [{ port: 80 }] } }, [], {
+      ListClusters: async () => [clusterInfo('c1', { tags: { production: false, readOnly: true } })],
+    })
+    b = await screen.findByRole('button', { name: 'Forward… 80/TCP' })
+    await vi.waitFor(() => expect(b).toBeDisabled())
+    expect(b.parentElement).toHaveAttribute('title', READ_ONLY_TOOLTIP)
   })
 
   it('an Ingress lists host + path → backend with service links and TLS', async () => {

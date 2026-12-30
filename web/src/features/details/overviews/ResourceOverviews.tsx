@@ -1,7 +1,10 @@
-import { ArrowRight, Globe, KeyRound, Lock, Server, ShieldCheck } from 'lucide-react'
+import { ArrowRight, ArrowRightLeft, Globe, KeyRound, Lock, Server, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { parse as parseYaml } from 'yaml'
 import { useTransport } from '@/app/spar'
+import { Button } from '@/components/ui/button'
+import { useActionRequest } from '@/features/actions/actionStore'
+import { READ_ONLY_TOOLTIP, useClusterGuards } from '@/features/actions/useClusterGuards'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { formatAge, useNow } from '@/lib/age'
 import { isAccelerator } from '@/lib/accelerators'
@@ -11,6 +14,7 @@ import { resourceVersionOf } from '../useObjectSubscription'
 import { Overview } from '../Overview'
 import { list, record, str, strings, type Obj } from '../fields'
 import { Collapsible } from './Collapsible'
+import { TCP_ONLY_TOOLTIP } from './ContainerSection'
 import { Badge, Section, SelectedPods, Stat, Summary, type Tone } from './kit'
 import { selectorString } from './kitFormat'
 import { count, toleration } from './podFormat'
@@ -20,6 +24,8 @@ import type { OverviewProps } from './registry'
 const SERVICES = { group: '', version: 'v1', resource: 'services' }
 const PVCS = { group: '', version: 'v1', resource: 'persistentvolumeclaims' }
 const PVS = { group: '', version: 'v1', resource: 'persistentvolumes' }
+
+export const EXTERNAL_NAME_TOOLTIP = 'An ExternalName service has no pods to forward to'
 
 function Link({ label, onClick }: { label: string; onClick(): void }) {
   return (
@@ -48,6 +54,7 @@ function Chips({ values }: { values: string[] }) {
  */
 export function ServiceOverview(props: OverviewProps) {
   const { objRef, object, onSelect } = props
+  const { readOnly } = useClusterGuards(objRef.cluster)
   if (!object) return <Overview {...props} />
   const spec = record(object.spec)
   const type = str(spec.type) || 'ClusterIP'
@@ -88,6 +95,9 @@ export function ServiceOverview(props: OverviewProps) {
           <ul className="grid gap-1" aria-label="Ports">
             {ports.map((p, i) => {
               const proto = str(p.protocol) || 'TCP'
+              const text = `${str(p.name) ? `${str(p.name)}: ` : ''}${str(p.port)}/${proto}`
+              const refusal =
+                type === 'ExternalName' ? EXTERNAL_NAME_TOOLTIP : proto !== 'TCP' ? TCP_ONLY_TOOLTIP : readOnly ? READ_ONLY_TOOLTIP : undefined
               return (
                 <li key={i} className="flex flex-wrap items-center gap-1.5 font-mono">
                   {str(p.name) && <span className="text-muted-foreground">{str(p.name)}:</span>}
@@ -98,6 +108,18 @@ export function ServiceOverview(props: OverviewProps) {
                   <span title="Target port on the pods">{str(p.targetPort ?? p.port)}</span>
                   {p.nodePort !== undefined && <span className="text-muted-foreground">(node port {str(p.nodePort)})</span>}
                   {str(p.appProtocol) && <span className="text-muted-foreground">{str(p.appProtocol)}</span>}
+                  <span className="inline-flex font-sans" title={refusal}>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!!refusal}
+                      aria-label={`Forward… ${text}`}
+                      onClick={() => useActionRequest.getState().open('forward', [objRef], str(p.name) || str(p.port))}
+                    >
+                      <ArrowRightLeft aria-hidden />
+                      Forward…
+                    </Button>
+                  </span>
                 </li>
               )
             })}

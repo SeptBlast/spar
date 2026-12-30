@@ -88,6 +88,17 @@ func TestResolveServiceWithoutReadyPods(t *testing.T) {
 	assert.Contains(t, err.Error(), "no ready pod")
 }
 
+func TestResolveExternalNameService(t *testing.T) {
+	svc := webService()
+	svc.Spec.Type = corev1.ServiceTypeExternalName
+	svc.Spec.ExternalName = "db.example.com"
+	kube := fake.NewClientset(svc)
+	_, err := Resolve(context.Background(), kube, Target{Namespace: "ns", Kind: KindService, Name: "web", Port: "80"}, Backend{})
+	require.Error(t, err)
+	assert.Equal(t, apierr.Invalid, apierr.As(err).Code)
+	assert.Contains(t, err.Error(), "ExternalName")
+}
+
 func readyPod(name string, ready corev1.ConditionStatus) *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", Labels: map[string]string{"app": "web"}},
