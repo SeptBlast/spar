@@ -274,6 +274,9 @@ type helmOp struct {
 	undoFrom *helmRecover
 	// page is the UI page that asked for the action.
 	page uint64
+	// recorded is the revision that holds the action's release after a failed
+	// attempt was recorded; 0 when nothing was.
+	recorded int
 }
 
 // errHelmStopped is the failure of an action whose SDK call reports success
@@ -296,7 +299,9 @@ func (o *helmOp) attempt(cfg *action.Configuration, gate *helm.Gate, own helm.Ow
 	if err != nil && !errors.Is(err, helm.ErrMoved) {
 		// The reason is stored in the release, which values must not reach.
 		why := "Spar: the action failed or was stopped before it finished"
-		if aerr := helm.Abandon(cfg, o.release, before, own, gate.Refused(), why); aerr != nil {
+		recorded, aerr := helm.Abandon(cfg, o.release, before, own, gate.Refused(), why)
+		o.recorded = recorded
+		if aerr != nil {
 			slog.Error("core: recording a failed helm action", "cluster", o.cluster, "release", o.release, "err", aerr)
 		}
 	}
@@ -332,6 +337,8 @@ type helmResult struct {
 	detail string
 	// message is the last progress line but one.
 	message string
+	// revision is the one in detail.
+	revision int
 }
 
 // helmRun performs an action with a configuration that stops with ctx.
@@ -381,8 +388,12 @@ func (o *helmOp) start(conn *cluster.Conn, run helmRun) (string, error) {
 				return err
 			})
 		}
-		if res.detail == "" {
+		switch {
+		case res.detail == "":
 			res.detail = o.detail
+		case err != nil && o.recorded > 0:
+			// A refused release may have been moved to another revision.
+			res.detail = strings.Replace(res.detail, " revision="+strconv.Itoa(res.revision), " revision="+strconv.Itoa(o.recorded), 1)
 		}
 		if err == nil {
 			o.record("completed "+res.detail, nil)
@@ -505,12 +516,17 @@ func (o *helmOp) undo(session string, conn *cluster.Conn, line func(string, ...a
 		return skip("no connection to the cluster", "disconnected")
 	}
 	latest, err := helm.Latest(cfg, o.release)
+	// A refused upgrade leaves a placeholder after its revision.
+	created := before + 1
+	if latest.Placeholder {
+		created++
+	}
 	switch {
 	case err != nil:
 		return skip("the release could not be read", "unreadable")
 	case latest.Revision == before:
 		return skip("the action did not create a revision", "nothing-started")
-	case latest.Revision != before+1 || latest.Action != o.own.Action:
+	case latest.Revision != created || latest.Action != o.own.Action:
 		return skip("the latest revision is not the one this action created", "not-ours")
 	case latest.Status != common.StatusFailed.String():
 		return skip(fmt.Sprintf("revision %d is %s", latest.Revision, latest.Status), latest.Status)
@@ -535,16 +551,33 @@ func (o *helmOp) undo(session string, conn *cluster.Conn, line func(string, ...a
 		line("uninstalling the failed release")
 	}
 	u.record("start "+u.detail, nil)
-	err = u.attempt(cfg, gate, own, func() error {
-		// Another client may have taken the release over since it was checked,
-		// the start entry's write included.
-		helm.Pin(cfg, latest)
-		if before == 0 {
-			return helm.Uninstall(ctx, cfg, o.release, false, true)
+	pin := latest
+	var unhold helm.Unhold
+	if before == 0 {
+		// An uninstall creates no revision: an upgrade of another client
+		// could slip in before its first write.
+		pin, unhold, err = helm.Reserve(cfg, o.release, latest)
+	}
+	ran := false
+	if err == nil {
+		err = u.attempt(cfg, gate, own, func() error {
+			ran = true
+			// Another client may have taken the release over since it was
+			// checked, the start entry's write included.
+			helm.Pin(cfg, pin)
+			if before == 0 {
+				return helm.Uninstall(ctx, cfg, o.release, false, true)
+			}
+			_, err := helm.Rollback(ctx, cfg, o.release, target, true, own.Description)
+			return err
+		})
+	}
+	if unhold != nil {
+		// Whatever happened, the placeholder must not stay pending.
+		if uerr := unhold(!ran); uerr != nil {
+			slog.Error("core: releasing a helm placeholder", "cluster", o.cluster, "release", o.release, "err", uerr)
 		}
-		_, err := helm.Rollback(ctx, cfg, o.release, target, true, own.Description)
-		return err
-	})
+	}
 	switch {
 	case errors.Is(err, helm.ErrMoved):
 		u.record("failed "+u.detail, apierr.New(apierr.Conflict, "the release changed"))
@@ -580,8 +613,9 @@ func chartDetail(chart, version string, revision int) string {
 
 func released(r HelmRelease) helmResult {
 	return helmResult{
-		detail:  chartDetail(r.Chart, r.ChartVersion, r.Revision),
-		message: fmt.Sprintf("revision %d is %s", r.Revision, r.Status),
+		detail:   chartDetail(r.Chart, r.ChartVersion, r.Revision),
+		revision: r.Revision,
+		message:  fmt.Sprintf("revision %d is %s", r.Revision, r.Status),
 	}
 }
 

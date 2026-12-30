@@ -102,7 +102,8 @@ func TestAbandonMarksOnlyItsOwnRevision(t *testing.T) {
 	store(2, rcommon.StatusSuperseded, ours)
 	store(3, rcommon.StatusDeployed, ours) // a CLI upgrade of ours
 
-	require.NoError(t, Abandon(cfg, "app", before, Own{Action: "abc"}, true, "stopped"))
+	_, err = Abandon(cfg, "app", before, Own{Action: "abc"}, true, "stopped")
+	require.NoError(t, err)
 	history, err := History(cfg, "app")
 	require.NoError(t, err)
 	assert.Equal(t, "deployed", history[0].Status)

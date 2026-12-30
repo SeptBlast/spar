@@ -16,6 +16,7 @@ import { ClusterOverview } from '@/features/overview/ClusterOverview'
 import { Filters } from '@/features/resources/Filters'
 import { ResourceTable } from '@/features/resources/ResourceTable'
 import { usePodMetrics } from '@/features/resources/usePodMetrics'
+import { usePodWarnings } from '@/features/warnings/useWarnings'
 import { usePaneCluster, usePaneSubscription } from '@/features/resources/useSubscription'
 import { formatAbsolute } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -329,12 +330,13 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
  * the cluster's types (Controlled By links) and, for Pods, metrics-server
  * usage polled while it is shown.
  */
-function PaneTable(props: Omit<ComponentProps<typeof ResourceTable>, 'types' | 'metrics'>) {
+function PaneTable(props: Omit<ComponentProps<typeof ResourceTable>, 'types' | 'metrics' | 'warnings'>) {
   const cluster = usePaneCluster(props.paneId)
   const usable = useClusterUsable(cluster)
   const discovery = useDiscovery(cluster, usable)
   const metrics = usePodMetrics(props.paneId)
-  return <ResourceTable {...props} types={discovery?.types} metrics={metrics} />
+  const warnings = usePodWarnings(props.paneId)
+  return <ResourceTable {...props} types={discovery?.types} metrics={metrics} warnings={warnings} />
 }
 
 /** Back (⌘[) and forward (⌘]) through the pane's link history. */

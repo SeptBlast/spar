@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -48,6 +49,9 @@ type Row struct {
 	// NotReadySince is when a running or pending Pod's Ready condition turned
 	// False (RFC 3339); the UI warns once it is more than five minutes old.
 	NotReadySince string `json:"notReadySince,omitempty"`
+	// MirrorUID is a static pod's config hash, which the kubelet's events
+	// carry instead of the mirror pod's UID.
+	MirrorUID string `json:"mirrorUid,omitempty"`
 }
 
 // BuildRow converts obj into a Row for the given cluster. obj may be a
@@ -94,6 +98,7 @@ func BuildRow(cluster string, obj runtime.Object, cols []resources.ColumnDef) Ro
 			row.Containers = resources.PodContainers(u)
 			row.Warning = resources.PodWarning(u)
 			row.NotReadySince = resources.PodNotReadySince(u)
+			row.MirrorUID = u.GetAnnotations()[corev1.MirrorPodAnnotationKey]
 		}
 	}
 	return row

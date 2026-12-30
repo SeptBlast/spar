@@ -38,6 +38,7 @@ var nonMutatingAPI = []string{
 	// Helm reads and previews, and the local chart repositories.
 	"HelmReleases", "HelmRelease", "HelmHistory", "HelmDiffRevisions", "HelmUpgradePreview", "HelmInstallPreview",
 	"HelmRepos", "HelmAddRepo", "HelmRemoveRepo", "HelmUpdateRepos", "HelmSearchCharts", "HelmChartInfo",
+	"ValidateYAML", "Warnings",
 }
 
 // Spec §11.1 criterion 6: a read-only cluster refuses every mutation, nothing

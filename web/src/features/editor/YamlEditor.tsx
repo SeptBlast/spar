@@ -4,12 +4,14 @@ import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { GuardedButton } from '@/features/actions/GuardedButton'
 import { isSecretRef } from '@/features/details/useObjectSubscription'
-import { Editor } from '@/lib/monaco'
+import { Editor, monaco } from '@/lib/monaco'
 import { isCancelled, toSparError } from '@/transport/transport'
 import type { KubeObject, ObjectRef } from '@/transport/types'
 import { ConflictDialog } from './ConflictDialog'
 import { setLeaveGuard } from './leaveGuard'
+import { SchemaProblems } from './SchemaProblems'
 import { useEditorTheme } from './theme'
+import { useYamlValidation } from './useYamlValidation'
 
 interface YamlEditorProps {
   objRef: ObjectRef
@@ -180,6 +182,27 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
     if (await fetchYaml(true)) setRevealed(true)
   }
 
+  // Markers in the editor and a list below it, for edits only: opening the
+  // tab or a reload from the server asks nothing. Save stays available.
+  const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null)
+  const validation = useYamlValidation(objRef.cluster, dirty && !masking ? text : null)
+  useEffect(() => {
+    const model = editor?.getModel()
+    if (!model) return
+    monaco.editor.setModelMarkers(
+      model,
+      'spar-schema',
+      (validation?.markers ?? []).map((m) => ({
+        startLineNumber: m.line,
+        startColumn: m.column,
+        endLineNumber: m.line,
+        endColumn: m.endColumn,
+        severity: m.severity === 'error' ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
+        message: m.message,
+      })),
+    )
+  }, [editor, validation])
+
   const editorReadOnly = readOnly || deleted || saving || (secret && !revealed)
 
   return (
@@ -251,6 +274,7 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
             value={text}
             language="yaml"
             theme={theme}
+            onMount={setEditor}
             onChange={(v) => {
               textRef.current = v ?? ''
               setText(v ?? '')
@@ -268,6 +292,17 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
           !error && <p className="p-3 text-xs text-muted-foreground">Loading YAML…</p>
         )}
       </div>
+
+      {validation && !masking && (
+        <SchemaProblems
+          validation={validation}
+          onShow={(m) => {
+            editor?.revealLineInCenter(m.line)
+            editor?.setPosition({ lineNumber: m.line, column: m.column })
+            editor?.focus()
+          }}
+        />
+      )}
 
       {conflict !== null && !masking && (
         <ConflictDialog

@@ -699,3 +699,17 @@ func writePrivateFile(path, content string) (err error) {
 	}
 	return os.Rename(f.Name(), path)
 }
+
+// ValidateYAML binds core.API.ValidateYAML.
+func (a *App) ValidateYAML(cluster, yaml string) (core.YAMLValidation, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.YAMLValidation, error) {
+		return api.ValidateYAML(ctx, cluster, yaml)
+	})
+}
+
+// Warnings binds core.API.Warnings.
+func (a *App) Warnings(cluster string, namespaces []string) (core.WarningSummary, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.WarningSummary, error) {
+		return api.Warnings(ctx, cluster, namespaces)
+	})
+}

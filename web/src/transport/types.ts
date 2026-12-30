@@ -170,6 +170,8 @@ export interface Row {
   warning?: string
   /** Pod rows only: when Ready turned False (RFC 3339); the UI warns after 5m. */
   notReadySince?: string
+  /** Static pods only: the config hash their kubelet events carry as the UID. */
+  mirrorUid?: string
 }
 
 /** stream.Query */
@@ -577,6 +579,43 @@ export interface HelmChartRef {
   version: string
 }
 
+/** One problem of a manifest; line and column start at 1, endColumn is exclusive. */
+export interface SchemaMarker {
+  line: number
+  column: number
+  endColumn: number
+  severity: 'error' | 'warning'
+  message: string
+}
+
+/** Without a schema `available` is false and `reason` says why. */
+export interface YAMLValidation {
+  available: boolean
+  reason: string
+  markers: SchemaMarker[]
+}
+
+/** The recent Warning events about one object. */
+export interface ObjectWarning {
+  apiVersion: string
+  kind: string
+  namespace: string
+  name: string
+  uid: string
+  reason: string
+  message: string
+  count: number
+  /** RFC 3339 timestamp. */
+  lastSeen: string
+}
+
+export interface WarningSummary {
+  total: number
+  objects: ObjectWarning[]
+  /** Some events are still loading: a later call has them. */
+  syncing?: boolean
+}
+
 export interface HelmChartInfo {
   name: string
   version: string
@@ -684,6 +723,10 @@ export interface ApiMethods {
   HelmSearchCharts(query: string): Promise<HelmChartVersion[] | null>
   /** Downloads the chart. */
   HelmChartInfo(ref: HelmChartRef): Promise<HelmChartInfo>
+  /** Checks YAML against the cluster's OpenAPI schema; changes nothing. */
+  ValidateYAML(cluster: string, yaml: string): Promise<YAMLValidation>
+  /** Warning events of the last hour by involved object; [] namespaces: all. */
+  Warnings(cluster: string, namespaces: string[]): Promise<WarningSummary>
 }
 
 export type ApiMethodName = keyof ApiMethods
@@ -758,6 +801,8 @@ export const API_METHODS = [
   'HelmUpdateRepos',
   'HelmSearchCharts',
   'HelmChartInfo',
+  'ValidateYAML',
+  'Warnings',
 ] as const satisfies readonly ApiMethodName[]
 
 // Compile-time check that API_METHODS lists every ApiMethods key.

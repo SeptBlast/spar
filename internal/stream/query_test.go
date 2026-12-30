@@ -203,3 +203,14 @@ func TestControlledByOwner(t *testing.T) {
 	orphan := podObj(map[string]any{}, map[string]any{}, nil)
 	require.Nil(t, BuildRow("c", orphan, nil).Owner)
 }
+
+// A static pod's row carries the UID its kubelet events use.
+func TestBuildRowMirrorPod(t *testing.T) {
+	pod := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]any{"name": "etcd", "uid": "u", "annotations": map[string]any{"kubernetes.io/config.mirror": "hash"}},
+	}}
+	if got := BuildRow("c", pod, nil).MirrorUID; got != "hash" {
+		t.Errorf("MirrorUID = %q, want %q", got, "hash")
+	}
+}
