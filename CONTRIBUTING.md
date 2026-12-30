@@ -24,6 +24,7 @@ Integration and end-to-end tests (`make test-envtest`, `make test-e2e`, Playwrig
 ## Pull requests
 
 - **Title:** `type(scope): subject`, e.g. `fix(ui): keep column widths after refresh`. Types: feat, fix, security, perf, refactor, test, docs, ci, build, release, chore. PRs are squash-merged and the title becomes the commit subject.
+- **Sign-off (DCO):** every commit needs a `Signed-off-by:` line with the author's name and email, certifying the [Developer Certificate of Origin](https://developercertificate.org). Commit with `git commit -s`; fix existing commits with `git rebase --signoff origin/main` and force-push. The `dco` check enforces it (bot commits are exempt). Run it locally with `scripts/ci/dco.sh origin/main HEAD`.
 - Keep a PR to one change. Add a `CHANGELOG.md` entry for anything a user would notice.
 - New dependencies must use a licence on the allow-list in `scripts/third-party-notices.sh`; the Licences check enforces it.
 - You own your contribution: do not add `Co-Authored-By`, "Generated with" or similar attribution trailers. Using AI tools is fine; you are responsible for the result.

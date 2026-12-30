@@ -3,13 +3,13 @@ name: CI
 # The single pipeline for pull requests, main, the weekly scan and releases,
 # run in stages:
 #
-#   1. checks     title, go, web, govulncheck, npm-audit, licences, codeql
+#   1. checks     title, dco, go, web, govulncheck, npm-audit, licences, codeql
 #   2. integrate  e2e, build, sonar           (after go and web)
 #   3. release    release, cask               (tag vX.Y.Z, or a manual dry run)
 #
 # Which jobs run:
-#   pull request       stages 1-2 (title only on pull requests)
-#   push to main       stages 1-2 without title
+#   pull request       stages 1-2 (title and dco only on pull requests)
+#   push to main       stages 1-2 without title and dco
 #   tag vX.Y.Z         go, web, e2e, govulncheck, npm-audit, licences, then release
 #                      and cask; a failing check stops the release
 #   weekly schedule    govulncheck, npm-audit, codeql (new advisories appear
@@ -88,6 +88,20 @@ jobs:
           requireScope: false
           subjectPattern: ^[a-z].+$
           subjectPatternError: 'Start the subject with a lowercase letter, for example "feat(ui): add GPU column".'
+
+  dco:
+    # Developer Certificate of Origin: every commit in the pull request carries
+    # a Signed-off-by trailer for its author (git commit -s). Bots are skipped.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check sign-offs
+        run: scripts/ci/dco.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
 
   go:
     if: github.event_name != 'schedule'
