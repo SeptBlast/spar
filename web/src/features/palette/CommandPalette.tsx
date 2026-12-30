@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/command'
 import { useActionRequest } from '@/features/actions/actionStore'
 import { useClusterGuards, useNodeShellEnabled } from '@/features/actions/useClusterGuards'
+import { useCloudDialog } from '@/features/cloud/cloudStore'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { isPods, workloadSource } from '@/features/shells/kinds'
 import { servesGitOps } from '@/features/gitops/kinds'
@@ -105,6 +106,7 @@ export function CommandPalette({
           cluster && types && hasTrivyReports(types)
             ? () => update(paneId, { cluster, view: 'security-vulnerabilities' })
             : undefined,
+        cloudAccounts: () => useCloudDialog.getState().setOpen(true),
         helmRelease: release
           ? {
               name: release.name,

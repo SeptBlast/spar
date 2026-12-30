@@ -13,6 +13,8 @@ vi.mock('@/lib/monaco', () => import('@/test/monacoMock'))
 const SETTINGS: Settings = {
   kubeconfigSources: [],
   defaultSources: [],
+  cloudKubeconfigs: false,
+  cloudKubeconfigDir: '/home/u/.spar/kubeconfigs',
   clusters: { old: { production: true, readOnly: false } },
   hotbar: [],
   informerGraceSeconds: 60,

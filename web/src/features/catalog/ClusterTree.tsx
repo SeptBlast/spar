@@ -1,6 +1,7 @@
 import { ChevronRight, Cloud, LoaderCircle, Pin, PinOff, RefreshCw, RotateCw, Search, Unplug } from 'lucide-react'
 import { useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
+import { useCloudDialog } from '@/features/cloud/cloudStore'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { STATE_LABEL } from '@/features/clusters/health'
 import { gpuTooltip, syncSummaryCache, useSummaryCache } from '@/features/overview/summaryCache'
@@ -76,7 +77,7 @@ const isNestedKey = (key: string) => !key.startsWith('s:') && !key.startsWith('c
 /**
  * ClusterTree is the cluster catalog (spec §6.3): a hotbar of pinned
  * clusters, a search box, "Local kubeconfigs" grouped by kubeconfig source
- * and a disabled "Cloud accounts" group (Phase 2). Clicking a row connects,
+ * and a "Cloud accounts" group that opens cluster discovery. Clicking a row connects,
  * makes the cluster live and focuses it; expanding it makes it live and
  * shows its navigation tree; collapsing does not disconnect.
  *
@@ -328,15 +329,13 @@ export function ClusterTree({ store, renderNav, onRefreshNav, onOpenSettings, cl
             </p>
           )}
         </section>
-        <section role="group" aria-label="Cloud accounts (Phase 2)" className="pb-2">
-          <GroupHeading>
-            Cloud accounts <span className="font-normal normal-case opacity-80">(Phase 2)</span>
-          </GroupHeading>
-          <span title="Cloud account discovery arrives in Phase 2" className="block px-2">
+        <section role="group" aria-label="Cloud accounts" className="pb-2">
+          <GroupHeading>Cloud accounts</GroupHeading>
+          <span title="Discover EKS, GKE and AKS clusters with your own aws, gcloud or az" className="block px-2">
             <button
               type="button"
-              disabled
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground disabled:cursor-not-allowed"
+              onClick={() => useCloudDialog.getState().setOpen(true)}
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Cloud aria-hidden className="size-3.5" />
               Connect cloud account…

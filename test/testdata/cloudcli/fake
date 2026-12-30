@@ -1,0 +1,21 @@
+#!/bin/sh
+# Stands in for aws, gcloud and az (symlinked under those names) in tests. It
+# records its argument vector and answers from files in $SPAR_FAKE_CLOUD named
+# after the command line; see internal/cloud/cloudtest.
+cli=$(basename "$0")
+{ printf '%s\0' "$cli" "$@"; printf '\001'; } >>"$SPAR_FAKE_CLOUD/calls"
+reply="$SPAR_FAKE_CLOUD/$(printf '%s' "$cli $*" | tr -c 'A-Za-z0-9.=-' '_')"
+if [ -f "$reply.sleep" ]; then
+	# A grandchild, as behind gcloud's and az's wrapper scripts.
+	sleep "$(cat "$reply.sleep")" &
+	echo $! >"$SPAR_FAKE_CLOUD/childpid"
+	wait
+fi
+if [ ! -f "$reply.out" ] && [ ! -f "$reply.err" ]; then
+	echo "fake $cli: unexpected command: $*" >&2
+	exit 2
+fi
+[ -f "$reply.err" ] && cat "$reply.err" >&2
+[ -f "$reply.out" ] && cat "$reply.out"
+[ -f "$reply.exit" ] && exit "$(cat "$reply.exit")"
+exit 0

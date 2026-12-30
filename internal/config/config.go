@@ -43,9 +43,13 @@ func (t ClusterTags) Unbound() ClusterTags {
 // Config is the on-disk user configuration.
 type Config struct {
 	// Version is the schema version; Save always writes the current one.
-	Version     int                    `json:"version"`
-	Kubeconfigs []string               `json:"kubeconfigs"`
-	Clusters    map[string]ClusterTags `json:"clusters"`
+	Version     int      `json:"version"`
+	Kubeconfigs []string `json:"kubeconfigs"`
+	// CloudKubeconfigs adds Spar's own folder of cloud-discovered contexts
+	// to the sources, whatever Kubeconfigs says (including the defaults an
+	// empty list stands for).
+	CloudKubeconfigs bool                   `json:"cloudKubeconfigs,omitempty"`
+	Clusters         map[string]ClusterTags `json:"clusters"`
 	// Hotbar is the pinned cluster IDs in display order. Entries for
 	// clusters that no longer exist are kept and hidden by the UI.
 	Hotbar []string `json:"hotbar,omitempty"`

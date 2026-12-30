@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { WorkloadActionHost } from '@/features/actions/WorkloadActionHost'
 import { ClusterTree } from '@/features/catalog/ClusterTree'
+import { CloudDialog } from '@/features/cloud/CloudDialog'
+import { useCloudDialog } from '@/features/cloud/cloudStore'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
 import { DebugPanel } from '@/features/debug/DebugPanel'
 import { CrashBanner } from '@/features/diagnostics/CrashBanner'
@@ -104,6 +106,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   useUpdateChecks()
   const refreshNav = useRefreshNav()
   const helmDialog = useHelm((s) => !!s.request)
+  const cloudOpen = useCloudDialog((s) => s.open)
 
   return (
     <div
@@ -209,6 +212,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
       />
       {settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} initialFile={settingsFile} />}
       <WorkloadActionHost />
+      {cloudOpen && <CloudDialog onClose={() => useCloudDialog.getState().setOpen(false)} />}
       {helmDialog && (
         <Suspense fallback={null}>
           <HelmActionHost />

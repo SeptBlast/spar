@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useCloudDialog } from '@/features/cloud/cloudStore'
 import { createClusterStore } from '@/features/clusters/clusterStore'
 import { createMemoryTransport, type MemoryHandlers } from '@/transport/memory'
 import type { ClusterInfo } from '@/transport/types'
@@ -188,12 +189,15 @@ describe('ClusterTree', () => {
     expect(screen.queryByTestId('cluster-gke_p_z_main')).toBeNull()
   })
 
-  it('shows the cloud accounts group disabled until Phase 2', async () => {
-    await setup([info('a', 'ready')])
+  it('opens cloud discovery from the Cloud accounts group, calling nothing', async () => {
+    const user = userEvent.setup()
+    const { t } = await setup([info('a', 'ready')])
+    const before = t.calls.length
     const cloud = screen.getByRole('group', { name: /Cloud accounts/ })
-    const btn = within(cloud).getByRole('button', { name: /Connect cloud account/ })
-    expect(btn).toBeDisabled()
-    expect(cloud.querySelector('[title="Cloud account discovery arrives in Phase 2"]')).not.toBeNull()
+    await user.click(within(cloud).getByRole('button', { name: /Connect cloud account/ }))
+    expect(useCloudDialog.getState().open).toBe(true)
+    expect(t.calls).toHaveLength(before)
+    useCloudDialog.getState().setOpen(false)
   })
 
   it('an EKS ARN shows as its cluster name with region and account, full name on hover', async () => {

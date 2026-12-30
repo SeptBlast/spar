@@ -14,6 +14,8 @@ vi.mock('@/lib/monaco', () => import('@/test/monacoMock'))
 const SETTINGS: Settings = {
   kubeconfigSources: [],
   defaultSources: ['/home/u/.kube/config'],
+  cloudKubeconfigs: false,
+  cloudKubeconfigDir: '/home/u/.spar/kubeconfigs',
   clusters: {},
   hotbar: ['c1'],
   informerGraceSeconds: 60,
@@ -60,6 +62,24 @@ describe('SettingsDialog', () => {
       hotbar: ['c1'],
     })
     expect(useAppSettings.getState().metricsPollSeconds).toBe(15)
+  })
+
+  it('switches the cloud folder separately from the source list', async () => {
+    const saved: Settings[] = []
+    await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
+      GetSettings: async () => ({ ...SETTINGS, cloudKubeconfigs: true }),
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    await userEvent.click(within(dialog).getByRole('tab', { name: 'Kubeconfig sources' }))
+    const cloud = within(dialog).getByRole('checkbox', { name: /cloud accounts.*\.spar\/kubeconfigs/ })
+    expect(cloud).toBeChecked()
+    await userEvent.click(cloud)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toMatchObject({ cloudKubeconfigs: false, kubeconfigSources: [] })
   })
 
   it('shows a save error inline and keeps the edits', async () => {

@@ -11,6 +11,7 @@ export type ErrorCode =
   | 'invalid'
   | 'auth_expired'
   | 'internal'
+  | 'unavailable'
 
 export const ERROR_CODES: readonly ErrorCode[] = [
   'unreachable',
@@ -20,6 +21,7 @@ export const ERROR_CODES: readonly ErrorCode[] = [
   'invalid',
   'auth_expired',
   'internal',
+  'unavailable',
 ]
 
 /** apierr.Error */
@@ -409,6 +411,10 @@ export interface Settings {
   kubeconfigSources: string[]
   /** Read-only: the sources an empty list uses. */
   defaultSources: string[]
+  /** Include cloudKubeconfigDir, the clusters added from cloud accounts. */
+  cloudKubeconfigs: boolean
+  /** Read-only. */
+  cloudKubeconfigDir: string
   clusters: Record<string, ClusterTags>
   hotbar: string[]
   informerGraceSeconds: number
@@ -764,6 +770,73 @@ export interface HelmChartInfo {
   versions: string[] | null
 }
 
+export type CloudProvider = 'eks' | 'gke' | 'aks'
+
+/** core.CloudScope: an AWS profile, GCP project or Azure subscription. */
+export interface CloudScope {
+  value: string
+  label: string
+  default: boolean
+}
+
+export interface CloudScopeList {
+  items: CloudScope[]
+  warnings: string[]
+}
+
+/** Empty scope and region mean the CLI's defaults; region is EKS only. */
+export interface CloudDiscoverRequest {
+  id: string
+  provider: CloudProvider
+  scope: string
+  region: string
+}
+
+export interface CloudCluster {
+  key: string
+  /** The cluster's identity in its cloud; one add takes it once. */
+  id: string
+  provider: CloudProvider
+  name: string
+  scope: string
+  location: string
+  resourceGroup?: string
+  context: string
+  server: string
+  state: 'new' | 'added' | 'changed'
+  /** What adding would change in the existing entry. */
+  changes?: string[]
+  /** The changes include the credential command or profile. */
+  credentialChange?: boolean
+  /** Why it cannot be added; absent means it can. */
+  unsupported?: string
+}
+
+/** A context added earlier that the search no longer found. */
+export interface CloudStale {
+  path: string
+  context: string
+}
+
+export interface CloudDiscovery {
+  provider: CloudProvider
+  scope: string
+  region: string
+  clusters: CloudCluster[]
+  stale: CloudStale[]
+  warnings: string[]
+}
+
+export interface CloudAddRequest {
+  id: string
+  keys: string[]
+}
+
+export interface CloudAddResult {
+  added: { key: string; context: string; path: string; updated: boolean }[]
+  failed: { key: string; error: string }[]
+}
+
 /**
  * core.API as bound by the Wails adapter: one method per API method, same
  * name and arguments without ctx. Every method returns a Promise.
@@ -882,6 +955,13 @@ export interface ApiMethods {
   /** Trivy Operator reports; namespace '' lists all namespaces. */
   SecurityReports(cluster: string, namespace: string): Promise<SecurityReports>
   SecurityReport(ref: ObjectRef): Promise<TrivyReportDetail>
+  // Cloud account discovery runs the user's aws, gcloud or az: call these only
+  // on a button press. id names the run for CloudCancel.
+  CloudScopes(id: string, provider: CloudProvider): Promise<CloudScopeList>
+  CloudDiscover(req: CloudDiscoverRequest): Promise<CloudDiscovery>
+  /** Writes discovered clusters (by key) to Spar's kubeconfigs; never connects. */
+  CloudAdd(req: CloudAddRequest): Promise<CloudAddResult>
+  CloudCancel(id: string): Promise<void>
 }
 
 export type ApiMethodName = keyof ApiMethods
@@ -968,6 +1048,10 @@ export const API_METHODS = [
   'SecurityFix',
   'SecurityReports',
   'SecurityReport',
+  'CloudScopes',
+  'CloudDiscover',
+  'CloudAdd',
+  'CloudCancel',
 ] as const satisfies readonly ApiMethodName[]
 
 // Compile-time check that API_METHODS lists every ApiMethods key.

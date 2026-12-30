@@ -1,6 +1,9 @@
 package cluster
 
 import (
+	"bytes"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -179,7 +182,7 @@ func (m *Manager) writeValidated(path string, content []byte, written func()) er
 	if err := m.writeBackup(target, prev); err != nil {
 		return apierr.New(apierr.Internal, "back up %s: %v", path, err)
 	}
-	if err := writeFileAtomic(target, content); err != nil {
+	if err := WriteFileAtomic(target, content); err != nil {
 		return apierr.New(apierr.Internal, "write %s: %v", path, err)
 	}
 	if written != nil {
@@ -210,13 +213,90 @@ func (m *Manager) writeBackup(target string, prev []byte) error {
 	if n := len(stamps); n > 0 && !now.After(stamps[n-1]) {
 		now = stamps[n-1].Add(time.Second)
 	}
-	if err := writeFileAtomic(filepath.Join(dir, prefix+now.Format(backupLayout)), prev); err != nil {
+	if err := WriteFileAtomic(filepath.Join(dir, prefix+now.Format(backupLayout)), prev); err != nil {
 		return err
 	}
 	stamps = append(stamps, now)
 	for _, t := range stamps[:max(0, len(stamps)-backupsKept)] {
 		if err := os.Remove(filepath.Join(dir, prefix+t.Format(backupLayout))); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// ReadManaged reads a kubeconfig Spar itself owns, which may not exist: an
+// empty config and nil content then. One that does not parse is a conflict.
+func ReadManaged(path string) (*clientcmdapi.Config, []byte, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // a fixed file under Spar's home
+	if errors.Is(err, os.ErrNotExist) {
+		return clientcmdapi.NewConfig(), nil, nil
+	}
+	if err != nil {
+		return nil, nil, apierr.New(apierr.Internal, "read %s: %v", path, err)
+	}
+	cfg, err := clientcmd.Load(b)
+	if err != nil {
+		return nil, nil, apierr.New(apierr.Conflict, "%s is not a valid kubeconfig; fix or remove it first", path)
+	}
+	return cfg, b, nil
+}
+
+// EditManaged changes kubeconfigs Spar itself owns, which may not exist yet
+// or be under a source. seen maps each path to the content ReadManaged gave
+// the caller, on which the user agreed to the change: a file that is no
+// longer that is a conflict. The edit lock is held across reading, edit and
+// writing, so no rename or delete can fall in between; each changed file is
+// backed up, then replaced atomically with mode 0600 in a 0700 directory, and
+// the contexts are reloaded. When edit fails nothing is written.
+func (m *Manager) EditManaged(seen map[string][]byte, edit func(map[string]*clientcmdapi.Config) error) error {
+	m.editMu.Lock()
+	defer m.editMu.Unlock()
+	paths := slices.Sorted(maps.Keys(seen))
+	cfgs := map[string]*clientcmdapi.Config{}
+	raw, before := map[string][]byte{}, map[string][]byte{}
+	for _, path := range paths {
+		cfg, b, err := ReadManaged(path)
+		if err != nil {
+			return err
+		}
+		if (b == nil) != (seen[path] == nil) || !bytes.Equal(b, seen[path]) {
+			return apierr.New(apierr.Conflict, "%s changed in the meantime; nothing was written, try again", path)
+		}
+		cfgs[path] = cfg
+		if b != nil {
+			raw[path] = b
+			if before[path], err = clientcmd.Write(*cfg); err != nil {
+				return apierr.New(apierr.Internal, "encode kubeconfig: %v", err)
+			}
+		}
+	}
+	if err := edit(cfgs); err != nil {
+		return err
+	}
+	defer m.Reload()
+	for _, path := range paths {
+		out, err := clientcmd.Write(*cfgs[path])
+		if err != nil {
+			return apierr.New(apierr.Internal, "encode kubeconfig: %v", err)
+		}
+		if raw[path] != nil && bytes.Equal(out, before[path]) {
+			continue
+		}
+		dir := filepath.Dir(path)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return apierr.New(apierr.Internal, "create %s: %v", dir, err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a directory needs the execute bit; 0700 is owner-only
+			return apierr.New(apierr.Internal, "restrict %s: %v", dir, err)
+		}
+		if raw[path] != nil {
+			if err := m.writeBackup(path, raw[path]); err != nil {
+				return apierr.New(apierr.Internal, "back up %s: %v", path, err)
+			}
+		}
+		if err := WriteFileAtomic(path, out); err != nil {
+			return apierr.New(apierr.Internal, "write %s: %v", path, err)
 		}
 	}
 	return nil
@@ -395,9 +475,9 @@ func (m *Manager) SetContextNamespace(path, name, namespace string) error {
 	}, nil)
 }
 
-// writeFileAtomic writes data to a temp file in path's directory with mode
+// WriteFileAtomic writes data to a temp file in path's directory with mode
 // 0600, syncs it and renames it over path.
-func writeFileAtomic(path string, data []byte) error {
+func WriteFileAtomic(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
