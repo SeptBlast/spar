@@ -21,6 +21,8 @@ Webview (React UI)  <-- Wails bindings -->  Go backend  <-- TLS -->  Kubernetes 
 
 **Kubernetes RBAC is the authority.** Spar cannot do more than your credentials allow.
 
+**Volume usage and `nodes/proxy`.** Live volume usage is read from each kubelet through the API server's node proxy. `nodes/proxy` is a powerful permission: it reaches the whole kubelet API, and in many clusters lets its holder run commands in pods on that node. Spar uses it only to `GET` `/api/v1/nodes/<node>/proxy/stats/summary`, from the Storage section, the claim table and claim details, and nothing from the reply but claim names and their byte and inode counts is kept. You do not need to grant it for Spar to work: without it, usage is left out with a notice.
+
 **Out of scope:** an attacker who already controls your macOS account. They can read your kubeconfigs and Spar's files directly.
 
 ## What the backend enforces

@@ -276,12 +276,12 @@ func (c *Core) ClusterSummary(ctx context.Context, clusterID string) (ClusterSum
 	for i := range nodes.Items {
 		perNode[nodes.Items[i].Name] = newUsage()
 	}
-	if err := c.eachPod(ctx, clusterID, conn, func(p *corev1.Pod) {
+	if err := c.eachPod(ctx, clusterID, conn, "", func(p *corev1.Pod) {
 		if u, ok := perNode[p.Spec.NodeName]; ok && !terminal(p) {
 			u.addPod(p)
 		}
 	}); err != nil {
-		return ClusterSummary{}, err
+		return ClusterSummary{}, c.apiError(clusterID, conn, err)
 	}
 
 	capTotal, allocTotal, all := corev1.ResourceList{}, corev1.ResourceList{}, newUsage()
@@ -354,38 +354,51 @@ func (c *Core) ClusterSummary(ctx context.Context, clusterID string) (ClusterSum
 	return sum, nil
 }
 
-// eachPod calls fn with every pod of the cluster: from the synced
-// cluster-wide pod informer if one is running (it is never started here),
-// else from a paged list.
-func (c *Core) eachPod(ctx context.Context, clusterID string, conn *cluster.Conn, fn func(*corev1.Pod)) error {
-	if items, ok := c.cache.PeekList(cache.Key{Cluster: clusterID, GVR: podsGVR}); ok {
+// eachPod calls fn with every pod of namespace ("": the cluster); see
+// eachListed.
+func (c *Core) eachPod(ctx context.Context, clusterID string, conn *cluster.Conn, namespace string, fn func(*corev1.Pod)) error {
+	return eachListed(ctx, c, clusterID, podsGVR, namespace,
+		func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
+			return conn.Kube.CoreV1().Pods(namespace).List(ctx, opts)
+		}, fn)
+}
+
+// eachListed calls fn with every object of gvr in namespace ("": the
+// cluster): from a synced informer that holds them if one is running (it is
+// never started here), else from a paged list. A list error is returned as it
+// is.
+func eachListed[T any, P interface {
+	*T
+	runtime.Object
+}](ctx context.Context, c *Core, clusterID string, gvr resources.GVR, namespace string, list pager.ListPageFunc, fn func(P)) error {
+	items, cached := c.cache.PeekList(cache.Key{Cluster: clusterID, GVR: gvr, Namespace: namespace})
+	only := ""
+	if !cached && namespace != "" {
+		items, cached = c.cache.PeekList(cache.Key{Cluster: clusterID, GVR: gvr})
+		only = namespace
+	}
+	if cached {
 		for _, o := range items {
 			u, ok := o.(*unstructured.Unstructured)
-			if !ok {
+			if !ok || only != "" && u.GetNamespace() != only {
 				continue
 			}
-			var p corev1.Pod
-			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &p); err != nil {
-				return apierr.New(apierr.Internal, "convert pod: %v", err)
+			v := P(new(T))
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, v); err != nil {
+				return apierr.New(apierr.Internal, "convert %s: %v", gvr.Resource, err)
 			}
-			fn(&p)
+			fn(v)
 		}
 		return nil
 	}
-	pg := pager.New(func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
-		return conn.Kube.CoreV1().Pods("").List(ctx, opts)
-	})
+	pg := pager.New(list)
 	pg.PageSize = podPageSize
-	err := pg.EachListItem(ctx, metav1.ListOptions{}, func(o runtime.Object) error {
-		if p, ok := o.(*corev1.Pod); ok {
-			fn(p)
+	return pg.EachListItem(ctx, metav1.ListOptions{}, func(o runtime.Object) error {
+		if v, ok := o.(P); ok {
+			fn(v)
 		}
 		return nil
 	})
-	if err != nil {
-		return c.apiError(clusterID, conn, err)
-	}
-	return nil
 }
 
 // acceleratorRequested sums pod requests for the node's accelerator resource

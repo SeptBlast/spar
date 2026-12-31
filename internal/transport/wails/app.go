@@ -742,6 +742,13 @@ func (a *App) ValidateYAML(cluster, yaml string) (core.YAMLValidation, error) {
 	})
 }
 
+// StorageSummary binds core.API.StorageSummary.
+func (a *App) StorageSummary(cluster string, namespaces []string) (core.StorageSummary, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.StorageSummary, error) {
+		return api.StorageSummary(ctx, cluster, namespaces)
+	})
+}
+
 // Warnings binds core.API.Warnings.
 func (a *App) Warnings(cluster string, namespaces []string) (core.WarningSummary, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.WarningSummary, error) {

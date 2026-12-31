@@ -6,6 +6,7 @@ import { useActionRequest } from '@/features/actions/actionStore'
 import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
 import { clusterInfo, renderWithSpar } from '@/test/spar'
 import type { MemoryHandlers } from '@/transport/memory'
+import { SparError } from '@/transport/transport'
 import type { ObjectRef, Query, Row } from '@/transport/types'
 import { TCP_ONLY_TOOLTIP } from './ContainerSection'
 import { overviewFor } from './registry'
@@ -219,6 +220,45 @@ describe('network overviews', () => {
 })
 
 describe('config, storage and cluster overviews', () => {
+  const claimRef = () => ref('', 'persistentvolumeclaims', 'data')
+  const showClaim = (StorageSummary: NonNullable<MemoryHandlers['StorageSummary']>) =>
+    show(claimRef(), { kind: 'PersistentVolumeClaim', metadata: { name: 'data' }, status: { phase: 'Bound' } }, [], {
+      StorageSummary,
+    })
+
+  it('a claim shows its usage bar, free space and inodes', async () => {
+    const G = 2 ** 30
+    const { t } = await showClaim(async () => ({
+      classes: [],
+      volumes: { 'ml/data': { usedBytes: 19 * G, capacityBytes: 20 * G, availableBytes: G, inodesUsed: 50, inodes: 1000 } },
+    }))
+    expect(await screen.findByText('19Gi used of 20Gi (1Gi free)')).toBeInTheDocument()
+    const bar = screen.getByRole('progressbar', { name: 'Volume used' })
+    expect(bar).toHaveAttribute('aria-valuenow', '95')
+    expect(bar).toHaveAttribute('data-level', 'high')
+    expect(screen.getByText('Inodes: 50 of 1000 used')).toBeInTheDocument()
+    expect(t.calls).toContainEqual(['StorageSummary', 'c1', ['ml']])
+  })
+
+  it('a raw block claim says it reports no usage, and none is read', async () => {
+    const { t } = await show(
+      claimRef(),
+      { kind: 'PersistentVolumeClaim', metadata: { name: 'data' }, spec: { volumeMode: 'Block' }, status: { phase: 'Bound' } },
+    )
+    expect(screen.getByText('Raw block volumes do not report usage.')).toBeInTheDocument()
+    expect(t.calls.filter((c) => c[0] === 'StorageSummary')).toEqual([])
+  })
+
+  it.each([
+    ['not mounted', async () => ({ classes: [], volumes: {} }), 'Not reported: usage is known only while a running pod mounts the claim.'],
+    ['refused', async () => ({ classes: [], volumes: {}, usageError: 'needs nodes/proxy' }), 'needs nodes/proxy'],
+    ['failed', async () => Promise.reject(new SparError('forbidden', 'no access')), 'Could not load usage: no access'],
+  ])('a claim whose usage is %s says why', async (_, handler, text) => {
+    await showClaim(handler)
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar', { name: 'Volume used' })).toBeNull()
+  })
+
   it('a ConfigMap shows its values', async () => {
     await show(ref('', 'configmaps', 'cfg'), { kind: 'ConfigMap', metadata: { name: 'cfg' }, data: { LOG_LEVEL: 'debug' } })
     expect(screen.getByText('LOG_LEVEL')).toBeInTheDocument()

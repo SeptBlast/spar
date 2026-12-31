@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 84 methods"]
+    api["core.API<br/>internal/core, 85 methods"]
     wa --> api
     ws -.-> api
 
@@ -170,7 +170,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set, helm); PLANNED (metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 84 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 85 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -258,6 +258,7 @@ flowchart TB
 | 82 | `CloudDiscover` | `(CloudDiscoverRequest) → CloudDiscovery` | no (runs the CLI) | EKS, GKE or AKS clusters of one scope; writes nothing; audited | C7 |
 | 83 | `CloudAdd` | `(CloudAddRequest) → CloudAddResult` | no (runs `az` for AKS) | Asks in a native dialog, then writes discovered clusters to `~/.spar/kubeconfigs` and switches on `cloudKubeconfigs`; audited | C7 |
 | 84 | `CloudCancel` | `(id) → error` | no | Kills the command of a running call | C7 |
+| 85 | `StorageSummary` | `(cluster, namespaces) → StorageSummary` | only if connected | Claims per StorageClass with requested and bound capacity, pool free capacity from `CSIStorageCapacity`, and mounted claims' usage from kubelet `stats/summary` through `nodes/proxy` (at most 8 ready nodes at once, 5 s and 16 MiB each; a refusal or a failing node is reported, not an error; an unauthorized reply stops usage reads until reconnect); read-only allowed | port |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 

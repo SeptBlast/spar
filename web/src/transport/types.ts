@@ -399,6 +399,50 @@ export interface GPUInventoryRow {
   cordoned: number
 }
 
+/** core.VolumeUsage: one mounted claim's filesystem (bytes; inodes are counts). */
+export interface VolumeUsage {
+  usedBytes: number
+  capacityBytes: number
+  availableBytes: number
+  inodesUsed?: number
+  inodes?: number
+}
+
+/** core.StorageClassUsage: the claims of one StorageClass. */
+export interface StorageClassUsage {
+  /** Empty for claims without a class. */
+  name: string
+  provisioner: string
+  default?: boolean
+  reclaimPolicy?: string
+  allowExpansion?: boolean
+  claims: number
+  bound: number
+  pending: number
+  lost: number
+  requestedBytes: number
+  /** Capacity of the bound claims. */
+  capacityBytes: number
+  /** Usage and filesystem size of the usedClaims claims that reported it. */
+  usedBytes: number
+  usedCapacityBytes: number
+  usedClaims: number
+  /** Free capacity the CSI driver publishes, when poolReported. */
+  poolBytes?: number
+  poolReported?: boolean
+}
+
+/** core.StorageSummary */
+export interface StorageSummary {
+  classes: StorageClassUsage[]
+  /** Mounted claims' usage, keyed "namespace/name". */
+  volumes: Record<string, VolumeUsage>
+  /** Why usage is missing or partial. */
+  usageError?: string
+  /** What else could not be read. */
+  notices?: string[]
+}
+
 /** core.ClusterSummary */
 export interface ClusterSummary {
   totals: ResourceLine[] | null
@@ -882,6 +926,7 @@ export interface ApiMethods {
   /** Effective pod requests and limits (scheduler rule + overhead). */
   PodResources(ref: ObjectRef): Promise<ResourceSummary>
   ClusterSummary(clusterID: string): Promise<ClusterSummary>
+  StorageSummary(clusterID: string, namespaces: string[]): Promise<StorageSummary>
   /** Keyed "namespace/name"; not_found when metrics-server is not installed. */
   PodMetrics(clusterID: string, namespaces: string[]): Promise<Record<string, Usage> | null>
   Debug(): Promise<DebugInfo>
@@ -1000,6 +1045,7 @@ export const API_METHODS = [
   'NodeResources',
   'PodResources',
   'ClusterSummary',
+  'StorageSummary',
   'PodMetrics',
   'Debug',
   'GetSettings',

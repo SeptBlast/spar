@@ -6,10 +6,14 @@ import { Button } from '@/components/ui/button'
 import { useActionRequest } from '@/features/actions/actionStore'
 import { READ_ONLY_TOOLTIP, useClusterGuards } from '@/features/actions/useClusterGuards'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
+import { useStorageSummary } from '@/features/storage/useStorageSummary'
+import { usedFraction, volumeLevel } from '@/features/storage/volumeUsage'
 import { formatAge, useNow } from '@/lib/age'
 import { isAccelerator } from '@/lib/accelerators'
+import { formatBytes } from '@/lib/quantity'
 import { toSparError } from '@/transport/transport'
 import type { ObjectRef } from '@/transport/types'
+import { UsageBar } from '../ResourcesCard'
 import { resourceVersionOf } from '../useObjectSubscription'
 import { Overview } from '../Overview'
 import { list, record, str, strings, type Obj } from '../fields'
@@ -447,7 +451,36 @@ export function SecretOverview(props: OverviewProps) {
 
 const PHASE_TONE: Record<string, Tone> = { Bound: 'ok', Available: 'ok', Pending: 'warn', Released: 'warn', Lost: 'error', Failed: 'error' }
 
-/** PVCOverview: phase, requested versus actual capacity, class, modes and the bound volume. */
+/** How full the mounted claim's filesystem is, or why that is unknown. */
+function ClaimUsage({ objRef }: { objRef: ObjectRef }) {
+  const { data, error } = useStorageSummary(objRef.cluster, [objRef.namespace])
+  const usage = data?.volumes[`${objRef.namespace}/${objRef.name}`]
+  if (!usage) {
+    const why = data
+      ? data.usageError || 'Not reported: usage is known only while a running pod mounts the claim.'
+      : error
+        ? `Could not load usage: ${error.message}`
+        : 'Loading usage…'
+    return <p className="text-muted-foreground">{why}</p>
+  }
+  return (
+    <div className="grid gap-1">
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="tabular-nums">
+          {formatBytes(usage.usedBytes)} used of {formatBytes(usage.capacityBytes)} ({formatBytes(usage.availableBytes)} free)
+        </span>
+        <UsageBar fraction={usedFraction(usage)} label="Volume" what="used" levelOf={volumeLevel} />
+      </span>
+      {!!usage.inodes && (
+        <span className="text-muted-foreground tabular-nums">
+          Inodes: {usage.inodesUsed ?? 0} of {usage.inodes} used
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** PVCOverview: phase, requested versus actual capacity, usage, class, modes and the bound volume. */
 export function PVCOverview(props: OverviewProps) {
   const { objRef, object, onSelect } = props
   if (!object) return <Overview {...props} />
@@ -466,6 +499,13 @@ export function PVCOverview(props: OverviewProps) {
         </Summary>
       }
     >
+      <Section title="Usage">
+        {str(spec.volumeMode) === 'Block' ? (
+          <p className="text-muted-foreground">Raw block volumes do not report usage.</p>
+        ) : (
+          <ClaimUsage objRef={objRef} />
+        )}
+      </Section>
       <Section title="Claim Properties">
         <PropertiesTable>
           <Prop label="Requested">{requested}</Prop>

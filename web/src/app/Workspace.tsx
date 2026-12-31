@@ -17,6 +17,7 @@ import { ClusterOverview } from '@/features/overview/ClusterOverview'
 import { Filters } from '@/features/resources/Filters'
 import { ResourceTable } from '@/features/resources/ResourceTable'
 import { usePodMetrics } from '@/features/resources/usePodMetrics'
+import { useTableVolumes } from '@/features/storage/useStorageSummary'
 import { usePodWarnings } from '@/features/warnings/useWarnings'
 import { usePaneCluster, usePaneSubscription } from '@/features/resources/useSubscription'
 import { formatAbsolute } from '@/lib/time'
@@ -340,16 +341,17 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
 
 /**
  * PaneTable is the pane's live table plus what only a mounted table needs:
- * the cluster's types (Controlled By links) and, for Pods, metrics-server
- * usage polled while it is shown.
+ * the cluster's types (Controlled By links) and, polled while it is shown,
+ * metrics-server usage for Pods and volume usage for claims.
  */
-function PaneTable(props: Omit<ComponentProps<typeof ResourceTable>, 'types' | 'metrics' | 'warnings'>) {
+function PaneTable(props: Omit<ComponentProps<typeof ResourceTable>, 'types' | 'metrics' | 'warnings' | 'volumes'>) {
   const cluster = usePaneCluster(props.paneId)
   const usable = useClusterUsable(cluster)
   const discovery = useDiscovery(cluster, usable)
   const metrics = usePodMetrics(props.paneId)
   const warnings = usePodWarnings(props.paneId)
-  return <ResourceTable {...props} types={discovery?.types} metrics={metrics} warnings={warnings} />
+  const volumes = useTableVolumes(props.paneId)
+  return <ResourceTable {...props} types={discovery?.types} metrics={metrics} warnings={warnings} volumes={volumes} />
 }
 
 /** Back (⌘[) and forward (⌘]) through the pane's link history. */

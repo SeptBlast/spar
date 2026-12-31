@@ -35,7 +35,7 @@ import { filterByGpu } from '@/features/gpu/gpuFilter'
 import { GpuFilterChips } from '@/features/gpu/GpuFilterChips'
 import { Splitter } from '@/features/layout/Splitter'
 import { formatAge, useNow } from '@/lib/age'
-import { parseQuantity } from '@/lib/quantity'
+import { formatBytes, parseQuantity } from '@/lib/quantity'
 import { shortName } from '@/features/clusters/health'
 import { cn } from '@/lib/utils'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, columnWidthKey, usePane, usePanes } from '@/state/panes'
@@ -49,12 +49,14 @@ import {
   type RowState,
   type Sort,
 } from '@/state/rows'
-import type { GVR, ObjectRef, ObjectWarning, ResourceType, Row } from '@/transport/types'
+import type { GVR, ObjectRef, ObjectWarning, ResourceType, Row, VolumeUsage } from '@/transport/types'
 import { ContainerDots, containerSeverity } from './cells/ContainerDots'
 import { LinkCell } from './cells/LinkCell'
 import { rowWarning, WarningCell } from './cells/WarningCell'
 import { kindTarget, openNamespace, openObject } from './links'
 import { sameObject } from '@/features/warnings/useWarnings'
+import type { TableVolumes } from '@/features/storage/useStorageSummary'
+import { usedFraction, volumeLevel } from '@/features/storage/volumeUsage'
 import { isPodsGVR, metricsKey, type PodMetrics } from './usePodMetrics'
 
 const features = tableFeatures({ rowSortingFeature, columnVisibilityFeature, rowSelectionFeature })
@@ -66,6 +68,8 @@ const WARNING_COLUMN = '__warning'
 const CPU_COLUMN = 'CPU'
 const MEMORY_COLUMN = 'Memory'
 const CONTAINERS_COLUMN = 'Containers'
+/** PVC table: live usage of mounted claims, after their Capacity. */
+const USED_COLUMN = 'Used'
 const ROW_HEIGHT = 28
 
 /**
@@ -120,6 +124,27 @@ const STATUS_STRIPE: Record<string, string> = {
   pending: 'shadow-[inset_3px_0_0_var(--color-status-pending)]',
 }
 
+const USAGE_TEXT = { ok: undefined, warn: 'text-usage-warn', high: 'text-usage-high' } as const
+
+/** A claim's used bytes and share of its volume, amber past 80%, red past 90%. */
+function UsedCell({ usage }: { usage: VolumeUsage | undefined }) {
+  if (!usage)
+    return (
+      <span className="text-muted-foreground" title="Not mounted, or usage not reported">
+        —
+      </span>
+    )
+  const fraction = usedFraction(usage)
+  return (
+    <span
+      className={cn('tabular-nums', USAGE_TEXT[volumeLevel(fraction)])}
+      title={`${formatBytes(usage.usedBytes)} of ${formatBytes(usage.capacityBytes)} used, ${formatBytes(usage.availableBytes)} free`}
+    >
+      {formatBytes(usage.usedBytes)} ({Math.round(Math.max(0, fraction) * 100)}%)
+    </span>
+  )
+}
+
 function AgeCell({ createdAt }: { createdAt: string }) {
   const now = useNow()
   return <>{formatAge(new Date(createdAt), new Date(now))}</>
@@ -152,6 +177,8 @@ interface ResourceTableProps {
   metrics?: PodMetrics
   /** Recent Warning events per pod, keyed like the usage (Pods table only). */
   warnings?: Record<string, ObjectWarning>
+  /** Mounted claims' usage (PersistentVolumeClaim table only). */
+  volumes?: TableVolumes
 }
 
 /**
@@ -170,6 +197,7 @@ export function ResourceTable({
   types,
   metrics,
   warnings,
+  volumes,
 }: ResourceTableProps) {
   const pane = usePane(paneId)
   const update = usePanes((s) => s.update)
@@ -178,6 +206,8 @@ export function ResourceTable({
   const setColumnWidth = usePanes((s) => s.setColumnWidth)
   const pods = isPodsGVR(gvr)
   const nodes = isNodesGVR(gvr)
+  const claims = !!gvr && gvr.group === '' && gvr.resource === 'persistentvolumeclaims'
+  const volumeUsage = volumes?.usage
   const merged = (pane?.compareClusters?.length ?? 0) > 1
   const gpuFilter = nodes ? pane?.gpuFilter : undefined
   const usage = metrics?.usage ?? null
@@ -231,21 +261,23 @@ export function ResourceTable({
       },
       // Worst state first when descending, then by count.
       [CONTAINERS_COLUMN]: (r) => containerSeverity(r.containers) * 10_000 + (r.containers?.length ?? 0),
+      // Fullest first when descending; claims without usage sort last.
+      [USED_COLUMN]: (r) => usedFraction(volumeUsage?.[usageKey(r)]),
     }),
-    [usage, warnings],
+    [usage, warnings, volumeUsage],
   )
 
   const data = useMemo(() => {
     const sort = toSort(sorting)
     // state.order is already sorted by DEFAULT_SORT.
-    const keys = sort === DEFAULT_SORT ? state.order : sortKeys(state, sort, pods ? extraSort : undefined)
+    const keys = sort === DEFAULT_SORT ? state.order : sortKeys(state, sort, pods || claims ? extraSort : undefined)
     const rows: Row[] = []
     for (const k of keys) {
       const r = state.byKey.get(k)
       if (r) rows.push(r)
     }
     return filterByGpu(rows, gpuFilter)
-  }, [state, sorting, pods, extraSort, gpuFilter])
+  }, [state, sorting, pods, claims, extraSort, gpuFilter])
   // Every node row, unfiltered, for the chip counts.
   const allRows = useMemo(() => (nodes ? [...state.byKey.values()] : []), [nodes, state.byKey])
 
@@ -329,6 +361,15 @@ export function ResourceTable({
           ...(cell ? { cell } : {}),
         }) as ColumnDef<typeof features, Row, unknown>,
       )
+      if (claims && c.name === 'Capacity') {
+        defs.push(
+          helper.accessor((r: Row) => String(volumeUsage?.[usageKey(r)]?.usedBytes ?? ''), {
+            id: USED_COLUMN,
+            header: USED_COLUMN,
+            cell: ({ row }) => <UsedCell usage={volumeUsage?.[usageKey(row.original)]} />,
+          }) as ColumnDef<typeof features, Row, unknown>,
+        )
+      }
     })
     // Merged compare: which cluster each row comes from, right after Name.
     if (merged && cols.length > 0) {
@@ -384,7 +425,7 @@ export function ResourceTable({
         .map((x) => x.d)
     }
     return defs
-  }, [state.columns, pods, nodes, paneId, types, usage, warnings, merged])
+  }, [state.columns, pods, nodes, claims, paneId, types, usage, warnings, volumeUsage, merged])
 
   const table = useTable({
     features,
@@ -491,6 +532,12 @@ export function ResourceTable({
               : metrics.error.code === 'forbidden'
                 ? 'No permission to read pod metrics'
                 : `CPU and Memory unavailable: ${metrics.error.message}`}
+          </span>
+        )}
+        {claims && volumes?.problem && (
+          <span data-testid="volumes-notice" className="truncate text-status-warn" title={volumes.problem.message}>
+            {merged && `${shortName(volumes.problem.cluster)}: `}
+            {volumes.problem.message}
           </span>
         )}
         {onDeleteSelected && selectedCount > 0 && (
