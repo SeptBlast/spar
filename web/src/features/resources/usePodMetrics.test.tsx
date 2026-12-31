@@ -82,7 +82,7 @@ describe('useTableMetrics', () => {
       },
     })
     act(() => usePanes.getState().update('pane-1', { cluster: 'c1', gvr: PODS, namespaces: ['shop'] }))
-    await vi.waitFor(() => expect(cellOf('a', 'CPU')).toBe('1500m'))
+    await vi.waitFor(() => expect(cellOf('a', 'CPU')).toBe('1.5'))
     expect(cellOf('b', 'Memory')).toBe('2Gi')
     expect(n).toBe(1)
 

@@ -35,7 +35,7 @@ import { filterByGpu } from '@/features/gpu/gpuFilter'
 import { GpuFilterChips } from '@/features/gpu/GpuFilterChips'
 import { Splitter } from '@/features/layout/Splitter'
 import { formatAge, useNow } from '@/lib/age'
-import { formatBytes, parseQuantity } from '@/lib/quantity'
+import { formatBytes, formatQuantity, parseQuantity } from '@/lib/quantity'
 import { shortName } from '@/features/clusters/health'
 import { cn } from '@/lib/utils'
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, columnWidthKey, usePane, usePanes } from '@/state/panes'
@@ -395,6 +395,11 @@ export function ResourceTable({
               helper.accessor((r: Row) => usage?.[usageKey(r)]?.[field] ?? '', {
                 id,
                 header: id,
+                // The same units as the Resources cards; sorting parses the raw quantity.
+                cell: ({ row }) => {
+                  const q = usage?.[usageKey(row.original)]?.[field]
+                  return q ? formatQuantity(field, q) : ''
+                },
               }) as ColumnDef<typeof features, Row, unknown>,
           )
         : []

@@ -18,8 +18,9 @@ const LEVEL_BG = { ok: 'bg-usage-ok', warn: 'bg-usage-warn', high: 'bg-usage-hig
 
 /**
  * UsageBar draws a fraction, by default requested/allocatable: green under
- * 70%, amber 70–90%, red above. `what` completes the accessible name and
- * `levelOf` changes the thresholds.
+ * 70%, amber 70–90%, red above. The bar stops at full; the label shows the
+ * real share (usage can exceed a request). `what` completes the accessible
+ * name and `levelOf` changes the thresholds.
  */
 export function UsageBar({
   fraction,
@@ -32,8 +33,10 @@ export function UsageBar({
   what?: string
   levelOf?: (fraction: number) => UsageLevel
 }) {
-  const f = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0))
+  const real = Math.max(0, Number.isFinite(fraction) ? fraction : 0)
+  const f = Math.min(1, real)
   const pct = Math.round(f * 100)
+  const text = `${Math.round(real * 100)}%`
   const level = levelOf(f)
   return (
     <div className="flex items-center gap-1.5">
@@ -43,12 +46,13 @@ export function UsageBar({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
+        aria-valuetext={text}
         data-level={level}
         className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted"
       >
         <div className={cn('h-full rounded-full', LEVEL_BG[level])} style={{ width: `${pct}%` }} />
       </div>
-      <span className={cn('w-8 text-right tabular-nums', LEVEL_TEXT[level])}>{pct}%</span>
+      <span className={cn('min-w-8 text-right tabular-nums', LEVEL_TEXT[level])}>{text}</span>
     </div>
   )
 }

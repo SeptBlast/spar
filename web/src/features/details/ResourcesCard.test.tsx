@@ -143,4 +143,12 @@ describe('ResourcesCard', () => {
     expect(screen.getByText('500m')).toBeInTheDocument()
     expect(screen.queryByRole('progressbar')).toBeNull()
   })
+
+  it('labels usage above its bound with the real share and a full bar', () => {
+    render(<ResourcesCard summary={{ lines: [{ ...line('cpu', '', '', '600m', '', 0), usage: '672m' }] }} mode="pod" />)
+    expect(screen.getByText('112%')).toBeInTheDocument()
+    expect(used()).toHaveAttribute('aria-valuetext', '112%')
+    expect(used()).toHaveAttribute('aria-valuenow', '100')
+    expect(used().firstElementChild).toHaveStyle({ width: '100%' })
+  })
 })

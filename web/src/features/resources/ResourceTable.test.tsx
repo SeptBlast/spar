@@ -286,9 +286,9 @@ describe('ResourceTable node usage', () => {
       NodeMetrics: async () => ({ n1: { cpu: '1500m', memory: '3Gi' } }),
     })
     showNodes()
-    expect(await screen.findByText('1500m')).toBeInTheDocument()
-    expect(cellsOf('n1')).toEqual(expect.arrayContaining(['1500m', '3Gi']))
-    expect(cellsOf('n2')).not.toContain('1500m')
+    expect(await screen.findByText('1.5')).toBeInTheDocument()
+    expect(cellsOf('n1')).toEqual(expect.arrayContaining(['1.5', '3Gi']))
+    expect(cellsOf('n2')).not.toContain('1.5')
     expect(t.calls.filter((c) => c[0] === 'NodeMetrics' || c[0] === 'PodMetrics')).toEqual([['NodeMetrics', 'c1']])
   })
 
@@ -304,12 +304,22 @@ describe('ResourceTable node usage', () => {
     )
   })
 
+  it('shows large usage in readable units', async () => {
+    await renderWithSpar(<NodeTable />, {
+      NodeMetrics: async () => ({ n1: { cpu: '118525m', memory: '1081645Mi' }, n2: { cpu: '675m', memory: '512Mi' } }),
+    })
+    showNodes()
+    await screen.findByText('118.53')
+    expect(cellsOf('n1')).toEqual(expect.arrayContaining(['118.53', '1Ti']))
+    expect(cellsOf('n2')).toEqual(expect.arrayContaining(['675m', '512Mi']))
+  })
+
   it('sorts CPU and Memory on Nodes by quantity, not as text', async () => {
     await renderWithSpar(<NodeTable />, {
       NodeMetrics: async () => ({ n1: { cpu: '1500m', memory: '900Mi' }, n2: { cpu: '900m', memory: '2Gi' } }),
     })
     showNodes()
-    await screen.findByText('1500m')
+    await screen.findByText('1.5')
     const names = () => screen.getAllByTestId('resource-row').map((r) => within(r).getAllByRole('cell')[1].textContent)
     await userEvent.click(screen.getByRole('button', { name: /^CPU/ }))
     // As text '1500m' < '900m'; as quantities 900m is the smaller.
