@@ -33,6 +33,8 @@ import {
   type DroppedSecret,
   type TypedSecret,
 } from './metricsSource'
+import { PriceSettings } from './PriceSettings'
+import { costsOfDraft, draftOf, type PriceDraft } from './priceDraft'
 
 const NO_TAGS: ClusterTags = { production: false, readOnly: false }
 
@@ -95,8 +97,8 @@ function Section({ children }: { children: ReactNode }) {
 
 /**
  * SettingsDialog (⌘, and the palette, spec §6.7): General (theme and
- * intervals), Kubeconfig sources, Clusters (tags and colour), Hotbar and
- * Kubeconfig files (the KubeconfigEditor). The theme applies at once and is
+ * intervals), Kubeconfig sources, Clusters (tags and colour), Hotbar, Prices
+ * (for the Cost view) and Kubeconfig files (the KubeconfigEditor). The theme applies at once and is
  * kept with the workspace; everything else is saved with SaveSettings,
  * which validates and applies it live.
  */
@@ -104,11 +106,13 @@ export function SettingsDialog({
   open,
   onOpenChange,
   initialFile,
+  initialTab,
 }: {
   open: boolean
   onOpenChange(open: boolean): void
   /** Open on the Kubeconfig files tab with this file in the editor. */
   initialFile?: string
+  initialTab?: 'prices'
 }) {
   const t = useTransport()
   const clusters = useClusterStore()
@@ -119,6 +123,7 @@ export function SettingsDialog({
   const hideUnreachable = useClusterListPrefs((s) => s.hideUnreachable)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [sourcesText, setSourcesText] = useState('')
+  const [prices, setPrices] = useState<PriceDraft>(() => draftOf(undefined))
   const [files, setFiles] = useState<string[]>([])
   const [file, setFile] = useState<string | null>(initialFile ?? null)
   // Unsaved kubeconfig edits: switching file or closing asks first.
@@ -152,6 +157,7 @@ export function SettingsDialog({
         setStored(s)
         setSecrets({ values: {}, dropped: [], saved: false })
         setSourcesText(s.kubeconfigSources.join('\n'))
+        setPrices(draftOf(s.costs))
         setFiles(f ?? [])
       },
       (e: unknown) => {
@@ -202,8 +208,16 @@ export function SettingsDialog({
 
   const save = async () => {
     if (!settings) return
+    let costs
+    try {
+      costs = costsOfDraft(prices)
+    } catch (e) {
+      setError((e as Error).message)
+      return
+    }
     const next: Settings = {
       ...settings,
+      costs,
       kubeconfigSources: sourcesText
         .split('\n')
         .map((x) => x.trim())
@@ -275,7 +289,7 @@ export function SettingsDialog({
           <p className="text-xs text-muted-foreground">{error ?? 'Loading settings…'}</p>
         ) : (
           <Tabs
-            defaultValue={initialFile ? 'files' : 'general'}
+            defaultValue={initialTab ?? (initialFile ? 'files' : 'general')}
             className="min-h-0 flex-1 [&>[data-slot=tabs-content]]:min-h-0 [&>[data-slot=tabs-content]]:overflow-auto"
           >
             <TabsList>
@@ -284,6 +298,7 @@ export function SettingsDialog({
               <TabsTrigger value="clusters">Clusters</TabsTrigger>
               <TabsTrigger value="metrics">Metrics</TabsTrigger>
               <TabsTrigger value="hotbar">Hotbar</TabsTrigger>
+              <TabsTrigger value="prices">Prices</TabsTrigger>
               <TabsTrigger value="files">Kubeconfig files</TabsTrigger>
             </TabsList>
 
@@ -559,6 +574,12 @@ export function SettingsDialog({
                     </li>
                   ))}
                 </ol>
+              </Section>
+            </TabsContent>
+
+            <TabsContent value="prices">
+              <Section>
+                <PriceSettings draft={prices} onChange={setPrices} />
               </Section>
             </TabsContent>
 

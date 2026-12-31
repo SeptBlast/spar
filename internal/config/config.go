@@ -8,8 +8,12 @@ package config
 
 import (
 	"errors"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 )
@@ -76,6 +80,49 @@ func (t ClusterTags) Unbound() ClusterTags {
 	return t
 }
 
+// Costs are the request prices per hour of the Cost view.
+type Costs struct {
+	Currency      string  `json:"currency,omitempty"` // default USD
+	CPUCoreHour   float64 `json:"cpuCoreHour,omitempty"`
+	MemoryGiBHour float64 `json:"memoryGiBHour,omitempty"`
+	// GPUHour is keyed by product (H100), family (Hopper) or "default".
+	GPUHour map[string]float64 `json:"gpuHour,omitempty"`
+}
+
+// MaxPrice bounds a price per hour, so that no total reaches infinity.
+const MaxPrice = 1e6
+
+// Validate refuses prices outside 0..MaxPrice, blank GPU keys and GPU keys
+// that differ only by case.
+func (c Costs) Validate() error {
+	check := func(name string, v float64) error {
+		if math.IsNaN(v) || v < 0 || v > MaxPrice {
+			return apierr.New(apierr.Invalid, "the %s price must be between 0 and %d", name, int(MaxPrice))
+		}
+		return nil
+	}
+	if err := check("CPU", c.CPUCoreHour); err != nil {
+		return err
+	}
+	if err := check("memory", c.MemoryGiBHour); err != nil {
+		return err
+	}
+	seen := map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(c.GPUHour)) {
+		if strings.TrimSpace(key) == "" {
+			return apierr.New(apierr.Invalid, "a GPU price needs a product, family or \"default\"")
+		}
+		if other, ok := seen[strings.ToLower(key)]; ok {
+			return apierr.New(apierr.Invalid, "GPU prices %s and %s name the same GPU", other, key)
+		}
+		seen[strings.ToLower(key)] = key
+		if err := check("GPU "+key, c.GPUHour[key]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Config is the on-disk user configuration.
 type Config struct {
 	// Version is the schema version; Save always writes the current one.
@@ -100,6 +147,8 @@ type Config struct {
 	// node shell pods; empty means the default.
 	DebugImage     string `json:"debugImage,omitempty"`
 	NodeShellImage string `json:"nodeShellImage,omitempty"`
+	// Costs prices the Cost view; nil when no price is set.
+	Costs *Costs `json:"costs,omitempty"`
 
 	// dir is where Load read the config from; see Persist.
 	dir string
@@ -116,6 +165,11 @@ func (c *Config) Clone() *Config {
 	out := *c
 	out.Kubeconfigs = append([]string(nil), c.Kubeconfigs...)
 	out.Hotbar = append([]string(nil), c.Hotbar...)
+	if c.Costs != nil {
+		costs := *c.Costs
+		costs.GPUHour = maps.Clone(costs.GPUHour)
+		out.Costs = &costs
+	}
 	if c.Clusters != nil {
 		out.Clusters = make(map[string]ClusterTags, len(c.Clusters))
 		for k, v := range c.Clusters {

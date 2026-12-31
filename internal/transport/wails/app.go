@@ -843,3 +843,10 @@ func (a *App) CloudAdd(req core.CloudAddRequest) (core.CloudAddResult, error) {
 func (a *App) CloudCancel(id string) error {
 	return call0(a, func(ctx context.Context, api core.API) error { return api.CloudCancel(ctx, id) })
 }
+
+// CostSummary binds core.API.CostSummary.
+func (a *App) CostSummary(cluster string, namespaces []string) (core.CostSummary, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.CostSummary, error) {
+		return api.CostSummary(ctx, cluster, namespaces)
+	})
+}

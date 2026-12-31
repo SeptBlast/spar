@@ -230,3 +230,53 @@ describe('KubeconfigEditor', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })
+
+describe('SettingsDialog prices', () => {
+  const open = async (costs: Settings['costs'], saved: Settings[]) => {
+    await renderWithSpar(<SettingsDialog open initialTab="prices" onOpenChange={() => {}} />, {
+      GetSettings: async () => ({ ...SETTINGS, costs }),
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    return screen.findByRole('dialog', { name: 'Settings' })
+  }
+
+  it('saves prices by product, family and default', async () => {
+    const saved: Settings[] = []
+    const dialog = await open({ currency: 'USD', gpuHour: { H100: 2.5 } }, saved)
+    await userEvent.type(await within(dialog).findByRole('textbox', { name: 'CPU core per hour' }), '0.04')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Memory GiB per hour' }), '0.005')
+    const currency = within(dialog).getByRole('textbox', { name: 'Currency' })
+    await userEvent.clear(currency)
+    await userEvent.type(currency, 'EUR')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add GPU price' }))
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'GPU 2 name' }), 'default')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'GPU 2 price per hour' }), '1')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].costs).toEqual({ currency: 'EUR', cpuCoreHour: 0.04, memoryGiBHour: 0.005, gpuHour: { H100: 2.5, default: 1 } })
+  })
+
+  it('refuses a negative or non-numeric price', async () => {
+    const saved: Settings[] = []
+    const dialog = await open(undefined, saved)
+    const cpu = await within(dialog).findByRole('textbox', { name: 'CPU core per hour' })
+    for (const bad of ['-1', 'abc']) {
+      await userEvent.clear(cpu)
+      await userEvent.type(cpu, bad)
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('CPU core per hour must be a number, zero or more')
+      expect(saved).toEqual([])
+    }
+  })
+
+  it('drops removed GPU rows', async () => {
+    const saved: Settings[] = []
+    const dialog = await open({ currency: 'USD', gpuHour: { H100: 2.5 } }, saved)
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Remove GPU price 1' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].costs).toBeUndefined()
+  })
+})

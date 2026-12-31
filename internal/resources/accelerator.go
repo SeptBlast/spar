@@ -3,6 +3,7 @@ package resources
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -120,6 +121,27 @@ func containsNeedle(tokens []string, needle string) bool {
 		}
 	}
 	return false
+}
+
+// ProductMatch is how many tokens of key name product: all of them when they
+// appear in product as a run of whole tokens ("H100" in
+// "NVIDIA-H100-80GB-HBM3", but not "L40" in "NVIDIA-L40S"), else 0. A key of
+// vendor names alone ("NVIDIA") names no product.
+func ProductMatch(product, key string) int {
+	want, have := productTokens(key), productTokens(product)
+	if !slices.ContainsFunc(want, func(t string) bool { return !isVendor(t) }) {
+		return 0
+	}
+	for i := 0; i+len(want) <= len(have); i++ {
+		if slices.Equal(have[i:i+len(want)], want) {
+			return len(want)
+		}
+	}
+	return 0
+}
+
+func isVendor(name string) bool {
+	return slices.ContainsFunc(AcceleratorResources, func(r AcceleratorResource) bool { return r.Vendor == name })
 }
 
 // IsAccelerator reports whether name is an accelerator resource, including

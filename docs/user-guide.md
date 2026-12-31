@@ -98,7 +98,7 @@ Sort order and **Hide unreachable clusters** are in **Settings > General**.
 
 ## Navigation
 
-Expanding a connected cluster shows its navigation tree, built from what the API server serves: Overview, Applications (workloads grouped by their `part-of` or `name` labels), Nodes, Workloads, Config, Network (Services, Endpoints, EndpointSlices and NetworkPolicies, with **Ingress** and **Gateway** subfolders), Storage, Device Resources (DRA), Namespaces, Events, Access Control, [GitOps](#gitops-argo-cd-and-flux) and Custom Resources. Entries the cluster does not serve are hidden.
+Expanding a connected cluster shows its navigation tree, built from what the API server serves: Overview, Applications (workloads grouped by their `part-of` or `name` labels), Nodes, Workloads, Config, Network (Services, Endpoints, EndpointSlices and NetworkPolicies, with **Ingress** and **Gateway** subfolders), Storage, Device Resources (DRA), Namespaces, Events, Access Control, [GitOps](#gitops-argo-cd-and-flux), Custom Resources and [Cost](#cost). Entries the cluster does not serve are hidden; Cost is always there.
 
 Links in tables and details (for example Controlled By, Node, Namespace) open the target in the same pane. Go back and forward with ⌘[ and ⌘].
 
@@ -184,6 +184,23 @@ The PersistentVolumeClaim table has a sortable **Used** column, amber past 80% a
 Usage is known only for volumes mounted by a running pod. Spar reads it from each node's kubelet through the API server (`get` on `nodes/proxy`). Without that permission, or when a node is not ready or does not answer, a notice says so and everything else still shows. If a node rejects your credential, Spar stops reading usage until you reconnect, so that a sign-in plugin is not run again and again. Raw block volumes have no **Used** figure. A driver that does not report volume statistics leaves **Used** empty; one that shares a filesystem between volumes reports the whole filesystem for each.
 
 The figures refresh at the metrics poll interval while shown. The **GPU inventory**, **Storage** and **Totals** headings collapse their sections until you quit Spar; a collapsed Storage section reads nothing.
+
+## Cost
+
+**Cost** in the navigation tree (also in **⌘K**) prices what pods **request**, not what they use. Set the prices first in **Settings > Prices**: a currency (default USD), a price per CPU core hour and per GiB of memory per hour, and GPU prices per hour, each between 0 and 1,000,000. With no prices, the view says so and links to Settings.
+
+A GPU price is keyed by product (`H100`), family (`Hopper`) or `default`, and looked up in that order. A product key matches whole words of the node's product label: `H100` covers `NVIDIA-H100-80GB-HBM3`, but `L40` does not cover `NVIDIA-L40S` and `A10` does not cover `A10G`. When several keys match, the one with the most words wins, then the longest. A vendor name alone (`NVIDIA`, `AMD`) is not a product key. Keys that differ only by case are refused.
+
+Two tables list the cost per namespace and per workload, most expensive first, per hour and per month (730 hours). A ReplicaSet counts for its controller (usually a Deployment) and a Job for its controller (usually a CronJob); a pod without a controller, and a static pod, shows as `Pod/name`. Pods that have succeeded or failed cost nothing; pending pods count.
+
+- A GPU on a pending pod, or on a node you may not read, has no known product and uses the `default` price. Rows priced that way say **default GPU price**.
+- A GPU with no price and no `default` costs 0 and is listed above the tables.
+- **MIG workloads are overpriced:** each requested MIG slice is priced as a whole GPU, unless a key naming its MIG profile prices it. Rows with a slice priced as a whole GPU say **MIG slices priced as whole GPUs**. If the node's product label carries the MIG profile (such as `A100-SXM4-40GB-MIG-1g.5gb`), you can price the slice itself with a key like `MIG-1g.5gb`, which beats `A100`.
+- Without permission to list ReplicaSets or Jobs, their pods stay under the ReplicaSet or Job. A notice above the tables says so, as it does when nodes may not be listed.
+
+The view opens on the pane's namespace filter (all namespaces when there is none) and reads when opened, on **Refresh** and after you save Settings. Change the namespaces in its box; if you may only list pods in some namespaces, name them there. Namespaces you may not read, or that have no running or pending pods, are named above the tables.
+
+If prices you edited by hand in `config.yaml` are invalid, Settings lists a warning and the Cost view shows the error until you fix them.
 
 ## Workload and node actions
 
@@ -365,6 +382,7 @@ Open with **⌘,**. Theme, text size and cluster list options apply at once and 
 | Clusters | Production, Read-only, Node shell and colour for each cluster |
 | Metrics | The [Prometheus or Mimir source](#metrics-sources) of each cluster |
 | Hotbar | Order and unpin |
+| Prices | Currency and the CPU, memory and GPU prices of the [Cost](#cost) view |
 | Kubeconfig files | Edit a kubeconfig; rename, delete or set the namespace of a context |
 
 ### Metrics sources
@@ -481,6 +499,13 @@ hotbar:
 informerGraceSeconds: 60
 logBufferLines: 100000
 metricsPollSeconds: 30
+costs:
+  currency: USD
+  cpuCoreHour: 0.04
+  memoryGiBHour: 0.005
+  gpuHour:
+    H100: 2.5
+    default: 1
 ```
 
 | Key | Type | Meaning |
@@ -502,6 +527,9 @@ metricsPollSeconds: 30
 | `clusters.<id>.metrics` | map | [Metrics source](#metrics-sources): `mode` (`auto`, `service`, `url`, `off`), `namespace`, `service`, `port`, `scheme`, `pathPrefix`, `url`, `tenant`, `auth` (`none`, `basic`, `bearer`), `username`, `caFile`. Never a password or token |
 | `debugImage` | string | Debug container image; omitted means `busybox` |
 | `nodeShellImage` | string | Node shell image; omitted means `busybox` |
+| `costs.currency` | string | Label of the [Cost](#cost) view's amounts; omitted means `USD` |
+| `costs.cpuCoreHour`, `costs.memoryGiBHour` | number | Price per requested CPU core and GiB per hour, 0 or more |
+| `costs.gpuHour` | map | Price per GPU per hour, keyed by product, family or `default` |
 
 **Versions and unknown keys.** A file without `version` is from an older Spar and is migrated on load. If the file has a newer version than this Spar knows, Spar reads what it understands, never rewrites the file, and refuses to change settings, tags, the hotbar or context names until you update Spar.
 

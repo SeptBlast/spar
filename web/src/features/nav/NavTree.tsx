@@ -58,7 +58,6 @@ export function NavTree({ clusterId }: { clusterId: string }) {
       </Message>
     )
   if (!types) return <Message>Loading…</Message>
-  if (nav.length === 0) return <Message>No browsable resource types.</Message>
   return <NavItems cluster={clusterId} nodes={nav} level={TOP_LEVEL} />
 }
 

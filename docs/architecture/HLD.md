@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 90 methods"]
+    api["core.API<br/>internal/core, 91 methods"]
     wa --> api
     ws -.-> api
 
@@ -170,7 +170,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set, helm, metrics); PLANNED (ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 90 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 91 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -264,6 +264,7 @@ flowchart TB
 | 88 | `MetricsSource` | `(cluster) → MetricsSourceStatus` | only if connected (a direct URL is contacted too) | Resolves the Prometheus source (detection once per connection) and probes `vector(1)`; a refusal is a `problem`, never `auth_expired`; describes `url` and `off` sources of an unconnected cluster without contact; read-only allowed | M2 |
 | 89 | `TestMetricsSource` | `(cluster, MetricsSource, secret) → MetricsSourceStatus` | as above; a `url` source needs no connection | Unsaved settings; the secret is not stored; the saved one is used only for the same origin | M2 |
 | 90 | `SetMetricsSecret` | `(cluster, secret, MetricsSecretTarget) → error` | no | Keychain only, bound to the saved URL's origin; `conflict` unless the ID still has the expected file, context and URL origin; `""` deletes; audited as `set-metrics-secret` without the value; read-only allowed | M2 |
+| 91 | `CostSummary` | `(cluster, namespaces) → CostSummary` | only if connected | Requests of non-terminal pods priced from `config.costs` (GPUs by node product, family, then `default`), per namespace and top-level owner (the controller of a ReplicaSet or Job, so ReplicaSet→Deployment and Job→CronJob; static pods are bare pods), from running informers or one paged list per kind; reads nothing when no price is set; refused namespaces and ReplicaSet, Job or Node lists are reported in `notices`; out-of-range or case-duplicate prices are `invalid`; read-only allowed | M5 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -798,14 +799,16 @@ flowchart TB
 
 ### 8.2 Navigation tree (Task 29, spec §6.4)
 
-- `buildNav(types)` is a pure function over `ListResourceTypes`: Overview, Applications, Nodes, Workloads▸, Config▸, Network▸ (built-ins then Gateway API), Storage▸, Device Resources▸ (`resource.k8s.io`), Namespaces, Events, Access Control▸, GitOps▸ (Drift, Argo CD▸, Flux▸; only where the CRDs are served), Custom Resources▸ (by API group). An entry appears only if its API is served; folders only if they have children.
+- `buildNav(types)` is a pure function over `ListResourceTypes`: Overview, Applications, Nodes, Workloads▸, Config▸, Network▸ (built-ins then Gateway API), Storage▸, Device Resources▸ (`resource.k8s.io`), Namespaces, Events, Access Control▸, GitOps▸ (Drift, Argo CD▸, Flux▸; only where the CRDs are served), Custom Resources▸ (by API group), Cost. An entry appears only if its API is served and folders only if they have children, except Cost, which needs no API group.
 - Discovery is loaded only while the cluster is usable, through a shared per-transport cache (`discovery.ts`); an unusable cluster's entry is dropped so a reconnect lists afresh. Retry and Refresh buttons (and **R**) force a reload.
 - **Applications:** three subscriptions (deployments, statefulsets, daemonsets, all namespaces) held only while the view is mounted. Groups by `app.kubernetes.io/part-of`, then `app.kubernetes.io/name`, then `app`; unlabelled last; one group per namespace. Health rolls up error > warn (incl. pending) > ok. Grouping is incremental (`createGrouper` keeps unchanged groups by identity; `AppGroupCard` is memoised).
 - **Overview** (`ClusterOverview`, BUILT in Task 25) shows cluster totals and the GPU inventory (per vendor, family and product: nodes, GPUs, allocatable, requested, free, NotReady, cordoned) from `ClusterSummary`, polled with `usePolledCall`. MIG rows are labelled in slices.
 
+- **Cost** (`CostView`) reads `CostSummary` when opened, on Refresh and after Settings are saved (`useAppSettings.revision`); prices are edited in Settings ▸ Prices.
+
 ### 8.3 Panes and history (Tasks 19, 29, 30)
 
-- `state/panes.ts` (zustand): a `Pane` holds cluster, view (`resources | overview | applications`), gvr, filters, sort, hidden and shown columns, selection, compare and link state; `navExpanded` is kept per cluster; `history` per pane.
+- `state/panes.ts` (zustand): a `Pane` holds cluster, view (`resources | overview | applications | cost | …`), gvr, filters, sort, hidden and shown columns, selection, compare and link state; `navExpanded` is kept per cluster; `history` per pane.
 - `navigate`, `back`, `forward`: in-memory, capped at 50 entries (`HISTORY_LIMIT`); a gvr/view/cluster change clears the forward stack, filter-only changes keep it. ⌘[ / ⌘] and header buttons drive it. `patchPane` clears a selection whose cluster differs from the pane's.
 - `usePanesFollowCatalog` moves only the focused, unlocked pane, and only on an explicit `activation`. `usePaneTypeGuard` switches a gvr to the served version, or resets it, once discovery is known.
 - Up to 4 panes (`MAX_PANES`), split side by side or stacked, each at least 360 px (Task 26).

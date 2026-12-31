@@ -57,6 +57,11 @@ func (c *Config) decode(b []byte) error {
 	}
 	c.Version = Version
 	c.checkKeys(raw)
+	if c.Costs != nil {
+		if err := c.Costs.Validate(); err != nil {
+			c.warnings = append(c.warnings, fmt.Sprintf("costs: %s; the Cost view is unavailable until it is fixed", apierr.As(err).Message))
+		}
+	}
 	return nil
 }
 

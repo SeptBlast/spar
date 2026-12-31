@@ -202,3 +202,38 @@ func TestLoadWarnsAboutUnknownMetricsKeys(t *testing.T) {
 	assert.Contains(t, c.Warnings()[0], "clusters.dev.metrics.password")
 	assert.NotContains(t, c.Warnings()[0], "hunter2")
 }
+
+func TestLoadWarnsAboutBadCosts(t *testing.T) {
+	for name, costs := range map[string]string{
+		"negative": "cpuCoreHour: -1",
+		"casing":   "gpuHour: {H100: 1, h100: 2}",
+	} {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("version: 1\ncosts:\n  "+costs+"\n"), 0o600))
+		c, err := Load(dir)
+		require.NoError(t, err)
+		require.Len(t, c.Warnings(), 1, name)
+		assert.Contains(t, c.Warnings()[0], "costs", name)
+	}
+}
+
+func TestLoadCosts(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(`version: 1
+costs:
+  currency: EUR
+  cpuCoreHour: 0.04
+  memoryGiBHour: 0.005
+  gpuHour:
+    H100: 2.5
+    default: 1
+`), 0o600))
+	c, err := Load(dir)
+	require.NoError(t, err)
+	assert.Empty(t, c.Warnings())
+	want := &Costs{Currency: "EUR", CPUCoreHour: 0.04, MemoryGiBHour: 0.005, GPUHour: map[string]float64{"H100": 2.5, "default": 1}}
+	assert.Equal(t, want, c.Costs)
+	clone := c.Clone()
+	clone.Costs.GPUHour["H100"] = 9
+	assert.InDelta(t, 2.5, c.Costs.GPUHour["H100"], 1e-9, "Clone shares no map")
+}

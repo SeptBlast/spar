@@ -58,6 +58,8 @@ type Settings struct {
 	// node shell pods; empty saves the default.
 	DebugImage     string `json:"debugImage"`
 	NodeShellImage string `json:"nodeShellImage"`
+	// Costs are the Cost view's prices; an empty currency saves as USD.
+	Costs config.Costs `json:"costs"`
 	// ConfigError is read-only: set when config.yaml could not be parsed and
 	// defaults are in use.
 	ConfigError string `json:"configError,omitempty"`
@@ -120,6 +122,7 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 		MetricsPollSeconds:   orDefault(cfg.MetricsPollSeconds, DefaultMetricsPollSeconds),
 		DebugImage:           imageOrDefault(cfg.DebugImage),
 		NodeShellImage:       imageOrDefault(cfg.NodeShellImage),
+		Costs:                costsOf(cfg),
 	}, nil
 }
 
@@ -161,6 +164,10 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 		}
 	}
 
+	if err := s.Costs.Validate(); err != nil {
+		return err
+	}
+
 	prev := c.clusters.Config()
 	// Save would refuse too; do not ask the user to confirm first.
 	if err := prev.Writable(); err != nil {
@@ -183,6 +190,7 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	next.MetricsPollSeconds = s.MetricsPollSeconds
 	next.DebugImage = storedImage(s.DebugImage)
 	next.NodeShellImage = storedImage(s.NodeShellImage)
+	next.Costs = storedCosts(s.Costs)
 	changes := diffSettings(prev, sources, s.Clusters)
 	switch {
 	case next.CloudKubeconfigs && !prev.CloudKubeconfigs:

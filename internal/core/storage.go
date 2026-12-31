@@ -204,8 +204,8 @@ func (c *Core) StorageSummary(ctx context.Context, clusterID string, namespaces 
 	}
 	for claim, v := range out.Volumes {
 		u := claimClass[claim]
-		addBytes(&u.UsedBytes, v.UsedBytes)
-		addBytes(&u.UsedCapacityBytes, v.CapacityBytes)
+		addSaturating(&u.UsedBytes, v.UsedBytes)
+		addSaturating(&u.UsedCapacityBytes, v.CapacityBytes)
 		u.UsedClaims++
 	}
 
@@ -218,9 +218,9 @@ func (c *Core) StorageSummary(ctx context.Context, clusterID string, namespaces 
 	return out, nil
 }
 
-// addBytes adds the non-negative n to sum, stopping at the largest int64:
+// addSaturating adds the non-negative n to sum, stopping at the largest int64:
 // shared filesystems such as EFS report about 8 EiB for every volume.
-func addBytes(sum *int64, n int64) {
+func addSaturating(sum *int64, n int64) {
 	if *sum += n; *sum < 0 {
 		*sum = math.MaxInt64
 	}
@@ -229,13 +229,13 @@ func addBytes(sum *int64, n int64) {
 func addClaim(u *StorageClassUsage, pvc *corev1.PersistentVolumeClaim) {
 	u.Claims++
 	if q, ok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
-		addBytes(&u.RequestedBytes, q.Value())
+		addSaturating(&u.RequestedBytes, q.Value())
 	}
 	switch pvc.Status.Phase {
 	case corev1.ClaimBound:
 		u.Bound++
 		if q, ok := pvc.Status.Capacity[corev1.ResourceStorage]; ok {
-			addBytes(&u.CapacityBytes, q.Value())
+			addSaturating(&u.CapacityBytes, q.Value())
 		}
 	case corev1.ClaimLost:
 		u.Lost++
@@ -271,7 +271,7 @@ func (c *Core) addPoolCapacity(ctx context.Context, clusterID string, conn *clus
 		}
 		// One object per topology segment: the pool is their sum.
 		u.PoolReported = true
-		addBytes(&u.PoolBytes, cs.Capacity.Value())
+		addSaturating(&u.PoolBytes, cs.Capacity.Value())
 	}
 	return nil
 }
