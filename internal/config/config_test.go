@@ -273,3 +273,26 @@ func TestLoadWarnsAboutBadClusterCosts(t *testing.T) {
 	require.Len(t, c.Warnings(), 1)
 	assert.Contains(t, c.Warnings()[0], "clusters.dev.costs")
 }
+
+func TestLoadWarnsAboutUnknownCostKeys(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(`version: 1
+costs:
+  cpuCoreHours: 1
+  GPUHour: {H100: 1}
+clusters:
+  dev:
+    Costs:
+      memoryGibHours: 2
+      gpuHour: {anything: 1}
+`), 0o600))
+	c, err := Load(dir)
+	require.NoError(t, err)
+	got := strings.Join(c.Warnings(), "\n")
+	assert.Contains(t, got, "unknown key costs.cpuCoreHours (did you mean cpuCoreHour?)")
+	assert.Contains(t, got, "unknown key costs.GPUHour (did you mean gpuHour?); it is read as gpuHour")
+	assert.Contains(t, got, "unknown key clusters.dev.Costs.memoryGibHours (did you mean memoryGiBHour?)")
+	assert.NotContains(t, got, "H100")
+	assert.NotContains(t, got, "anything")
+	assert.Len(t, c.Warnings(), 4, got)
+}

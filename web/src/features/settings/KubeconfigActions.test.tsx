@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import { useSavedRevision } from '@/features/forwards/forwardStore'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { renderWithSpar } from '@/test/spar'
+import { clusterInfo, renderWithSpar } from '@/test/spar'
 import { SparError } from '@/transport/transport'
 import type { MemoryHandlers } from '@/transport/memory'
 import type { Settings } from '@/transport/types'
@@ -66,6 +66,59 @@ describe('KubeconfigEditor context actions', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(calls('SaveSettings')).toHaveLength(1))
     expect((calls('SaveSettings')[0][1] as Settings).clusters).toEqual({ renamed: { production: true, readOnly: false } })
+  })
+
+  const priced = async () => {
+    const before = { ...SETTINGS, clusters: { 'id-dev': { production: true, readOnly: false, costs: { cpuCoreHour: 1 } } } }
+    const after = { ...SETTINGS, clusters: { 'id-staging': before.clusters['id-dev'] } }
+    let name = 'dev'
+    let text = config(name)
+    const r = await open({
+      ListClusters: async () => [clusterInfo(`id-${name}`, { name, file: '/kube' })],
+      GetSettings: async () => (name === 'dev' ? before : after),
+      ReadKubeconfig: async () => text,
+      RenameContext: async (_p, _old, to) => {
+        name = to
+        text = config(to)
+      },
+      DeleteContext: async () => {
+        name = 'gone'
+        text = 'contexts: []\n'
+      },
+    })
+    // Edit the cluster's prices, then go back to the file.
+    await userEvent.click(screen.getByRole('tab', { name: 'Prices' }))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Prices for' }), 'dev')
+    const cpu = screen.getByRole('textbox', { name: 'CPU core per hour' })
+    await userEvent.clear(cpu)
+    await userEvent.type(cpu, '5')
+    await userEvent.click(screen.getByRole('tab', { name: 'Kubeconfig files' }))
+    const saved = async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(r.calls('SaveSettings')).toHaveLength(1))
+      return (r.calls('SaveSettings')[0][1] as Settings).clusters
+    }
+    return { ...r, saved }
+  }
+
+  it('moves unsaved cluster prices to the renamed context', async () => {
+    const { saved, calls } = await priced()
+    await userEvent.click(screen.getByRole('button', { name: 'Rename dev' }))
+    const input = screen.getByRole('textbox', { name: 'New name for dev' })
+    await userEvent.clear(input)
+    await userEvent.type(input, 'staging{enter}')
+    await screen.findByRole('button', { name: 'Rename staging' })
+    await waitFor(() => expect(calls('ListClusters').length).toBeGreaterThan(1))
+    expect(await saved()).toEqual({ 'id-staging': { production: true, readOnly: false, costs: { cpuCoreHour: 5 } } })
+  })
+
+  it('drops unsaved cluster prices of a context that is gone', async () => {
+    const { saved, calls } = await priced()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete dev' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete context' }))
+    await waitFor(() => expect(calls('ListClusters').length).toBeGreaterThan(1))
+    expect(Object.keys(await saved())).toEqual(['id-staging'])
+    expect((calls('SaveSettings')[0][1] as Settings).clusters['id-staging'].costs).toEqual({ cpuCoreHour: 1 })
   })
 
   it('deletes a context only after a confirmation', async () => {

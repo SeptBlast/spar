@@ -124,6 +124,7 @@ func (c *Config) checkKeys(raw rawMap) {
 	top := jsonKeys(reflect.TypeFor[Config]())
 	entry := jsonKeys(reflect.TypeFor[ClusterTags]())
 	source := jsonKeys(reflect.TypeFor[MetricsSource]())
+	price := jsonKeys(reflect.TypeFor[Costs]())
 	for _, k := range slices.Sorted(maps.Keys(raw)) {
 		known, exact := matchKey(k, top)
 		switch {
@@ -137,6 +138,10 @@ func (c *Config) checkKeys(raw rawMap) {
 			c.unknown[k] = raw[k]
 			c.warnings = append(c.warnings, fmt.Sprintf("unknown key %s%s; Spar ignores it and keeps it in the file", k, suggestion(k, top)))
 		}
+		if known == "costs" {
+			block, _ := raw[k].(map[string]any)
+			c.checkNestedKeys(k, block, price)
+		}
 		if known != "clusters" {
 			continue
 		}
@@ -144,10 +149,14 @@ func (c *Config) checkKeys(raw rawMap) {
 		for _, id := range slices.Sorted(maps.Keys(clusters)) {
 			tags, _ := clusters[id].(map[string]any)
 			c.checkNestedKeys("clusters."+id, tags, entry)
-			for f, v := range tags {
-				if name, _ := matchKey(f, entry); name == "metrics" {
-					m, _ := v.(map[string]any)
-					c.checkNestedKeys("clusters."+id+"."+f, m, source)
+			for _, f := range slices.Sorted(maps.Keys(tags)) {
+				block, _ := tags[f].(map[string]any)
+				path := "clusters." + id + "." + f
+				switch name, _ := matchKey(f, entry); name {
+				case "metrics":
+					c.checkNestedKeys(path, block, source)
+				case "costs":
+					c.checkNestedKeys(path, block, price)
 				}
 			}
 		}
@@ -155,11 +164,11 @@ func (c *Config) checkKeys(raw rawMap) {
 }
 
 // checkNestedKeys warns about the keys of an entry at path that Spar does not
-// know and so drops on the next save.
+// know and so drops on the next save: a misspelt price would otherwise read
+// as 0.
 func (c *Config) checkNestedKeys(path string, entry map[string]any, known []string) {
 	for _, f := range slices.Sorted(maps.Keys(entry)) {
-		name, exact := matchKey(f, known)
-		switch {
+		switch name, exact := matchKey(f, known); {
 		case exact:
 		case name != "":
 			c.warnings = append(c.warnings, caseWarning(path+"."+f, name))

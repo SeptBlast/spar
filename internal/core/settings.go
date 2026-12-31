@@ -164,15 +164,6 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 		}
 	}
 
-	if err := s.Costs.Validate(); err != nil {
-		return err
-	}
-	for _, id := range slices.Sorted(maps.Keys(s.Clusters)) {
-		if err := validClusterCosts(id, s.Clusters[id].Costs); err != nil {
-			return err
-		}
-	}
-
 	prev := c.clusters.Config()
 	// Save would refuse too; do not ask the user to confirm first.
 	if err := prev.Writable(); err != nil {
@@ -182,6 +173,20 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 		if err := validMetricsChange(prev.Clusters[id], tags); err != nil {
 			ae := apierr.As(err)
 			return apierr.New(ae.Code, "cluster %q: %s", id, ae.Message)
+		}
+	}
+	// Only changed prices are validated: hand-edited bad ones, which Load
+	// warns about, must not block other settings such as a guard.
+	if old := costsOf(prev); !s.Costs.Equal(&old) {
+		if err := s.Costs.Validate(); err != nil {
+			return err
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(s.Clusters)) {
+		if costs := s.Clusters[id].Costs; !costs.Equal(prev.Clusters[id].Costs) {
+			if err := validClusterCosts(id, costs); err != nil {
+				return err
+			}
 		}
 	}
 	next := prev.Clone()

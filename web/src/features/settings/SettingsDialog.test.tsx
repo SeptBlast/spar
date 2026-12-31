@@ -331,6 +331,24 @@ describe('SettingsDialog cluster prices', () => {
     expect((await save(dialog, saved)).clusters).toEqual({ c1: { production: true, readOnly: false } })
   })
 
+  it('saves a guard change without touching stored bad prices', async () => {
+    const saved: Settings[] = []
+    const stored = { production: false, readOnly: false, costs: { cpuCoreHour: -1 } }
+    await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
+      ListClusters: async () => [clusterInfo('c1', { name: 'prod-eks' })],
+      GetSettings: async () => ({ ...SETTINGS, costs: { currency: 'USD', cpuCoreHour: -1 }, clusters: { c1: stored } }),
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    await userEvent.click(await within(dialog).findByRole('tab', { name: 'Clusters' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'prod-eks read-only' }))
+    const sent = await save(dialog, saved)
+    expect(sent.costs).toEqual({ currency: 'USD', cpuCoreHour: -1 })
+    expect(sent.clusters.c1).toEqual({ ...stored, readOnly: true })
+  })
+
   it('keeps an empty override and names the cluster of a bad price', async () => {
     const saved: Settings[] = []
     const dialog = await open({ c1: { production: false, readOnly: false, costs: { cpuCoreHour: 1 } } }, saved, 'c1')

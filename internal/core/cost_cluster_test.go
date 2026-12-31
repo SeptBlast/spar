@@ -111,3 +111,39 @@ func lastAudit(t *testing.T, f *fixture) audit.Entry {
 	require.NotEmpty(t, all)
 	return all[len(all)-1]
 }
+
+func TestSaveSettingsValidatesOnlyChangedPrices(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	next := f.core.clusters.Config()
+	next.Costs = &config.Costs{CPUCoreHour: -1}
+	next.SetTags("dev", config.ClusterTags{Costs: &config.Costs{CPUCoreHour: -1}})
+	require.NoError(t, f.core.clusters.UpdateConfig(next, nil))
+
+	s, err := f.core.GetSettings(ctx)
+	require.NoError(t, err)
+	tags := s.Clusters["dev"]
+	tags.ReadOnly = true
+	s.Clusters["dev"] = tags
+	require.NoError(t, f.core.SaveSettings(ctx, s))
+	assert.True(t, f.core.tags("dev").ReadOnly)
+
+	err = setClusterCosts(t, f, "dev", &config.Costs{CPUCoreHour: -2})
+	assert.Equal(t, apierr.Invalid, codeOf(t, err))
+	assert.Contains(t, msgOf(t, err), `cluster "dev"`)
+
+	s, err = f.core.GetSettings(ctx)
+	require.NoError(t, err)
+	s.Costs.CPUCoreHour = -2
+	assert.Equal(t, apierr.Invalid, codeOf(t, f.core.SaveSettings(ctx, s)))
+}
+
+func TestClusterPriceChangeAudit(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, setClusterCosts(t, f, "dev", &config.Costs{CPUCoreHour: 1}))
+	require.NoError(t, setClusterCosts(t, f, "dev", &config.Costs{CPUCoreHour: 1234}))
+	detail := lastAudit(t, f).Detail
+	assert.Contains(t, detail, "prices changed")
+	assert.NotContains(t, detail, "own->own")
+	assert.NotContains(t, detail, "1234")
+}

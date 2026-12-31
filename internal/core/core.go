@@ -431,14 +431,15 @@ func tagChange(prev, next config.ClusterTags) string {
 	if m := next.MetricsSource(); m != prev.MetricsSource() {
 		s += fmt.Sprintf(", metrics source changed (mode %q%s)", clip(cmp.Or(m.Mode, metrics.ModeAuto), maxLoggedSetting), loggedURL(m))
 	}
-	if !prev.Costs.Equal(next.Costs) {
-		source := func(c *config.Costs) string {
-			if c == nil {
-				return "default"
-			}
-			return "own"
-		}
-		s += fmt.Sprintf(", prices %s->%s", source(prev.Costs), source(next.Costs))
+	// Which block changed, never the prices themselves.
+	switch {
+	case prev.Costs.Equal(next.Costs):
+	case prev.Costs == nil:
+		s += ", prices default->own"
+	case next.Costs == nil:
+		s += ", prices own->default"
+	default:
+		s += ", prices changed"
 	}
 	return s
 }

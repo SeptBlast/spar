@@ -95,6 +95,13 @@ function Section({ children }: { children: ReactNode }) {
   return <div className="grid content-start gap-3 p-1 text-xs">{children}</div>
 }
 
+/** An edited cluster price form (null: use the default prices) and the context it was made for. */
+interface PriceEdit {
+  file?: string
+  name?: string
+  draft: PriceDraft | null
+}
+
 /**
  * SettingsDialog (⌘, and the palette, spec §6.7): General (theme and
  * intervals), Kubeconfig sources, Clusters (tags and colour), Hotbar, Prices
@@ -126,10 +133,11 @@ export function SettingsDialog({
   const hideUnreachable = useClusterListPrefs((s) => s.hideUnreachable)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [sourcesText, setSourcesText] = useState('')
-  const [prices, setPrices] = useState<PriceDraft>(() => draftOf(undefined))
+  // null until edited: stored prices are sent back as they are.
+  const [priceDraft, setPriceDraft] = useState<PriceDraft | null>(null)
   const [priced, setPriced] = useState(initialCluster ?? '')
-  // Edited cluster prices only; null returns a cluster to the default ones.
-  const [priceEdits, setPriceEdits] = useState<Record<string, PriceDraft | null>>({})
+  // Edited cluster prices only, by cluster ID.
+  const [priceEdits, setPriceEdits] = useState<Record<string, PriceEdit>>({})
   const [files, setFiles] = useState<string[]>([])
   const [file, setFile] = useState<string | null>(initialFile ?? null)
   // Unsaved kubeconfig edits: switching file or closing asks first.
@@ -163,7 +171,6 @@ export function SettingsDialog({
         setStored(s)
         setSecrets({ values: {}, dropped: [], saved: false })
         setSourcesText(s.kubeconfigSources.join('\n'))
-        setPrices(draftOf(s.costs))
         setFiles(f ?? [])
       },
       (e: unknown) => {
@@ -194,9 +201,33 @@ export function SettingsDialog({
       setSettings((s) => (s ? { ...s, clusters: fresh.clusters, hotbar: fresh.hotbar } : s))
       clusters.setState({ hotbar: fresh.hotbar })
       await clusters.getState().refresh()
+      followContexts(fresh, renamed)
     } catch (e) {
       setError(toSparError(e).message)
     }
+  }
+
+  // Cluster IDs change with their contexts: unsaved prices move to the new ID,
+  // and go with a context that is gone, rather than make an orphan entry.
+  const followContexts = (fresh: Settings, renamed?: { file: string; from: string; to: string }) => {
+    const loaded = clusters.getState().clusters
+    const idNow = (id: string, { file, name }: PriceEdit) => {
+      // An entry with no loaded context is known by its ID alone.
+      if (name === undefined) return fresh.clusters[id] ? id : undefined
+      const wanted = renamed && file === renamed.file && name === renamed.from ? renamed.to : name
+      return loaded.find((c) => c.file === file && c.name === wanted)?.id
+    }
+    const moved = Object.entries(priceEdits).map(([id, edit]) => {
+      const to = idNow(id, edit)
+      const name = loaded.find((c) => c.id === to)?.name ?? edit.name
+      return { id, to, edit: { ...edit, name } }
+    })
+    setPriceEdits(Object.fromEntries(moved.flatMap(({ to, edit }) => (to ? [[to, edit]] : []))))
+    setPriced((id) => {
+      const hit = moved.find((m) => m.id === id)
+      if (hit) return hit.to ?? ''
+      return id === '' || loaded.some((c) => c.id === id) || fresh.clusters[id] ? id : ''
+    })
   }
 
   const patch = (p: Partial<Settings>) => setSettings((s) => (s ? { ...s, ...p } : s))
@@ -214,12 +245,12 @@ export function SettingsDialog({
 
   const save = async () => {
     if (!settings) return
-    let costs
+    let costs = settings.costs
     const tagged = { ...settings.clusters }
     let editing = ''
     try {
-      costs = costsOfDraft(prices)
-      for (const [id, draft] of Object.entries(priceEdits)) {
+      if (priceDraft) costs = costsOfDraft(priceDraft)
+      for (const [id, { draft }] of Object.entries(priceEdits)) {
         if (!draft && !tagged[id]?.costs) continue
         editing = `${nameOf(id)}: `
         // An empty block still replaces the default prices.
@@ -299,8 +330,13 @@ export function SettingsDialog({
       ...Object.entries(settings?.clusters ?? {}).flatMap(([id, tags]) => (tags.costs ? [id] : [])),
     ]),
   ].map((id) => ({ id, name: nameOf(id) }))
+  const prices = priceDraft ?? draftOf(settings?.costs)
   const storedCosts = settings?.clusters[priced]?.costs
-  const ownPrices = priceEdits[priced] !== undefined ? priceEdits[priced] : storedCosts ? draftOf(storedCosts) : null
+  const ownPrices = priceEdits[priced] ? priceEdits[priced].draft : storedCosts ? draftOf(storedCosts) : null
+  const editOwnPrices = (draft: PriceDraft | null) => {
+    const info = infos.find((c) => c.id === priced)
+    setPriceEdits((e) => ({ ...e, [priced]: { file: info?.file, name: info?.name, draft } }))
+  }
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -608,9 +644,9 @@ export function SettingsDialog({
                   selected={priced}
                   onSelect={setPriced}
                   defaults={prices}
-                  onDefaults={setPrices}
+                  onDefaults={setPriceDraft}
                   own={ownPrices}
-                  onOwn={(draft) => setPriceEdits((e) => ({ ...e, [priced]: draft }))}
+                  onOwn={editOwnPrices}
                 />
               </Section>
             </TabsContent>

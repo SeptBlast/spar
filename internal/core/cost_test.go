@@ -377,10 +377,6 @@ func TestCost_InvalidConfiguredPrices(t *testing.T) {
 			setRawCosts(t, f, costs)
 			_, err := f.core.CostSummary(context.Background(), "dev", nil)
 			assert.Equal(t, apierr.Invalid, codeOf(t, err))
-
-			s, err := f.core.GetSettings(context.Background())
-			require.NoError(t, err)
-			assert.Equal(t, apierr.Invalid, codeOf(t, f.core.SaveSettings(context.Background(), s)))
 		})
 	}
 }
