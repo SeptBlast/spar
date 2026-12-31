@@ -296,3 +296,19 @@ clusters:
 	assert.NotContains(t, got, "anything")
 	assert.Len(t, c.Warnings(), 4, got)
 }
+
+func TestCloneEqualsOriginalWithMetricsAndCosts(t *testing.T) {
+	c := &Config{Clusters: map[string]ClusterTags{"dev": {
+		Metrics: &MetricsSource{Mode: "url", URL: "https://prom.example"},
+		Costs:   &Costs{GPUHour: map[string]float64{"H100": 1}},
+	}}}
+	orig := c.Clusters["dev"]
+	for name, copied := range map[string]ClusterTags{"Clone": c.Clone().Clusters["dev"], "Unbound": orig.Unbound()} {
+		assert.True(t, copied.Equal(orig), name)
+		assert.NotSame(t, orig.Metrics, copied.Metrics, name)
+		assert.NotSame(t, orig.Costs, copied.Costs, name)
+		copied.Metrics.Tenant = "t"
+		assert.False(t, copied.Equal(orig), name)
+		assert.Empty(t, orig.Metrics.Tenant, name)
+	}
+}

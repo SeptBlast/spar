@@ -349,6 +349,21 @@ describe('SettingsDialog cluster prices', () => {
     expect(sent.clusters.c1).toEqual({ ...stored, readOnly: true })
   })
 
+  it('saves edited cluster prices together with its cleaned metrics source', async () => {
+    const saved: Settings[] = []
+    const metrics = { mode: 'off', url: 'https://left.over' } as const
+    const dialog = await open({ c1: { production: false, readOnly: false, metrics, costs: { cpuCoreHour: 1 } } }, saved, 'c1')
+    const cpu = await within(dialog).findByRole('textbox', { name: 'CPU core per hour' })
+    await userEvent.clear(cpu)
+    await userEvent.type(cpu, '2')
+    expect((await save(dialog, saved)).clusters.c1).toStrictEqual({
+      production: false,
+      readOnly: false,
+      metrics: { mode: 'off' },
+      costs: { cpuCoreHour: 2 },
+    })
+  })
+
   it('keeps an empty override and names the cluster of a bad price', async () => {
     const saved: Settings[] = []
     const dialog = await open({ c1: { production: false, readOnly: false, costs: { cpuCoreHour: 1 } } }, saved, 'c1')
