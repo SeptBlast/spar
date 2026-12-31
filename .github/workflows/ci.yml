@@ -3,12 +3,16 @@ name: CI
 # The single pipeline for pull requests, main, the weekly scan and releases,
 # run in stages:
 #
+#   0. changes    is this pull request documentation only?
 #   1. checks     title, dco, go, web, govulncheck, npm-audit, licences, codeql
 #   2. integrate  e2e, build, sonar           (after go and web)
 #   3. release    release, cask               (tag vX.Y.Z, or a manual dry run)
 #
 # Which jobs run:
 #   pull request       stages 1-2 (title and dco only on pull requests)
+#   docs-only PR       title, dco and a spell check only: a pull request that
+#                      changes nothing but docs/, *.md, LICENSE and NOTICE skips
+#                      every build and test job (scripts/ci/code-changed.sh)
 #   push to main       stages 1-2 without title and dco
 #   tag vX.Y.Z         go, web, e2e, govulncheck, npm-audit, licences, then release
 #                      and cask; a failing check stops the release
@@ -57,6 +61,37 @@ env:
   GOVULNCHECK_VERSION: v1.11.0
 
 jobs:
+  # ── Stage 0: changes ─────────────────────────────────────────────────────
+
+  changes:
+    # Every event except a documentation-only pull request reports code=true
+    # and runs the full pipeline. Skipped jobs report success, so the required
+    # checks (go, web, e2e, build) pass on a docs-only pull request.
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            scripts/ci/code-changed.sh "$BASE" "$HEAD" >>"$GITHUB_OUTPUT"
+          else
+            echo code=true >>"$GITHUB_OUTPUT"
+          fi
+      - name: Spell (the go job runs it when code changed)
+        if: steps.diff.outputs.code == 'false'
+        run: pipx run codespell==2.4.1
+
   # ── Stage 1: checks ──────────────────────────────────────────────────────
 
   title:
@@ -104,7 +139,8 @@ jobs:
         run: scripts/ci/dco.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
 
   go:
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -136,7 +172,8 @@ jobs:
           retention-days: 1
 
   web:
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -160,6 +197,8 @@ jobs:
           retention-days: 1
 
   govulncheck:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -172,6 +211,8 @@ jobs:
         run: go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...
 
   npm-audit:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -191,7 +232,8 @@ jobs:
     # Fails when a Go module linked into the app or an npm package bundled into
     # the UI carries a licence outside the allow-list in
     # scripts/third-party-notices.sh.
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -212,7 +254,8 @@ jobs:
   codeql:
     # Code scanning needs a public repository or GitHub Advanced Security.
     # Tags are skipped: the same commit was already analysed on main.
-    if: ${{ !github.event.repository.private && !startsWith(github.ref, 'refs/tags/') }}
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' && !github.event.repository.private && !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
