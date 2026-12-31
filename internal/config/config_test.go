@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/SeptBlast/spar/internal/apierr"
 )
 
@@ -149,4 +152,53 @@ func TestPersistWritesWhereLoaded(t *testing.T) {
 	if want := (ClusterTags{ReadOnly: true, File: "/k", Context: "a"}); got.Tags("a") != want {
 		t.Fatalf("tags = %+v", got.Tags("a"))
 	}
+}
+
+func TestLoadMetricsSourceKeys(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, fileName), []byte(`version: 1
+clusters:
+  dev:
+    readOnly: false
+    production: false
+    metrics:
+      mode: service
+      namespace: monitoring
+      service: prometheus-operated
+      port: 9090
+      scheme: https
+      pathPrefix: /prometheus
+      url: https://prom.example
+      tenant: t1
+      auth: basic
+      username: u
+      caFile: ~/ca.pem
+`), 0o600))
+	c, err := Load(dir)
+	require.NoError(t, err)
+	assert.Empty(t, c.Warnings())
+	want := MetricsSource{
+		Mode: "service", Namespace: "monitoring", Service: "prometheus-operated", Port: "9090", Scheme: "https",
+		PathPrefix: "/prometheus", URL: "https://prom.example", Tenant: "t1", Auth: "basic", Username: "u", CAFile: "~/ca.pem",
+	}
+	assert.Equal(t, want, c.Tags("dev").MetricsSource())
+
+	// A clone shares nothing, and equality is by value.
+	clone := c.Clone()
+	assert.True(t, clone.Tags("dev").Equal(c.Tags("dev")))
+	clone.Clusters["dev"].Metrics.Tenant = "t2"
+	assert.Equal(t, "t1", c.Tags("dev").MetricsSource().Tenant)
+	assert.False(t, clone.Tags("dev").Equal(c.Tags("dev")))
+	assert.False(t, ClusterTags{}.Equal(ClusterTags{Metrics: &MetricsSource{}}))
+}
+
+func TestLoadWarnsAboutUnknownMetricsKeys(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, fileName),
+		[]byte("version: 1\nclusters:\n  dev:\n    metrics:\n      password: hunter2\n"), 0o600))
+	c, err := Load(dir)
+	require.NoError(t, err)
+	require.Len(t, c.Warnings(), 1)
+	assert.Contains(t, c.Warnings()[0], "clusters.dev.metrics.password")
+	assert.NotContains(t, c.Warnings()[0], "hunter2")
 }

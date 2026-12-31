@@ -17,6 +17,7 @@ import (
 
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/cluster"
+	"github.com/SeptBlast/spar/internal/config"
 	"github.com/SeptBlast/spar/internal/core"
 	"github.com/SeptBlast/spar/internal/event"
 )
@@ -443,4 +444,32 @@ func TestEmitterNoopAfterShutdown(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("emitted %d events, want 1 (none after Shutdown)", n)
 	}
+}
+
+func (s *stubAPI) MetricsSource(_ context.Context, id string) (core.MetricsSourceStatus, error) {
+	return core.MetricsSourceStatus{Endpoint: "status:" + id}, nil
+}
+
+func (s *stubAPI) TestMetricsSource(_ context.Context, id string, src config.MetricsSource, secret string) (core.MetricsSourceStatus, error) {
+	return core.MetricsSourceStatus{Endpoint: "test:" + id + ":" + src.URL + ":" + secret}, nil
+}
+
+func (s *stubAPI) SetMetricsSecret(_ context.Context, id, secret string, expect core.MetricsSecretTarget) error {
+	s.gotID = id + ":" + secret + ":" + expect.File + ":" + expect.Context + ":" + expect.Origin
+	return nil
+}
+
+func TestAppPassesMetricsSourceArguments(t *testing.T) {
+	stub := &stubAPI{}
+	a := NewWithAPI(stub)
+	a.Startup(context.Background())
+
+	st, err := a.MetricsSource("c1")
+	require.NoError(t, err)
+	assert.Equal(t, "status:c1", st.Endpoint)
+	st, err = a.TestMetricsSource("c1", config.MetricsSource{URL: "u"}, "s")
+	require.NoError(t, err)
+	assert.Equal(t, "test:c1:u:s", st.Endpoint)
+	require.NoError(t, a.SetMetricsSecret("c1", "s", core.MetricsSecretTarget{File: "f", Context: "x", Origin: "o"}))
+	assert.Equal(t, "c1:s:f:x:o", stub.gotID)
 }

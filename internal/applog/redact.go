@@ -40,8 +40,9 @@ func scrub(s string) string {
 // userinfo, query and fragment. It is for the audit log and messages.
 func SafeRef(ref string) string {
 	u, err := url.Parse(ref)
-	// Opaque is "user:password@host" written without "//".
-	if err != nil || u.Opaque != "" {
+	// Opaque is "user:password@host" written without "//"; a scheme with no
+	// host ("https:/user:password@host") leaves the same in the path.
+	if err != nil || u.Opaque != "" || u.Scheme != "" && u.Scheme != "file" && u.Host == "" {
 		return "unreadable"
 	}
 	if u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" {

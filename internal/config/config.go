@@ -32,6 +32,42 @@ type ClusterTags struct {
 	// cluster.Manager owns both fields.
 	File    string `json:"file,omitempty"`
 	Context string `json:"context,omitempty"`
+	// Metrics configures the cluster's Prometheus source; nil means detect it.
+	// Its value is never changed in place, so copies may share it.
+	Metrics *MetricsSource `json:"metrics,omitempty"`
+}
+
+// MetricsSource says where a cluster's Prometheus or Mimir API is. It holds no
+// secret: the password or token of a direct URL is kept in the Keychain.
+type MetricsSource struct {
+	Mode      string `json:"mode,omitempty"`      // auto (default) | service | url | off
+	Namespace string `json:"namespace,omitempty"` // service mode
+	Service   string `json:"service,omitempty"`
+	Port      string `json:"port,omitempty"`   // name or number
+	Scheme    string `json:"scheme,omitempty"` // http (default) | https
+	// PathPrefix is put before /api/v1 in service mode.
+	PathPrefix string `json:"pathPrefix,omitempty"`
+	URL        string `json:"url,omitempty"`    // url mode
+	Tenant     string `json:"tenant,omitempty"` // X-Scope-OrgID
+	Auth       string `json:"auth,omitempty"`   // none | basic | bearer (url mode)
+	Username   string `json:"username,omitempty"`
+	CAFile     string `json:"caFile,omitempty"`
+}
+
+// MetricsSource returns the metrics settings of t: the zero value, detection,
+// when none are set.
+func (t ClusterTags) MetricsSource() MetricsSource {
+	if t.Metrics == nil {
+		return MetricsSource{}
+	}
+	return *t.Metrics
+}
+
+// Equal reports whether t and u hold the same settings.
+func (t ClusterTags) Equal(u ClusterTags) bool {
+	sameMetrics := (t.Metrics == nil) == (u.Metrics == nil) && t.MetricsSource() == u.MetricsSource()
+	t.Metrics, u.Metrics = nil, nil
+	return sameMetrics && t == u
 }
 
 // Unbound returns t without its binding: the tags alone.
@@ -83,6 +119,10 @@ func (c *Config) Clone() *Config {
 	if c.Clusters != nil {
 		out.Clusters = make(map[string]ClusterTags, len(c.Clusters))
 		for k, v := range c.Clusters {
+			if v.Metrics != nil {
+				m := *v.Metrics
+				v.Metrics = &m
+			}
 			out.Clusters[k] = v
 		}
 	}

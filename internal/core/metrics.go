@@ -66,11 +66,13 @@ func (c *Core) metricsServed(id string, conn *cluster.Conn, resource string) (bo
 	return served, nil
 }
 
-// forgetMetrics drops a cluster's cached discovery results.
+// forgetMetrics drops a cluster's cached discovery results and metrics source.
 func (c *Core) forgetMetrics(id string) {
 	c.metricsMu.Lock()
 	delete(c.metricsAPI, metricsProbeKey{id, podMetricsGVR.Resource})
 	delete(c.metricsAPI, metricsProbeKey{id, nodeMetricsGVR.Resource})
+	delete(c.metricsSources, id)
+	delete(c.metricsReviews, id)
 	c.metricsMu.Unlock()
 }
 

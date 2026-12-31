@@ -435,6 +435,27 @@ func (a *App) ContainerMetrics(ref stream.ObjectRef) (map[string]core.Usage, err
 	})
 }
 
+// MetricsSource binds core.API.MetricsSource.
+func (a *App) MetricsSource(clusterID string) (core.MetricsSourceStatus, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.MetricsSourceStatus, error) {
+		return api.MetricsSource(ctx, clusterID)
+	})
+}
+
+// TestMetricsSource binds core.API.TestMetricsSource.
+func (a *App) TestMetricsSource(clusterID string, src config.MetricsSource, secret string) (core.MetricsSourceStatus, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.MetricsSourceStatus, error) {
+		return api.TestMetricsSource(ctx, clusterID, src, secret)
+	})
+}
+
+// SetMetricsSecret binds core.API.SetMetricsSecret.
+func (a *App) SetMetricsSecret(clusterID, secret string, expect core.MetricsSecretTarget) error {
+	return call0(a, func(ctx context.Context, api core.API) error {
+		return api.SetMetricsSecret(ctx, clusterID, secret, expect)
+	})
+}
+
 // Debug binds core.API.Debug.
 func (a *App) Debug() (core.DebugInfo, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.DebugInfo, error) { return api.Debug(ctx) })

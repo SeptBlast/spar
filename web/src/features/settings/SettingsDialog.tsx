@@ -21,6 +21,18 @@ import type { ClusterTags, Settings } from '@/transport/types'
 import { useAppSettings } from './appSettings'
 import { ConfigErrorNotice } from './ConfigErrorNotice'
 import { KubeconfigEditor } from './KubeconfigEditor'
+import { MetricsSettings } from './MetricsSettings'
+import {
+  addDropped,
+  cleanSource,
+  DROP_REASONS,
+  needsSecret,
+  originOf,
+  sameContext,
+  typedSecret,
+  type DroppedSecret,
+  type TypedSecret,
+} from './metricsSource'
 
 const NO_TAGS: ClusterTags = { production: false, readOnly: false }
 
@@ -116,6 +128,18 @@ export function SettingsDialog({
   const close = (o: boolean) => (o ? onOpenChange(true) : guard(() => onOpenChange(false)))
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // Typed metrics secrets by cluster ID, until Save stores them. Never read
+  // back. A context change can give an ID to another cluster, so it drops them,
+  // and the backend checks each still belongs to what it was typed for. What is
+  // not stored stays listed, and keeps the dialog open.
+  const [secrets, setSecrets] = useState<{
+    values: Record<string, TypedSecret>
+    dropped: DroppedSecret[]
+    /** The last Save stored the settings but left secrets behind. */
+    saved: boolean
+  }>({ values: {}, dropped: [], saved: false })
+  // The settings as loaded, for what the backend can already say about them.
+  const [stored, setStored] = useState<Settings | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -125,6 +149,8 @@ export function SettingsDialog({
       ([s, f]) => {
         if (cancelled) return
         setSettings(s)
+        setStored(s)
+        setSecrets({ values: {}, dropped: [], saved: false })
         setSourcesText(s.kubeconfigSources.join('\n'))
         setFiles(f ?? [])
       },
@@ -139,9 +165,20 @@ export function SettingsDialog({
 
   // A kubeconfig edit moves cluster tags and hotbar slots on disk: take the
   // new ones, so a later Save does not write back the old snapshot.
-  const refreshContexts = async () => {
+  const refreshContexts = async (renamed?: { file: string; from: string; to: string }) => {
+    // First: nothing typed for an old ID may be saved against a new one. A
+    // renamed context is listed by its new name, so typing it again clears it.
+    setSecrets((s) => {
+      const typed = Object.values(s.values)
+        .filter((v) => v.value)
+        .map((v) => ({ file: v.file, context: v.context, reason: 'contexts' as const }))
+      const follow = (d: DroppedSecret) =>
+        renamed && d.file === renamed.file && d.context === renamed.from ? { ...d, context: renamed.to } : d
+      return { ...s, values: {}, dropped: addDropped(s.dropped, typed).map(follow) }
+    })
     try {
       const fresh = await t.call('GetSettings')
+      setStored(fresh)
       setSettings((s) => (s ? { ...s, clusters: fresh.clusters, hotbar: fresh.hotbar } : s))
       clusters.setState({ hotbar: fresh.hotbar })
       await clusters.getState().refresh()
@@ -171,6 +208,9 @@ export function SettingsDialog({
         .split('\n')
         .map((x) => x.trim())
         .filter(Boolean),
+      clusters: Object.fromEntries(
+        Object.entries(settings.clusters).map(([id, tags]) => [id, { ...tags, metrics: cleanSource(tags.metrics) }]),
+      ),
     }
     setSaving(true)
     try {
@@ -181,6 +221,31 @@ export function SettingsDialog({
       setSaving(false)
       return
     }
+    // A secret is bound to the saved URL, so it is stored after it. The backend
+    // refuses one whose ID no longer is what it was typed for.
+    const typed = Object.entries(secrets.values).filter(([id, s]) => s.value && needsSecret(next.clusters[id]?.metrics))
+    const lost: DroppedSecret[] = []
+    try {
+      for (const [id, { value, ...expected }] of typed) {
+        const { file, context } = expected
+        if (expected.origin !== originOf(next.clusters[id]?.metrics?.url)) {
+          lost.push({ file, context, reason: 'url' })
+          continue
+        }
+        try {
+          await t.call('SetMetricsSecret', id, value, expected)
+        } catch (e) {
+          if (toSparError(e).code !== 'conflict') throw e
+          lost.push({ file, context, reason: 'contexts' })
+        }
+      }
+    } catch (e) {
+      setError(`Settings saved, but the metrics secret was not: ${toSparError(e).message}`)
+      setSaving(false)
+      return
+    }
+    const unsaved = addDropped(secrets.dropped, lost).length > 0
+    setSecrets((s) => ({ values: {}, dropped: addDropped(s.dropped, lost), saved: unsaved }))
     // Saved: refreshing the views is best effort and must not read as a failed save.
     setError(null)
     // The save rewrote config.yaml, so a load error or warnings no longer hold.
@@ -188,6 +253,11 @@ export function SettingsDialog({
     clusters.setState({ hotbar: next.hotbar })
     await clusters.getState().refresh().catch(() => {})
     setFiles((await t.call('ListKubeconfigFiles').catch(() => [] as string[])) ?? [])
+    if (unsaved) {
+      await refreshContexts()
+      setSaving(false)
+      return
+    }
     setSaving(false)
     close(false)
   }
@@ -212,6 +282,7 @@ export function SettingsDialog({
               <TabsTrigger value="general">General</TabsTrigger>
               <TabsTrigger value="sources">Kubeconfig sources</TabsTrigger>
               <TabsTrigger value="clusters">Clusters</TabsTrigger>
+              <TabsTrigger value="metrics">Metrics</TabsTrigger>
               <TabsTrigger value="hotbar">Hotbar</TabsTrigger>
               <TabsTrigger value="files">Kubeconfig files</TabsTrigger>
             </TabsList>
@@ -424,6 +495,31 @@ export function SettingsDialog({
               </Section>
             </TabsContent>
 
+            <TabsContent value="metrics">
+              <Section>
+                <MetricsSettings
+                  saved={stored?.clusters ?? {}}
+                  edited={settings.clusters}
+                  secrets={Object.fromEntries(Object.entries(secrets.values).map(([id, s]) => [id, s.value]))}
+                  onChange={(id, metrics) => setTags(id, { metrics })}
+                  onSecret={(id, v) => {
+                    const cluster = infos.find((c) => c.id === id)
+                    if (!cluster) return
+                    const src = settings.clusters[id]?.metrics
+                    setSecrets((s) => {
+                      const typed = typedSecret(s.values[id], v, cluster, src)
+                      const again = { file: cluster.file, context: cluster.name }
+                      return {
+                        ...s,
+                        values: { ...s.values, [id]: typed },
+                        dropped: v ? s.dropped.filter((d) => !sameContext(d, again)) : s.dropped,
+                      }
+                    })
+                  }}
+                />
+              </Section>
+            </TabsContent>
+
             <TabsContent value="hotbar">
               <Section>
                 {settings.hotbar.length === 0 && (
@@ -492,7 +588,7 @@ export function SettingsDialog({
                   key={file}
                   path={file}
                   onDirtyChange={setFileDirty}
-                  onChanged={() => void refreshContexts()}
+                  onChanged={(renamed) => void refreshContexts(renamed && { file, ...renamed })}
                 />
               ) : (
                 <p className="text-xs text-muted-foreground">
@@ -501,6 +597,27 @@ export function SettingsDialog({
               )}
             </TabsContent>
           </Tabs>
+        )}
+        {secrets.dropped.length > 0 && (
+          <ul role="alert" className="grid gap-1 text-xs text-status-error">
+            {secrets.dropped.map((d) => (
+              <li key={`${d.file}\n${d.context}`} className="flex items-center gap-2">
+                <span className="min-w-0 break-all">
+                  {secrets.saved && 'Settings saved. '}
+                  {DROP_REASONS[d.reason]} ({d.context} in {d.file})
+                </span>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="ml-auto"
+                  aria-label={`Dismiss ${d.context}`}
+                  onClick={() => setSecrets((s) => ({ ...s, dropped: s.dropped.filter((x) => !sameContext(x, d)) }))}
+                >
+                  Dismiss
+                </Button>
+              </li>
+            ))}
+          </ul>
         )}
         {settings && error && (
           <p role="alert" className="text-xs text-status-error">
