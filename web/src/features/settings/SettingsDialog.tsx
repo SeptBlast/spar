@@ -308,8 +308,12 @@ export function SettingsDialog({
     setSecrets((s) => ({ values: {}, dropped: addDropped(s.dropped, lost), saved: unsaved }))
     // Saved: refreshing the views is best effort and must not read as a failed save.
     setError(null)
-    // The save rewrote config.yaml, so a load error or warnings no longer hold.
-    useAppSettings.getState().apply({ ...next, configError: undefined, configWarnings: undefined })
+    // The save rewrote config.yaml: ask which load errors and warnings still
+    // hold (bad prices do).
+    const fresh = await t.call('GetSettings').catch(() => undefined)
+    const notices = { configError: fresh?.configError, configWarnings: fresh?.configWarnings }
+    setSettings((s) => (s ? { ...s, ...notices } : s))
+    useAppSettings.getState().apply({ ...next, ...notices })
     clusters.setState({ hotbar: next.hotbar })
     await clusters.getState().refresh().catch(() => {})
     setFiles((await t.call('ListKubeconfigFiles').catch(() => [] as string[])) ?? [])

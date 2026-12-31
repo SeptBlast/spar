@@ -201,6 +201,8 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	next.DebugImage = storedImage(s.DebugImage)
 	next.NodeShellImage = storedImage(s.NodeShellImage)
 	next.Costs = storedCosts(s.Costs)
+	// Unchanged bad prices are saved as they are: keep saying so.
+	next.CheckPrices()
 	changes := diffSettings(prev, sources, s.Clusters)
 	switch {
 	case next.CloudKubeconfigs && !prev.CloudKubeconfigs:

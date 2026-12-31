@@ -57,10 +57,7 @@ func (c *Config) decode(b []byte) error {
 	}
 	c.Version = Version
 	c.checkKeys(raw)
-	c.checkCosts("costs", c.Costs)
-	for _, id := range slices.Sorted(maps.Keys(c.Clusters)) {
-		c.checkCosts("clusters."+id+".costs", c.Clusters[id].Costs)
-	}
+	c.CheckPrices()
 	return nil
 }
 
@@ -106,6 +103,15 @@ func versionOf(raw rawMap) (int, error) {
 		return int(n), nil
 	}
 	return 0, nil
+}
+
+// CheckPrices adds a warning for every block of prices the Cost view will
+// refuse. Load runs it, and so must a rewrite that keeps such prices.
+func (c *Config) CheckPrices() {
+	c.checkCosts("costs", c.Costs)
+	for _, id := range slices.Sorted(maps.Keys(c.Clusters)) {
+		c.checkCosts("clusters."+id+".costs", c.Clusters[id].Costs)
+	}
 }
 
 // checkCosts warns about prices the Cost view will refuse.

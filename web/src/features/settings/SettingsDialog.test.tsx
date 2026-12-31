@@ -100,9 +100,12 @@ describe('SettingsDialog', () => {
 
   it('shows the config.yaml load error under General until a save succeeds', async () => {
     useAppSettings.getState().apply({ ...SETTINGS, configError: 'a copy was kept at /tmp/copy' })
+    let configError: string | undefined = 'a copy was kept at /tmp/copy'
     await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
-      GetSettings: async () => ({ ...SETTINGS, configError: 'a copy was kept at /tmp/copy' }),
-      SaveSettings: async () => {},
+      GetSettings: async () => ({ ...SETTINGS, configError }),
+      SaveSettings: async () => {
+        configError = undefined
+      },
     })
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('a copy was kept at /tmp/copy')
@@ -111,18 +114,24 @@ describe('SettingsDialog', () => {
     await waitFor(() => expect(useAppSettings.getState().configError).toBeUndefined())
   })
 
-  it('lists config.yaml warnings until a save succeeds', async () => {
+  it.each([
+    ['a save clears', undefined],
+    ['still reported after a save', ['costs: the CPU price must be between 0 and 1000000']],
+  ])('lists config.yaml warnings and then those %s', async (_name, after) => {
     useAppSettings.getState().apply({ ...SETTINGS, configWarnings: ['unknown key logBuffer'] })
+    let warnings: string[] | undefined = ['unknown key logBuffer']
     await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
-      GetSettings: async () => ({ ...SETTINGS, configWarnings: ['unknown key logBuffer'] }),
-      SaveSettings: async () => {},
+      GetSettings: async () => ({ ...SETTINGS, configWarnings: warnings }),
+      SaveSettings: async () => {
+        warnings = after
+      },
     })
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     const list = await within(dialog).findByRole('list', { name: 'config.yaml warnings' })
     expect(within(list).getByRole('listitem')).toHaveTextContent('unknown key logBuffer')
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(useAppSettings.getState().configWarnings).toBeUndefined())
+    await waitFor(() => expect(useAppSettings.getState().configWarnings).toEqual(after))
   })
 
   it('opens the logs folder and names it', async () => {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -146,4 +147,35 @@ func TestClusterPriceChangeAudit(t *testing.T) {
 	assert.Contains(t, detail, "prices changed")
 	assert.NotContains(t, detail, "own->own")
 	assert.NotContains(t, detail, "1234")
+}
+
+func TestSaveSettingsKeepsPriceWarnings(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	next := f.core.clusters.Config()
+	next.Costs = &config.Costs{CPUCoreHour: -1}
+	next.SetTags("dev", config.ClusterTags{Costs: &config.Costs{CPUCoreHour: -1}})
+	require.NoError(t, f.core.clusters.UpdateConfig(next, nil))
+
+	warnings := func() []string {
+		s, err := f.core.GetSettings(ctx)
+		require.NoError(t, err)
+		require.NoError(t, f.core.SaveSettings(ctx, s))
+		s, err = f.core.GetSettings(ctx)
+		require.NoError(t, err)
+		return s.ConfigWarnings
+	}
+	got := warnings()
+	require.Len(t, got, 2, "still invalid, so still reported")
+	assert.True(t, strings.HasPrefix(got[0], "costs: "), got[0])
+	assert.True(t, strings.HasPrefix(got[1], "clusters.dev.costs: "), got[1])
+
+	s, err := f.core.GetSettings(ctx)
+	require.NoError(t, err)
+	s.Costs = config.Costs{CPUCoreHour: 1}
+	tags := s.Clusters["dev"]
+	tags.Costs = nil
+	s.Clusters["dev"] = tags
+	require.NoError(t, f.core.SaveSettings(ctx, s))
+	assert.Empty(t, warnings())
 }
