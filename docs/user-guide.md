@@ -502,3 +502,4 @@ For maintainers:
 - GitOps: `internal/core/gitops.go`, `internal/resources/gitops.go`, `web/src/features/gitops/`
 - Port forwarding: `internal/forward/`, `internal/core/forward.go`, `web/src/features/forwards/`
 - Compare: `web/src/features/compare/`; GPU: `internal/resources/accelerator.go`, `web/src/features/gpu/`, `features/overview/`
+
