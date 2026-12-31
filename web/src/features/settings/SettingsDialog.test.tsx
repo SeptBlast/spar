@@ -73,7 +73,7 @@ describe('SettingsDialog', () => {
       },
     })
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
-    await userEvent.click(within(dialog).getByRole('tab', { name: 'Kubeconfig sources' }))
+    await userEvent.click(await within(dialog).findByRole('tab', { name: 'Kubeconfig sources' }))
     const cloud = within(dialog).getByRole('checkbox', { name: /cloud accounts.*\.spar\/kubeconfigs/ })
     expect(cloud).toBeChecked()
     await userEvent.click(cloud)
