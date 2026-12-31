@@ -5,6 +5,7 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 ## Unreleased
 
 ### Added
+- Metrics charts: CPU, memory, network and filesystem over the last 1h, 6h, 24h or 7d on pod and node details, and CPU and memory in each container section, from the cluster's Prometheus or Mimir. The last hour refreshes at the metrics poll interval; missing samples show as gaps.
 - Metrics: CPU and Memory columns on the Nodes table, usage bars in node and pod **Resources** cards, and per-container usage in pod details, from metrics-server where the cluster has it. The Resources cards' **Usage** column (requested over allocatable) is renamed **Requested %**. CPU and Memory in the Pods and Nodes tables use the cards' units (`118.53`, `1.5Gi`, not `118525m`, `1536Mi`), and a usage bar's label shows the real share above 100%.
 - Metrics sources: Spar finds each cluster's Prometheus or Mimir (reached through the API server) or uses the Service or URL you set in **Settings > Metrics**, with a tenant header, basic or bearer authentication and a **Test** button. Passwords and tokens are kept in the macOS Keychain, never in `config.yaml`.
 - Cost: a **Cost** entry in the navigation tree prices what pods request, per namespace and per workload, per hour and per month, using the CPU, memory and GPU prices you set in **Settings > Prices** (`costs` in `config.yaml`), by default or per cluster (`clusters.<id>.costs`, which replaces the default prices for that cluster).

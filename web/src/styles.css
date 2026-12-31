@@ -102,6 +102,14 @@
   --usage-ok: oklch(0.5 0.13 150);
   --usage-warn: oklch(0.52 0.1 70);
   --usage-high: oklch(0.5 0.13 27);
+
+  /* Chart series, in order (features/metrics/TimeSeriesChart.tsx). */
+  --chart-1: oklch(0.55 0.15 250);
+  --chart-2: oklch(0.55 0.15 55);
+  --chart-3: oklch(0.55 0.15 150);
+  --chart-4: oklch(0.55 0.15 300);
+  --chart-5: oklch(0.55 0.15 27);
+  --chart-6: oklch(0.55 0.15 200);
 }
 
 .dark {
@@ -150,6 +158,14 @@
   --usage-ok: oklch(0.72 0.13 150);
   --usage-warn: oklch(0.78 0.13 75);
   --usage-high: oklch(0.72 0.13 27);
+
+  /* Chart series, in order (features/metrics/TimeSeriesChart.tsx). */
+  --chart-1: oklch(0.75 0.13 250);
+  --chart-2: oklch(0.75 0.13 55);
+  --chart-3: oklch(0.75 0.13 150);
+  --chart-4: oklch(0.75 0.13 300);
+  --chart-5: oklch(0.75 0.13 27);
+  --chart-6: oklch(0.75 0.13 200);
 }
 
 @layer base {

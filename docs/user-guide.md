@@ -125,6 +125,20 @@ With metrics-server installed, current usage also appears in:
 
 Usage is read only while the table or detail is on screen, every *Metrics poll* seconds (Settings). Without metrics-server a one-line notice says so.
 
+### Charts
+
+With a [metrics source](#metrics-sources), details also chart usage over time:
+
+| Detail | Charts |
+|---|---|
+| Pod | CPU, memory, network (received and transmitted), filesystem |
+| Each container of a pod | CPU, memory |
+| Node | CPU, memory, network, filesystem |
+
+Pick **1h** (the default), **6h**, **24h** or **7d**. A range ends at its last whole step, so the newest point can be up to 15 s old at 1h, 90 s at 6h, 6 min at 24h and 42 min at 7d: a very young pod can show *No data* on the long ranges. Pods (with their containers) and nodes each keep their own choice until you quit Spar. The last hour refreshes every *Metrics poll* seconds while the window is visible; longer ranges are read when shown, when you change the range and when you press **Refresh charts**. CPU is in cores (millicores below one) and sizes in binary units (Mi, Gi). A single sample with none around it is drawn as a point. A break in a line means there was no sample, for example before the pod started; it is not zero. A chart says *No data* when the source has no series for it, shows the source's problem when there is none, and notes when more than 50 series were cut off.
+
+The charts use cAdvisor metrics (`container_*`) as the kubelet exposes them. Node charts read the node's own cgroup (`id="/"`). Where Prometheus does not keep it (kube-prometheus-stack drops series that belong to no pod), Spar adds up the node's containers instead and says so under the chart: that leaves out what the system uses outside containers. There is no node network chart then: pods on the host network each report the node's traffic, so a sum would be several times too high, and the chart is replaced by a line saying the node's own series are needed. A node's series are found by the `node` label, or, if Prometheus adds none, by `instance` being the node's name (Prometheus's own node discovery, as in the `prometheus` chart) or its internal address on port 10250. Node network leaves out virtual and cloud CNI interfaces (`lo`, `veth*`, `cali*`, `eni*`, `gke*`, `azv*` and the like); a bond is counted along with its member interfaces, so bonded nodes read about double. Some container runtimes report no filesystem usage per container.
+
 ## Detail panel
 
 Selecting an object opens the detail panel with three tabs: **Overview**, **YAML** and **Events**. The action bar has Logs, Shell and Debug (pods), Logs (all pods) (workloads and Services), Shell (nodes), Edit, Delete, Copy name and Copy kubectl command.
@@ -393,7 +407,7 @@ Per-cluster settings, including the Production and Read-only guards, stay with t
 
 ### Metrics sources
 
-Spar reads history and GPU figures from the cluster's Prometheus or Mimir. It never stores metrics. Pick a cluster in **Settings > Metrics**:
+Spar reads [chart history](#charts) and GPU figures from the cluster's Prometheus or Mimir. It never stores metrics. Pick a cluster in **Settings > Metrics**:
 
 | Source | What it does |
 |---|---|
@@ -431,7 +445,7 @@ Spar asks in a macOS dialog before a save that adds or changes a credential plug
 |---|---|---|---|
 | Informer grace (seconds) | 60 | 10 to 3600 | How long a watch keeps running after nothing shows it |
 | Log buffer (lines) | 100,000 | 1,000 to 1,000,000 | Lines a log tab keeps; applies to tabs opened afterwards |
-| Metrics poll (seconds) | 30 | 5 to 600 | How often the Pods and Nodes tables and pod and node details ask metrics-server, and the Storage views and claim table and detail read usage |
+| Metrics poll (seconds) | 30 | 5 to 600 | How often the Pods and Nodes tables and pod and node details ask metrics-server, and the Storage views and claim table and detail read usage; also how often the 1h charts refresh |
 
 ## Keyboard shortcuts
 

@@ -93,6 +93,36 @@ export interface MetricsSourceStatus {
   problem?: string
 }
 
+/** core.MetricsQuery: one chart. */
+export interface MetricsQuery {
+  cluster: string
+  target: 'pod' | 'container' | 'node'
+  namespace: string
+  /** The pod's or the node's name. */
+  name: string
+  container?: string
+  panel: 'cpu' | 'memory' | 'network' | 'filesystem'
+  range: '1h' | '6h' | '24h' | '7d'
+}
+
+/** metrics.Series: a point at every step of the range; v null is a gap. */
+export interface MetricsLine {
+  labels: Record<string, string> | null
+  points: { t: number; v: number | null }[]
+}
+
+/** core.MetricsSeries */
+export interface MetricsSeries {
+  /** cores, bytes or bytes/s. */
+  unit: string
+  series: MetricsLine[] | null
+  truncated: boolean
+  /** A node chart's source: the node's own cgroup, or the sum of its containers. */
+  basis?: 'node' | 'containers'
+  /** Why there is no chart; shown in its place. */
+  note?: string
+}
+
 /** cluster.DetectProvider result. */
 export type ClusterProvider = 'eks' | 'gke' | 'aks' | 'generic'
 
@@ -1031,6 +1061,8 @@ export interface ApiMethods {
   TestMetricsSource(clusterID: string, src: MetricsSource, secret: string): Promise<MetricsSourceStatus>
   /** Stores the direct URL's password or token in the Keychain; '' deletes it. conflict when the cluster is not as expected. */
   SetMetricsSecret(clusterID: string, secret: string, expect: MetricsSecretTarget): Promise<void>
+  /** One chart from the metrics source, up to now; not_found with the source's problem when there is none. */
+  QueryMetrics(q: MetricsQuery): Promise<MetricsSeries>
   Debug(): Promise<DebugInfo>
   GetSettings(): Promise<Settings>
   /** Validates (invalid), writes config.yaml and applies it live. */
@@ -1155,6 +1187,7 @@ export const API_METHODS = [
   'MetricsSource',
   'TestMetricsSource',
   'SetMetricsSecret',
+  'QueryMetrics',
   'Debug',
   'GetSettings',
   'SaveSettings',
