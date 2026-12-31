@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	"k8s.io/utils/clock"
 
 	"github.com/SeptBlast/spar/internal/apierr"
+	"github.com/SeptBlast/spar/internal/applog"
 	"github.com/SeptBlast/spar/internal/audit"
 	"github.com/SeptBlast/spar/internal/buildinfo"
 	"github.com/SeptBlast/spar/internal/cache"
@@ -26,6 +28,7 @@ import (
 	"github.com/SeptBlast/spar/internal/event"
 	"github.com/SeptBlast/spar/internal/forward"
 	"github.com/SeptBlast/spar/internal/helm"
+	"github.com/SeptBlast/spar/internal/metrics"
 	"github.com/SeptBlast/spar/internal/ops"
 	"github.com/SeptBlast/spar/internal/stream"
 )
@@ -60,6 +63,8 @@ type Deps struct {
 	Confirm func(title, message string) bool
 	// ConfigError, when set, says why config.yaml was not loaded.
 	ConfigError string
+	// Secrets keeps metrics credentials; nil means the macOS Keychain.
+	Secrets metrics.SecretStore
 }
 
 type (
@@ -150,9 +155,16 @@ type Core struct {
 	saveMu sync.Mutex
 
 	// metricsMu (a leaf) guards metricsAPI, the per-connection
-	// metrics.k8s.io discovery result.
-	metricsMu  sync.Mutex
-	metricsAPI map[metricsProbeKey]metricsProbe
+	// metrics.k8s.io discovery result, and metricsSources, the resolved
+	// Prometheus sources by cluster.
+	metricsMu      sync.Mutex
+	metricsAPI     map[metricsProbeKey]metricsProbe
+	metricsSources map[string]*metricsSource
+	// metricsReviews, also under metricsMu, is the last accepted credential
+	// check behind a proxied 401, by cluster.
+	metricsReviews map[string]metricsReview
+	// secrets keeps the credentials of direct metrics URLs.
+	secrets metrics.SecretStore
 
 	shutdownOnce sync.Once
 	// stopping is set once Shutdown begins: nothing new is written.
@@ -216,6 +228,10 @@ func New(deps Deps) *Core {
 		cloud:             &cloud.Client{},
 		cloudRuns:         map[string]context.CancelFunc{},
 		cloudFound:        map[string]cloud.Cluster{},
+		secrets:           deps.Secrets,
+	}
+	if c.secrets == nil {
+		c.secrets = metrics.NewKeychain()
 	}
 	if deps.ConfigError != "" {
 		c.configError.Store(&deps.ConfigError)
@@ -347,6 +363,9 @@ func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterT
 	if !c.clusters.Has(id) {
 		return apierr.New(apierr.NotFound, "cluster %q not found", id)
 	}
+	if err := validMetricsChange(prev, tags); err != nil {
+		return err
+	}
 	if clearsGuard(prev, tags) {
 		if err := c.confirm("Remove cluster protection?",
 			fmt.Sprintf("Cluster %q: %s", id, tagChange(prev, tags))); err != nil {
@@ -382,10 +401,29 @@ func enablesNodeShell(prev, next config.ClusterTags) bool {
 	return !prev.NodeShell && next.NodeShell
 }
 
+// loggedURL is the URL part of an audit line about m, which may be settings
+// about to be refused: a refused URL can hold a credential anywhere, so none
+// of it is written. Other modes never have theirs validated.
+func loggedURL(m config.MetricsSource) string {
+	switch {
+	case m.Mode != metrics.ModeURL:
+		return ""
+	case metrics.Validate(m) != nil:
+		return ", url refused"
+	}
+	return fmt.Sprintf(", url %q", clip(applog.SafeRef(m.URL), maxLoggedSetting))
+}
+
+// maxLoggedSetting bounds a metrics setting in the audit log.
+const maxLoggedSetting = 200
+
 func tagChange(prev, next config.ClusterTags) string {
 	s := fmt.Sprintf("readOnly %t->%t, production %t->%t", prev.ReadOnly, next.ReadOnly, prev.Production, next.Production)
 	if prev.NodeShell != next.NodeShell {
 		s += fmt.Sprintf(", nodeShell %t->%t", prev.NodeShell, next.NodeShell)
+	}
+	if m := next.MetricsSource(); m != prev.MetricsSource() {
+		s += fmt.Sprintf(", metrics source changed (mode %q%s)", clip(cmp.Or(m.Mode, metrics.ModeAuto), maxLoggedSetting), loggedURL(m))
 	}
 	return s
 }

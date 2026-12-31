@@ -363,8 +363,26 @@ Open with **⌘,**. Theme, text size and cluster list options apply at once and 
 | General | Theme (System, Light, Dark), text size, cluster list sort and hiding, informer grace, log buffer, metrics poll, logs folder, debug container and node shell images |
 | Kubeconfig sources | One absolute file or folder per line. `~/` is expanded. Empty means the defaults |
 | Clusters | Production, Read-only, Node shell and colour for each cluster |
+| Metrics | The [Prometheus or Mimir source](#metrics-sources) of each cluster |
 | Hotbar | Order and unpin |
 | Kubeconfig files | Edit a kubeconfig; rename, delete or set the namespace of a context |
+
+### Metrics sources
+
+Spar reads history and GPU figures from the cluster's Prometheus or Mimir. It never stores metrics. Pick a cluster in **Settings > Metrics**:
+
+| Source | What it does |
+|---|---|
+| Auto-detect | The default. Looks for a Service labelled `operated-prometheus=true`, then `app.kubernetes.io/name=prometheus`, then `app=prometheus,component=server`, and uses it if there is exactly one. With several, choose one of those listed. If you may not list Services cluster-wide, only the context's namespace is searched |
+| Service | A namespace, Service, port, scheme and path prefix, reached through the API server with your kubeconfig credentials. Needs `get` on `services/proxy` in that namespace |
+| Direct URL | An `https://` address, or `http://127.0.0.1` / `http://localhost` for a port-forward. A CA file under your home folder can be named; certificate checks cannot be turned off. Redirects are not followed |
+| Off | No metrics source |
+
+A **Tenant** is sent as `X-Scope-OrgID` (Mimir, Cortex). Basic and bearer authentication work only with a direct URL.
+
+The password or token is kept in the macOS Keychain (service `dev.spar.metrics`), not in `config.yaml`. Settings only shows *Saved* or *Not set*. It belongs to the URL's scheme and host: if you change either, enter it again. **Save** stores it; **Test** uses what you typed without storing it. A refusal by Prometheus is shown as such and does not disconnect the cluster.
+
+A detected source is kept until you reconnect, or change the source or its secret. If none was found, Spar looks again after 5 minutes.
 
 ### Cluster tags
 
@@ -481,6 +499,7 @@ metricsPollSeconds: 30
 | `informerGraceSeconds` | number | See [Intervals](#intervals); omitted or 0 means the default |
 | `logBufferLines` | number | Same |
 | `metricsPollSeconds` | number | Same |
+| `clusters.<id>.metrics` | map | [Metrics source](#metrics-sources): `mode` (`auto`, `service`, `url`, `off`), `namespace`, `service`, `port`, `scheme`, `pathPrefix`, `url`, `tenant`, `auth` (`none`, `basic`, `bearer`), `username`, `caFile`. Never a password or token |
 | `debugImage` | string | Debug container image; omitted means `busybox` |
 | `nodeShellImage` | string | Node shell image; omitted means `busybox` |
 

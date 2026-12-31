@@ -21,6 +21,8 @@ import type { ClusterTags, Settings } from '@/transport/types'
 import { useAppSettings } from './appSettings'
 import { ConfigErrorNotice } from './ConfigErrorNotice'
 import { KubeconfigEditor } from './KubeconfigEditor'
+import { MetricsSettings } from './MetricsSettings'
+import { cleanSource, needsSecret } from './metricsSource'
 
 const NO_TAGS: ClusterTags = { production: false, readOnly: false }
 
@@ -116,6 +118,10 @@ export function SettingsDialog({
   const close = (o: boolean) => (o ? onOpenChange(true) : guard(() => onOpenChange(false)))
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // Typed metrics secrets by cluster, until Save stores them. Never read back.
+  const [secrets, setSecrets] = useState<Record<string, string>>({})
+  // The settings as loaded, for what the backend can already say about them.
+  const [stored, setStored] = useState<Settings | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -125,6 +131,8 @@ export function SettingsDialog({
       ([s, f]) => {
         if (cancelled) return
         setSettings(s)
+        setStored(s)
+        setSecrets({})
         setSourcesText(s.kubeconfigSources.join('\n'))
         setFiles(f ?? [])
       },
@@ -171,6 +179,9 @@ export function SettingsDialog({
         .split('\n')
         .map((x) => x.trim())
         .filter(Boolean),
+      clusters: Object.fromEntries(
+        Object.entries(settings.clusters).map(([id, tags]) => [id, { ...tags, metrics: cleanSource(tags.metrics) }]),
+      ),
     }
     setSaving(true)
     try {
@@ -181,6 +192,17 @@ export function SettingsDialog({
       setSaving(false)
       return
     }
+    // A secret is bound to the saved URL, so it is stored after it.
+    try {
+      for (const [id, secret] of Object.entries(secrets)) {
+        if (secret && needsSecret(next.clusters[id]?.metrics)) await t.call('SetMetricsSecret', id, secret)
+      }
+    } catch (e) {
+      setError(`Settings saved, but the metrics secret was not: ${toSparError(e).message}`)
+      setSaving(false)
+      return
+    }
+    setSecrets({})
     // Saved: refreshing the views is best effort and must not read as a failed save.
     setError(null)
     // The save rewrote config.yaml, so a load error or warnings no longer hold.
@@ -212,6 +234,7 @@ export function SettingsDialog({
               <TabsTrigger value="general">General</TabsTrigger>
               <TabsTrigger value="sources">Kubeconfig sources</TabsTrigger>
               <TabsTrigger value="clusters">Clusters</TabsTrigger>
+              <TabsTrigger value="metrics">Metrics</TabsTrigger>
               <TabsTrigger value="hotbar">Hotbar</TabsTrigger>
               <TabsTrigger value="files">Kubeconfig files</TabsTrigger>
             </TabsList>
@@ -421,6 +444,18 @@ export function SettingsDialog({
                     )
                   })}
                 </ul>
+              </Section>
+            </TabsContent>
+
+            <TabsContent value="metrics">
+              <Section>
+                <MetricsSettings
+                  saved={stored?.clusters ?? {}}
+                  edited={settings.clusters}
+                  secrets={secrets}
+                  onChange={(id, metrics) => setTags(id, { metrics })}
+                  onSecret={(id, v) => setSecrets((s) => ({ ...s, [id]: v }))}
+                />
               </Section>
             </TabsContent>
 

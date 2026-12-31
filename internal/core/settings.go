@@ -166,6 +166,12 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	if err := prev.Writable(); err != nil {
 		return err
 	}
+	for id, tags := range s.Clusters {
+		if err := validMetricsChange(prev.Clusters[id], tags); err != nil {
+			ae := apierr.As(err)
+			return apierr.New(ae.Code, "cluster %q: %s", id, ae.Message)
+		}
+	}
 	next := prev.Clone()
 	next.DiscardWarnings()
 	next.Kubeconfigs = asWritten(sources, prev.Kubeconfigs)
@@ -259,7 +265,7 @@ func diffSettings(prev *config.Config, sources []string, clusters map[string]con
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
 		old, cur := prev.Clusters[id], clusters[id]
-		if old == cur {
+		if old.Equal(cur) {
 			continue
 		}
 		line := fmt.Sprintf("cluster %q: %s", id, tagChange(old, cur))

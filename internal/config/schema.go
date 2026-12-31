@@ -109,6 +109,7 @@ func versionOf(raw rawMap) (int, error) {
 func (c *Config) checkKeys(raw rawMap) {
 	top := jsonKeys(reflect.TypeFor[Config]())
 	entry := jsonKeys(reflect.TypeFor[ClusterTags]())
+	source := jsonKeys(reflect.TypeFor[MetricsSource]())
 	for _, k := range slices.Sorted(maps.Keys(raw)) {
 		known, exact := matchKey(k, top)
 		switch {
@@ -128,17 +129,28 @@ func (c *Config) checkKeys(raw rawMap) {
 		clusters, _ := raw[k].(map[string]any)
 		for _, id := range slices.Sorted(maps.Keys(clusters)) {
 			tags, _ := clusters[id].(map[string]any)
-			for _, f := range slices.Sorted(maps.Keys(tags)) {
-				name, exact := matchKey(f, entry)
-				path := "clusters." + id + "." + f
-				switch {
-				case exact:
-				case name != "":
-					c.warnings = append(c.warnings, caseWarning(path, name))
-				default:
-					c.warnings = append(c.warnings, fmt.Sprintf("unknown key %s%s; Spar ignores it and drops it the next time it saves", path, suggestion(f, entry)))
+			c.checkNestedKeys("clusters."+id, tags, entry)
+			for f, v := range tags {
+				if name, _ := matchKey(f, entry); name == "metrics" {
+					m, _ := v.(map[string]any)
+					c.checkNestedKeys("clusters."+id+"."+f, m, source)
 				}
 			}
+		}
+	}
+}
+
+// checkNestedKeys warns about the keys of an entry at path that Spar does not
+// know and so drops on the next save.
+func (c *Config) checkNestedKeys(path string, entry map[string]any, known []string) {
+	for _, f := range slices.Sorted(maps.Keys(entry)) {
+		name, exact := matchKey(f, known)
+		switch {
+		case exact:
+		case name != "":
+			c.warnings = append(c.warnings, caseWarning(path+"."+f, name))
+		default:
+			c.warnings = append(c.warnings, fmt.Sprintf("unknown key %s.%s%s; Spar ignores it and drops it the next time it saves", path, f, suggestion(f, known)))
 		}
 	}
 }

@@ -57,6 +57,11 @@ type API interface {
 	// NodeMetrics and ContainerMetrics are reads, allowed on read-only clusters.
 	NodeMetrics(ctx context.Context, clusterID string) (map[string]Usage, error)
 	ContainerMetrics(ctx context.Context, ref stream.ObjectRef) (map[string]Usage, error)
+	// MetricsSource and TestMetricsSource are reads; SetMetricsSecret changes
+	// only local state. All are allowed on read-only clusters.
+	MetricsSource(ctx context.Context, clusterID string) (MetricsSourceStatus, error)
+	TestMetricsSource(ctx context.Context, clusterID string, src config.MetricsSource, secret string) (MetricsSourceStatus, error)
+	SetMetricsSecret(ctx context.Context, clusterID, secret string) error
 	Debug(ctx context.Context) (DebugInfo, error)
 	GetSettings(ctx context.Context) (Settings, error)
 	SaveSettings(ctx context.Context, s Settings) error

@@ -47,6 +47,35 @@ export interface ClusterTags {
   nodeShell?: boolean
   /** Avatar colour override (any CSS colour); absent means derived. */
   color?: string
+  /** The Prometheus source; absent means detected. */
+  metrics?: MetricsSource
+}
+
+/** config.MetricsSource; it never holds a secret. */
+export interface MetricsSource {
+  mode?: 'auto' | 'service' | 'url' | 'off'
+  namespace?: string
+  service?: string
+  port?: string
+  scheme?: string
+  pathPrefix?: string
+  url?: string
+  tenant?: string
+  auth?: 'none' | 'basic' | 'bearer'
+  username?: string
+  caFile?: string
+}
+
+/** core.MetricsSourceStatus */
+export interface MetricsSourceStatus {
+  mode: 'service' | 'url' | 'none'
+  origin: 'configured' | 'detected'
+  endpoint: string
+  tenant: boolean
+  secretSet: boolean
+  dcgm: boolean
+  candidates?: string[]
+  problem?: string
 }
 
 /** cluster.DetectProvider result. */
@@ -935,6 +964,12 @@ export interface ApiMethods {
   NodeMetrics(clusterID: string): Promise<Record<string, Usage> | null>
   /** One pod's usage, keyed by container name. */
   ContainerMetrics(ref: ObjectRef): Promise<Record<string, Usage> | null>
+  /** Resolves the cluster's Prometheus source and probes it. */
+  MetricsSource(clusterID: string): Promise<MetricsSourceStatus>
+  /** Unsaved settings; the secret is used and not stored. */
+  TestMetricsSource(clusterID: string, src: MetricsSource, secret: string): Promise<MetricsSourceStatus>
+  /** Stores the direct URL's password or token in the Keychain; '' deletes it. */
+  SetMetricsSecret(clusterID: string, secret: string): Promise<void>
   Debug(): Promise<DebugInfo>
   GetSettings(): Promise<Settings>
   /** Validates (invalid), writes config.yaml and applies it live. */
@@ -1055,6 +1090,9 @@ export const API_METHODS = [
   'PodMetrics',
   'NodeMetrics',
   'ContainerMetrics',
+  'MetricsSource',
+  'TestMetricsSource',
+  'SetMetricsSecret',
   'Debug',
   'GetSettings',
   'SaveSettings',

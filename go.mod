@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
+	github.com/keybase/go-keychain v0.0.1
 	github.com/stretchr/testify v1.12.1
 	github.com/wailsapp/wails/v2 v2.17.4
 	go.yaml.in/yaml/v2 v2.4.4

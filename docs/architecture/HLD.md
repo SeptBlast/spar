@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 87 methods"]
+    api["core.API<br/>internal/core, 90 methods"]
     wa --> api
     ws -.-> api
 
@@ -168,9 +168,9 @@ flowchart TB
 | `internal/buildinfo` | `Version`, set with `-ldflags` at release ("dev" otherwise). Shown in About and the Debug panel, stamped on audit entries. | BUILT |
 | WS adapter (`internal/transport/ws`, `cmd/spar-server`) | JSON-RPC over WebSocket, HTTP for OIDC callbacks, static assets and `/pf/{id}/`. | PLANNED (Phase 5) |
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
-| Backend packages | See §4. | BUILT (Phase 1 set, helm); PLANNED (metrics, ai) |
+| Backend packages | See §4. | BUILT (Phase 1 set, helm, metrics); PLANNED (ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 87 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 90 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -261,6 +261,9 @@ flowchart TB
 | 85 | `StorageSummary` | `(cluster, namespaces) → StorageSummary` | only if connected | Claims per StorageClass with requested and bound capacity, pool free capacity from `CSIStorageCapacity`, and mounted claims' usage from kubelet `stats/summary` through `nodes/proxy` (at most 8 ready nodes at once, 5 s and 16 MiB each; a refusal or a failing node is reported, not an error; an unauthorized reply stops usage reads until reconnect); read-only allowed | port |
 | 86 | `NodeMetrics` | `(clusterID) → map[node]Usage` | only if connected | Current usage per node from metrics-server; same errors as `PodMetrics` | M1 |
 | 87 | `ContainerMetrics` | `(ObjectRef) → map[container]Usage` | only if connected | One pod's usage per container; empty until sampled; same errors as `PodMetrics` | M1 |
+| 88 | `MetricsSource` | `(cluster) → MetricsSourceStatus` | only if connected (a direct URL is contacted too) | Resolves the Prometheus source (detection once per connection) and probes `vector(1)`; a refusal is a `problem`, never `auth_expired`; describes `url` and `off` sources of an unconnected cluster without contact; read-only allowed | M2 |
+| 89 | `TestMetricsSource` | `(cluster, MetricsSource, secret) → MetricsSourceStatus` | as above; a `url` source needs no connection | Unsaved settings; the secret is not stored; the saved one is used only for the same origin | M2 |
+| 90 | `SetMetricsSecret` | `(cluster, secret) → error` | no | Keychain only, bound to the saved URL's origin; `""` deletes; audited as `set-metrics-secret` without the value; read-only allowed | M2 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -294,10 +297,13 @@ flowchart TB
     helm["helm<br/>Helm v4 SDK wrapper,<br/>repositories, manifest diff"]
     security["security<br/>posture checks, fixes,<br/>Trivy reports"]
     cloud["cloud<br/>aws, gcloud, az discovery,<br/>managed kubeconfigs"]
+    metrics["metrics<br/>Prometheus client, detection,<br/>Keychain secrets"]
 
     core --> helm
     core --> security
     core --> cloud
+    core --> metrics
+    metrics --> config
     security --> resources
     security --> stream
 
@@ -337,7 +343,7 @@ flowchart TB
     ops --> event
 
     classDef built fill:#dcfce7,stroke:#15803d,color:#14532d
-    class cmd,wails,core,stream,cache,cluster,ops,resources,audit,config,event,apierr,buildinfo,helm,cloud built
+    class cmd,wails,core,stream,cache,cluster,ops,resources,audit,config,event,apierr,buildinfo,helm,cloud,metrics built
 ```
 
 Notes:
@@ -352,7 +358,7 @@ Notes:
 |---|---|---|
 | `apierr` | Error model crossing `core.API`; maps client-go status errors (401 → `auth_expired`, 403 → `forbidden`, 404 → `not_found`, 409 → `conflict`, …). | `Error{Code, Message}`, `New`, `FromK8s`, `As` |
 | `event` | Push envelope and emitter type. Fields that would reference later packages are `any`. | `Event`, `Emitter func(Event)` |
-| `config` | `~/.spar` (or `$SPAR_HOME`), dir tightened to `0700`, atomic `0600` writes of `config.yaml`: kubeconfig sources, per-cluster `ClusterTags{Production, ReadOnly, Color, File, Context}`, `Hotbar`, informer grace, log buffer and metrics poll settings. | `Dir`, `Load`, `Save`, `Clone`, `ClusterTags` |
+| `config` | `~/.spar` (or `$SPAR_HOME`), dir tightened to `0700`, atomic `0600` writes of `config.yaml`: kubeconfig sources, per-cluster `ClusterTags{Production, ReadOnly, Color, File, Context, Metrics}`, `Hotbar`, informer grace, log buffer and metrics poll settings. | `Dir`, `Load`, `Save`, `Clone`, `ClusterTags` |
 | `cluster` | Kubeconfig loading (files and folders), fsnotify watch with 300 ms debounce, per-cluster connection (`Conn{REST, Dynamic, Kube, Metadata, ExecAuth}`), health states, bounded probe, single-flight connect, gated retry, provider detection, tags bound to (file, context) and hotbar, disconnect, auth-expiry marking with disconnect hooks, guarded kubeconfig editing with backups. | `Manager.Connect/Disconnect/Get/Has/List/Tags/SetTags/Hotbar/SetHotbar/UpdateConfig/MarkAuthExpired/MarkDegraded/OnDisconnect/Reload/SetSources/Watch/ReadKubeconfig/WriteKubeconfig/RenameContext/DeleteContext/SetContextNamespace/Close`, `IsAuthError`, `DetectProviderFor`, `State` |
 | `cloud` | EKS, GKE and AKS discovery through the user's `aws`, `gcloud` and `az`: direct exec (no shell), time and output limits, process-group kill, redacted errors, identifier validation; vendor-style kubeconfig entries with exec plugins in `~/.spar/kubeconfigs` (`0600`), merged without removing anything. Runs only on a `Cloud*` call. | `Client.Scopes/Discover/Credentials`, `Load`, `Put`, `Changes`, `SameCluster`, `Gone`, `StateOf` |
 | `resources` | Discovery into `ResourceType` and category (incl. `Device Resources` for `resource.k8s.io`, Gateway API under Network), built-in and CRD (`additionalPrinterColumns`, JSONPath) columns, status classification, accelerator table and detection, Pod container states, owner links and warnings. | `Discover`, `Category`, `ColumnsFor`, `NodeAccelerator`, `AcceleratorResources`, `PodContainers`, `ControllerOwner`, `PodWarning`, `PodNotReadySince` |
@@ -362,6 +368,7 @@ Notes:
 | `ops` | Long-running sessions (at most 64; input, resize, close, `session-closed`). Log streaming (batches of 50 ms, 500 lines or 1 MiB; lines capped at 64 KiB). Exec over WebSocket with SPDY fallback, `/bin/bash` then `/bin/sh`, or a given command. Attach for debug containers and node shells. Multi-pod log merging over a pod watch (at most 50 sources). | `Registry.Start/Input/Resize/Close/CloseCluster/CloseAll`, `StreamLogs`, `Exec` |
 | `audit` | JSONL audit log (`~/.spar/audit.jsonl`, `0600`), rotated at 10 MiB with 5 rotated files. | `Entry`, `Logger`, `FileLogger`, `CurrentUser` |
 | `core` | Implements `API`. Bootstrap wiring, guards (`readOnly`, `production`, native confirmation), audit recording, Secret masking, no-dial `conn`, per-cluster type cache invalidated by a CRD informer (with an epoch guard) and a discovery disk cache, cross-cluster column check, resource summaries, `PodMetrics`, settings and kubeconfig editing, disconnect hook `dropCluster`. | `Bootstrap`, `New`, `Core`, `Options`, `Deps`, `Shutdown` |
+| `metrics` | Prometheus query client, through the API server's service proxy or a direct URL (15 s, 8 MiB, 50 series, no redirects); detection of the Prometheus Service; Keychain store of direct URL credentials (ADR 0010). | `Client`, `NewService`, `NewURL`, `Detect`, `Validate`, `SecretStore`, `NewKeychain` |
 | `schema` | Checks a manifest against an OpenAPI v3 document and reports problems by line: unknown fields, wrong types, missing required fields. No cluster access; core fetches the document. | `ParseDocument`, `ParseManifest`, `Validate`, `Marker` |
 | `buildinfo` | Release version set at link time. | `Version` |
 | `transport/wails` | Wails binding `App`; `CoreBootstrap`; native confirm and save dialogs; 30 s call timeout; panic recovery; JSON error contract; event emit. | `App`, `CoreBootstrap` |

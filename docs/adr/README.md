@@ -13,3 +13,4 @@ Short records of decisions that shape Spar. Each one states the context, the dec
 | [0007](0007-catalog-navigation-gitops-security-no-paywall.md) | Cluster catalog, navigation tree, rich Pod detail, GitOps and Security built in (never paywalled) | Accepted |
 | [0008](0008-no-implicit-cluster-contact.md) | Spar never contacts a cluster or runs its credential plugin without a user action | Accepted |
 | [0009](0009-helm-v4.md) | Helm v4 SDK; Kubernetes libraries held at v0.37 until Helm supports v0.38 | Accepted |
+| [0010](0010-metrics-sources.md) | Metrics sources: fixed PromQL, Keychain credentials, https-only direct URLs, detection rules, request-based cost | Accepted |
