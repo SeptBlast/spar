@@ -71,15 +71,26 @@ type metricsSource struct {
 	at     time.Time
 	client metrics.Client
 	status MetricsSourceStatus
+
+	// nodes is what node charts have learnt, by node name.
+	nodesMu sync.Mutex
+	nodes   map[string]*nodeSeries
 }
 
 // metricsClient returns the client of a connected cluster's metrics source,
 // resolving it on the connection's first use. The client is nil when there is
 // no source; the status's Problem says why.
 func (c *Core) metricsClient(ctx context.Context, clusterID string) (metrics.Client, MetricsSourceStatus, error) {
+	client, st, _, err := c.resolvedMetrics(ctx, clusterID)
+	return client, st, err
+}
+
+// resolvedMetrics is metricsClient with the source the client belongs to,
+// where what is learnt through it is kept.
+func (c *Core) resolvedMetrics(ctx context.Context, clusterID string) (metrics.Client, MetricsSourceStatus, *metricsSource, error) {
 	conn, err := c.conn(ctx, clusterID)
 	if err != nil {
-		return nil, MetricsSourceStatus{}, err
+		return nil, MetricsSourceStatus{}, nil, err
 	}
 	src := c.tags(clusterID).MetricsSource()
 	c.metricsMu.Lock()
@@ -98,7 +109,7 @@ func (c *Core) metricsClient(ctx context.Context, clusterID string) (metrics.Cli
 	if !m.done || m.absent && time.Since(m.at) >= metricsAbsentTTL {
 		client, st, err := c.resolveMetrics(ctx, clusterID, conn, src, "")
 		if err != nil {
-			return nil, MetricsSourceStatus{}, err
+			return nil, MetricsSourceStatus{}, nil, err
 		}
 		m.client, m.status, m.done = client, st, true
 		m.absent = st.Origin == originDetected && st.Mode == metricsNone && len(st.Candidates) == 0
@@ -106,7 +117,7 @@ func (c *Core) metricsClient(ctx context.Context, clusterID string) (metrics.Cli
 	}
 	st := m.status
 	st.Candidates = slices.Clone(st.Candidates)
-	return m.client, st, nil
+	return m.client, st, m, nil
 }
 
 // resolveMetrics turns src into a client. secret, when not empty, is used for

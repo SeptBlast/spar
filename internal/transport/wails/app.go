@@ -449,6 +449,13 @@ func (a *App) TestMetricsSource(clusterID string, src config.MetricsSource, secr
 	})
 }
 
+// QueryMetrics binds core.API.QueryMetrics.
+func (a *App) QueryMetrics(q core.MetricsQuery) (core.MetricsSeries, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.MetricsSeries, error) {
+		return api.QueryMetrics(ctx, q)
+	})
+}
+
 // SetMetricsSecret binds core.API.SetMetricsSecret.
 func (a *App) SetMetricsSecret(clusterID, secret string, expect core.MetricsSecretTarget) error {
 	return call0(a, func(ctx context.Context, api core.API) error {

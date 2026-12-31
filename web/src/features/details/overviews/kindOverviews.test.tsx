@@ -329,4 +329,15 @@ describe('config, storage and cluster overviews', () => {
     expect(screen.getByText('ap-south-1a')).toBeInTheDocument()
     expect(screen.getByText('v1.37.0')).toBeInTheDocument()
   })
+
+  it('a Node charts its CPU, memory, network and filesystem', async () => {
+    const { t } = await show(ref('', 'nodes', 'n1', ''), { kind: 'Node', metadata: { name: 'n1' } }, [], {
+      QueryMetrics: async () => ({ unit: 'cores', truncated: false, series: [] }),
+    })
+    await screen.findByRole('group', { name: 'CPU chart' })
+    const node = { cluster: 'c1', target: 'node', namespace: '', name: 'n1', range: '1h' }
+    expect(t.calls.filter((c) => c[0] === 'QueryMetrics').map((c) => c[1])).toEqual(
+      ['cpu', 'memory', 'network', 'filesystem'].map((panel) => ({ ...node, panel })),
+    )
+  })
 })

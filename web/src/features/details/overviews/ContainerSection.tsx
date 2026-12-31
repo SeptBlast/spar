@@ -1,5 +1,5 @@
 import { ArrowRightLeft, FileText, SquareChevronRight, SquareTerminal } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { GuardedButton } from '@/features/actions/GuardedButton'
 import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
@@ -60,13 +60,14 @@ const PROBES: [string, string][] = [
  * status circle (the table's colour rules), status and last status, image,
  * ports with a Forward… button (TCP only; a mutate action), environment and
  * mounts (collapsed, with counts), probe chips, command, arguments,
- * requests and limits (accelerators marked), and a metrics slot. Logs and
+ * requests and limits (accelerators marked), and its charts. Logs and
  * Shell open this container in the dock (Shell is a mutate action).
  */
 export function ContainerSection({
   spec,
   status,
   usage,
+  charts,
   init,
   now,
   readOnly,
@@ -78,6 +79,8 @@ export function ContainerSection({
   status: Obj | undefined
   /** Current use from metrics-server; absent for templates and unsampled containers. */
   usage?: Usage
+  /** The container's time-range charts; absent for templates. */
+  charts?: ReactNode
   init: boolean
   now: Date
   /** Absent (with onLogs/onShell) for a pod template: there is no pod to open. */
@@ -297,7 +300,7 @@ export function ContainerSection({
           {Object.keys(limits).length > 0 ? <ResourceChips values={limits} testId="limits" /> : null}
         </Prop>
       </PropertiesTable>
-      <p className="text-[11px] text-muted-foreground">Container metrics charts arrive in Phase 3.</p>
+      {charts}
     </section>
   )
 }

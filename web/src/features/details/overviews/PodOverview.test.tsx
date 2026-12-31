@@ -248,7 +248,6 @@ describe('PodOverview', () => {
     const slot = region('Metrics')
     expect(await within(slot).findByText('250m')).toBeInTheDocument()
     expect(within(slot).getByText('1024Mi')).toBeInTheDocument()
-    expect(within(slot).getByText(/Phase 3/)).toBeInTheDocument()
     expect(t.calls.filter((c) => c[0] === 'PodMetrics')).toEqual([['PodMetrics', 'c1', [POD_NS]]])
   })
 
@@ -266,6 +265,53 @@ describe('PodOverview', () => {
     expect(within(container('sidecar')).getByText('CPU 5m · Memory 8Mi')).toBeInTheDocument()
     expect(await screen.findByRole('progressbar', { name: 'CPU used' })).toHaveAttribute('aria-valuenow', '25')
     expect(t.calls.filter((c) => c[0] === 'ContainerMetrics')).toEqual([['ContainerMetrics', ISTIO_POD_REF]])
+  })
+
+  it('charts the pod, and each running container from the same two queries', async () => {
+    const points = [{ t: 0, v: 1 }]
+    const { t } = await renderPod(
+      {
+        QueryMetrics: async (q) => ({
+          unit: 'cores',
+          truncated: false,
+          series: q.panel === 'cpu' ? [{ labels: { container: 'app' }, points }] : [],
+        }),
+      },
+      {
+        metadata: { name: POD_NAME, namespace: POD_NS },
+        spec: { initContainers: [{ name: 'init' }, { name: 'proxy' }], containers: [{ name: 'app' }, { name: 'quiet' }] },
+        status: {
+          initContainerStatuses: [
+            { name: 'init', state: { terminated: { exitCode: 0 } } },
+            { name: 'proxy', state: { running: {} } },
+          ],
+        },
+      },
+    )
+    const cpu = await within(container('app')).findByRole('group', { name: 'CPU chart' })
+    await waitFor(() => expect(within(cpu).queryByText('Loading…')).toBeNull())
+    expect(within(cpu).queryByText('No data')).toBeNull()
+    expect(within(container('quiet')).getByRole('group', { name: 'CPU chart' })).toHaveTextContent('No data')
+    expect(within(container('proxy')).getByRole('group', { name: 'CPU chart' })).toBeInTheDocument()
+    expect(within(container('init')).queryByRole('group', { name: 'CPU chart' })).toBeNull()
+
+    const base = { cluster: 'c1', target: 'pod', namespace: POD_NS, name: POD_NAME, range: '1h' }
+    const sent = t.calls.filter((c) => c[0] === 'QueryMetrics').map((c) => c[1])
+    expect(sent).toHaveLength(4)
+    expect(sent).toEqual(expect.arrayContaining(['cpu', 'memory', 'network', 'filesystem'].map((panel) => ({ ...base, panel }))))
+    expect(screen.queryByText(/Phase 3/)).toBeNull()
+  })
+
+  it('says a container is missing from a cut-off result, not that it has no data', async () => {
+    await renderPod(
+      {
+        QueryMetrics: async () => ({ unit: 'cores', truncated: true, series: [{ labels: { container: 'other' }, points: [] }] }),
+      },
+      { metadata: { name: POD_NAME, namespace: POD_NS }, spec: { containers: [{ name: 'app' }] } },
+    )
+    const cpu = await within(container('app')).findByRole('group', { name: 'CPU chart' })
+    expect(await within(cpu).findByText('Not among the series shown: the pod has too many containers.')).toBeInTheDocument()
+    expect(within(cpu).queryByText(/Truncated/)).toBeNull()
   })
 
   it('polls no metrics while the pod has not loaded', async () => {
@@ -315,3 +361,5 @@ describe('PodOverview', () => {
 })
 
 vi.mock('@/lib/monaco', () => import('@/test/monacoMock'))
+
+vi.mock('uplot', () => import('@/test/uplotMock'))

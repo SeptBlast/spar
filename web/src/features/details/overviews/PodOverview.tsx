@@ -8,6 +8,8 @@ import { podTarget } from '@/features/dock/podTarget'
 import { useDiscovery } from '@/features/nav/discovery'
 import { LinkCell } from '@/features/resources/cells/LinkCell'
 import { kindTarget, openNamespace, openObject } from '@/features/resources/links'
+import { ContainerCharts, PodCharts } from '@/features/metrics/MetricsCharts'
+import { PodSeriesProvider } from '@/features/metrics/PodSeries'
 import { useContainerMetrics, useNamespaceMetrics, type Metrics } from '@/features/resources/usePodMetrics'
 import { sameObject, useWarnings, warningText } from '@/features/warnings/useWarnings'
 import { useNow } from '@/lib/age'
@@ -64,7 +66,18 @@ function PodWarning({ cluster, namespace, name, uid, mirrorUid }: PodWarningProp
   )
 }
 
-function MetricsSlot({ cluster, pod, metrics: { usage, error } }: { cluster: string; pod: string; metrics: Metrics }) {
+function MetricsSlot({
+  cluster,
+  namespace,
+  name,
+  metrics: { usage, error },
+}: {
+  cluster: string
+  namespace: string
+  name: string
+  metrics: Metrics
+}) {
+  const pod = `${namespace}/${name}`
   const usable = useClusterUsable(cluster)
   const mine = usage?.[pod]
   let body: ReactNode
@@ -82,7 +95,8 @@ function MetricsSlot({ cluster, pod, metrics: { usage, error } }: { cluster: str
   return (
     <section aria-label="Metrics" className="grid gap-1.5 rounded border border-dashed p-2">
       {body}
-      <p className="text-[11px] text-muted-foreground">Current usage from metrics-server. Charts arrive in Phase 3.</p>
+      <p className="text-[11px] text-muted-foreground">Current usage from metrics-server.</p>
+      <PodCharts cluster={cluster} namespace={namespace} name={name} />
     </section>
   )
 }
@@ -143,142 +157,146 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
   const mainStatus = statuses('containerStatuses')
   const inits = list(spec.initContainers)
   const mains = list(spec.containers)
-  const podKey = `${namespace}/${str(meta.name) || objRef.name}`
+  const podName = str(meta.name) || objRef.name
+  const podKey = `${namespace}/${podName}`
+  const charts = (container: string) => (usable ? <ContainerCharts container={container} /> : null)
 
   return (
-    <div className="grid gap-4 p-3 text-xs">
-      <PodWarning cluster={objRef.cluster} namespace={objRef.namespace} name={objRef.name} uid={str(meta.uid)} mirrorUid={str(record(meta.annotations)['kubernetes.io/config.mirror'])} />
-      <MetricsSlot cluster={objRef.cluster} pod={podKey} metrics={podMetrics} />
+    <PodSeriesProvider cluster={objRef.cluster} namespace={namespace} name={podName}>
+      <div className="grid gap-4 p-3 text-xs">
+        <PodWarning cluster={objRef.cluster} namespace={objRef.namespace} name={objRef.name} uid={str(meta.uid)} mirrorUid={str(record(meta.annotations)['kubernetes.io/config.mirror'])} />
+        <MetricsSlot cluster={objRef.cluster} namespace={namespace} name={podName} metrics={podMetrics} />
 
-      <Section title="Resources">
-        <PodResourcesSection objRef={objRef} resourceVersion={str(meta.resourceVersion)} usage={podMetrics.usage?.[podKey]} />
-        <p className="text-[11px] text-muted-foreground">Pod totals; each container's requests and limits are listed below.</p>
-      </Section>
-
-      <Section title="Properties">
-        <PropertiesTable>
-          <Prop label="Created">{formatTimestamp(str(meta.creationTimestamp), now)}</Prop>
-          <Prop label="Name">{str(meta.name) || objRef.name}</Prop>
-          <Prop label="Namespace">
-            {namespace ? <LinkCell text={namespace} onOpen={() => openNamespace(paneId, namespace)} /> : null}
-          </Prop>
-          <Prop label="Labels">
-            {labels.length > 0 ? (
-              <Collapsible label={count(labels.length, 'Label')}>
-                <KeyValueChips entries={labels} />
-              </Collapsible>
-            ) : null}
-          </Prop>
-          <Prop label="Annotations">
-            {annotations.length > 0 ? (
-              <Collapsible label={count(annotations.length, 'Annotation')}>
-                <KeyValueChips entries={annotations} />
-              </Collapsible>
-            ) : null}
-          </Prop>
-          <Prop label="Controlled By">
-            {owner ? (
-              <LinkCell
-                text={`${str(owner.kind)} ${str(owner.name)}`}
-                onOpen={open(ownerTarget, namespace, str(owner.name))}
-              />
-            ) : null}
-          </Prop>
-          <Prop label="Status">
-            {phase ? (
-              <span className={cn('font-medium', PHASE_CLASS[phase])}>
-                {phase}
-                {reason ? ` (${reason})` : ''}
-              </span>
-            ) : null}
-          </Prop>
-          <Prop label="Message">{str(status.message)}</Prop>
-          <Prop label="Node">{node ? <LinkCell text={node} onOpen={open(nodeTarget, '', node)} /> : null}</Prop>
-          <Prop label="Pod IP">{str(status.podIP)}</Prop>
-          <Prop label="Pod IPs">{podIPs.length > 0 ? podIPs.join(', ') : ''}</Prop>
-          <Prop label="Host IP">{str(status.hostIP)}</Prop>
-          <Prop label="Service Account">{sa ? <LinkCell text={sa} onOpen={open(saTarget, namespace, sa)} /> : null}</Prop>
-          <Prop label="Priority Class">{str(spec.priorityClassName)}</Prop>
-          <Prop label="QoS Class">{str(status.qosClass)}</Prop>
-          <Prop label="Conditions">
-            {conditions.length > 0 ? (
-              <ul aria-label="Conditions" className="flex flex-wrap gap-1">
-                {conditions.map((c) => {
-                  const ok = str(c.status) === 'True'
-                  const tip = [`${str(c.type)}: ${str(c.status)}`, str(c.reason), str(c.message), formatTimestamp(str(c.lastTransitionTime), now)]
-                    .filter(Boolean)
-                    .join(' · ')
-                  return (
-                    <Chip
-                      key={str(c.type)}
-                      title={tip}
-                      data-status={str(c.status)}
-                      className={cn(ok ? 'border-status-ok/50 text-status-ok' : 'text-muted-foreground opacity-60')}
-                    >
-                      {str(c.type)}
-                    </Chip>
-                  )
-                })}
-              </ul>
-            ) : null}
-          </Prop>
-          <Prop label="Node Selector">
-            {stringMap(spec.nodeSelector).length > 0 ? <KeyValueChips entries={stringMap(spec.nodeSelector)} /> : null}
-          </Prop>
-          <Prop label="Tolerations">
-            {tolerations.length > 0 ? (
-              <Collapsible label={count(tolerations.length, 'Toleration')}>
-                <ul className="grid gap-0.5 font-mono">
-                  {tolerations.map((t, i) => (
-                    <li key={i}>{toleration(t)}</li>
-                  ))}
-                </ul>
-              </Collapsible>
-            ) : null}
-          </Prop>
-          <Prop label="Node Affinities">
-            {affinities.length > 0 ? (
-              <Collapsible label={count(affinities.length, 'Node Affinity', 'Node Affinities')}>
-                <ul className="grid gap-0.5 font-mono">
-                  {affinities.map((a, i) => (
-                    <li key={i}>{a}</li>
-                  ))}
-                </ul>
-              </Collapsible>
-            ) : null}
-          </Prop>
-        </PropertiesTable>
-      </Section>
-
-      <Section title="Pod Volumes">
-        <VolumesSection volumes={list(spec.volumes)} openRef={openRef} />
-      </Section>
-
-      {inits.length > 0 && (
-        <Section title="Init Containers">
-          {inits.map((c) => (
-            <ContainerSection key={str(c.name)} spec={c} status={initStatus.get(str(c.name))} usage={containerUsage?.[str(c.name)]} init now={now} {...dockProps} />
-          ))}
+        <Section title="Resources">
+          <PodResourcesSection objRef={objRef} resourceVersion={str(meta.resourceVersion)} usage={podMetrics.usage?.[podKey]} />
+          <p className="text-[11px] text-muted-foreground">Pod totals; each container's requests and limits are listed below.</p>
         </Section>
-      )}
 
-      <Section title="Containers">
-        {/* With both failing, the metrics slot above already says why. */}
-        {containerMetrics.error && !podMetrics.error && (
-          <p className="text-status-warn">Container usage unavailable: {containerMetrics.error.message}</p>
-        )}
-        {mains.length === 0 ? (
-          <p className="text-muted-foreground">No containers</p>
-        ) : (
-          mains.map((c) => (
-            <ContainerSection key={str(c.name)} spec={c} status={mainStatus.get(str(c.name))} usage={containerUsage?.[str(c.name)]} init={false} now={now} {...dockProps} />
-          ))
-        )}
-      </Section>
+        <Section title="Properties">
+          <PropertiesTable>
+            <Prop label="Created">{formatTimestamp(str(meta.creationTimestamp), now)}</Prop>
+            <Prop label="Name">{str(meta.name) || objRef.name}</Prop>
+            <Prop label="Namespace">
+              {namespace ? <LinkCell text={namespace} onOpen={() => openNamespace(paneId, namespace)} /> : null}
+            </Prop>
+            <Prop label="Labels">
+              {labels.length > 0 ? (
+                <Collapsible label={count(labels.length, 'Label')}>
+                  <KeyValueChips entries={labels} />
+                </Collapsible>
+              ) : null}
+            </Prop>
+            <Prop label="Annotations">
+              {annotations.length > 0 ? (
+                <Collapsible label={count(annotations.length, 'Annotation')}>
+                  <KeyValueChips entries={annotations} />
+                </Collapsible>
+              ) : null}
+            </Prop>
+            <Prop label="Controlled By">
+              {owner ? (
+                <LinkCell
+                  text={`${str(owner.kind)} ${str(owner.name)}`}
+                  onOpen={open(ownerTarget, namespace, str(owner.name))}
+                />
+              ) : null}
+            </Prop>
+            <Prop label="Status">
+              {phase ? (
+                <span className={cn('font-medium', PHASE_CLASS[phase])}>
+                  {phase}
+                  {reason ? ` (${reason})` : ''}
+                </span>
+              ) : null}
+            </Prop>
+            <Prop label="Message">{str(status.message)}</Prop>
+            <Prop label="Node">{node ? <LinkCell text={node} onOpen={open(nodeTarget, '', node)} /> : null}</Prop>
+            <Prop label="Pod IP">{str(status.podIP)}</Prop>
+            <Prop label="Pod IPs">{podIPs.length > 0 ? podIPs.join(', ') : ''}</Prop>
+            <Prop label="Host IP">{str(status.hostIP)}</Prop>
+            <Prop label="Service Account">{sa ? <LinkCell text={sa} onOpen={open(saTarget, namespace, sa)} /> : null}</Prop>
+            <Prop label="Priority Class">{str(spec.priorityClassName)}</Prop>
+            <Prop label="QoS Class">{str(status.qosClass)}</Prop>
+            <Prop label="Conditions">
+              {conditions.length > 0 ? (
+                <ul aria-label="Conditions" className="flex flex-wrap gap-1">
+                  {conditions.map((c) => {
+                    const ok = str(c.status) === 'True'
+                    const tip = [`${str(c.type)}: ${str(c.status)}`, str(c.reason), str(c.message), formatTimestamp(str(c.lastTransitionTime), now)]
+                      .filter(Boolean)
+                      .join(' · ')
+                    return (
+                      <Chip
+                        key={str(c.type)}
+                        title={tip}
+                        data-status={str(c.status)}
+                        className={cn(ok ? 'border-status-ok/50 text-status-ok' : 'text-muted-foreground opacity-60')}
+                      >
+                        {str(c.type)}
+                      </Chip>
+                    )
+                  })}
+                </ul>
+              ) : null}
+            </Prop>
+            <Prop label="Node Selector">
+              {stringMap(spec.nodeSelector).length > 0 ? <KeyValueChips entries={stringMap(spec.nodeSelector)} /> : null}
+            </Prop>
+            <Prop label="Tolerations">
+              {tolerations.length > 0 ? (
+                <Collapsible label={count(tolerations.length, 'Toleration')}>
+                  <ul className="grid gap-0.5 font-mono">
+                    {tolerations.map((t, i) => (
+                      <li key={i}>{toleration(t)}</li>
+                    ))}
+                  </ul>
+                </Collapsible>
+              ) : null}
+            </Prop>
+            <Prop label="Node Affinities">
+              {affinities.length > 0 ? (
+                <Collapsible label={count(affinities.length, 'Node Affinity', 'Node Affinities')}>
+                  <ul className="grid gap-0.5 font-mono">
+                    {affinities.map((a, i) => (
+                      <li key={i}>{a}</li>
+                    ))}
+                  </ul>
+                </Collapsible>
+              ) : null}
+            </Prop>
+          </PropertiesTable>
+        </Section>
 
-      <Section title="Events">
-        <EventList items={events.items} error={events.error} />
-      </Section>
-    </div>
+        <Section title="Pod Volumes">
+          <VolumesSection volumes={list(spec.volumes)} openRef={openRef} />
+        </Section>
+
+        {inits.length > 0 && (
+          <Section title="Init Containers">
+            {inits.map((c) => (
+              <ContainerSection key={str(c.name)} spec={c} status={initStatus.get(str(c.name))} usage={containerUsage?.[str(c.name)]} charts={record(record(initStatus.get(str(c.name))).state).terminated ? null : charts(str(c.name))} init now={now} {...dockProps} />
+            ))}
+          </Section>
+        )}
+
+        <Section title="Containers">
+          {/* With both failing, the metrics slot above already says why. */}
+          {containerMetrics.error && !podMetrics.error && (
+            <p className="text-status-warn">Container usage unavailable: {containerMetrics.error.message}</p>
+          )}
+          {mains.length === 0 ? (
+            <p className="text-muted-foreground">No containers</p>
+          ) : (
+            mains.map((c) => (
+              <ContainerSection key={str(c.name)} spec={c} status={mainStatus.get(str(c.name))} usage={containerUsage?.[str(c.name)]} charts={charts(str(c.name))} init={false} now={now} {...dockProps} />
+            ))
+          )}
+        </Section>
+
+        <Section title="Events">
+          <EventList items={events.items} error={events.error} />
+        </Section>
+      </div>
+    </PodSeriesProvider>
   )
 }
