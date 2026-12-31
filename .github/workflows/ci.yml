@@ -71,11 +71,13 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
+      # The default pull-request checkout is the merge with the base branch,
+      # which has this workflow's script even when the branch predates it.
+      # Full history so both base and head commits are present for the diff.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - id: diff
         env:
