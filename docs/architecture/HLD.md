@@ -92,7 +92,7 @@ flowchart LR
 - **Spar desktop is BUILT** as a deliverable: `cmd/spar` embeds the React bundle (`web` package) and binds `core.API` through `internal/transport/wails`. `make build` produces `Spar.app`; a `vX.Y.Z` tag builds a signed, notarized universal DMG (release stage of `.github/workflows/ci.yml`). Phase 1 is complete (§15).
 - Desktop mode has **no TCP listener** (spec §8.6). Credentials stay in-process.
 - The kube-apiserver and the credential plugins are contacted only after the user clicks, expands, uses the hotbar, or presses Connect/Retry (§5).
-- metrics-server is read through the cluster's aggregated API (`metrics.k8s.io/v1beta1`) by `core.PodMetrics`; it is not a separate connection.
+- metrics-server is read through the cluster's aggregated API (`metrics.k8s.io/v1beta1`) by `core.PodMetrics`, `core.NodeMetrics` and `core.ContainerMetrics`; it is not a separate connection.
 - The OS keychain holds AI keys only (Phase 4). Kubeconfig credentials are never copied out of the kubeconfig.
 
 ---
@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 85 methods"]
+    api["core.API<br/>internal/core, 87 methods"]
     wa --> api
     ws -.-> api
 
@@ -170,7 +170,7 @@ flowchart TB
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
 | Backend packages | See §4. | BUILT (Phase 1 set, helm); PLANNED (metrics, ai) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 85 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 87 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -259,6 +259,8 @@ flowchart TB
 | 83 | `CloudAdd` | `(CloudAddRequest) → CloudAddResult` | no (runs `az` for AKS) | Asks in a native dialog, then writes discovered clusters to `~/.spar/kubeconfigs` and switches on `cloudKubeconfigs`; audited | C7 |
 | 84 | `CloudCancel` | `(id) → error` | no | Kills the command of a running call | C7 |
 | 85 | `StorageSummary` | `(cluster, namespaces) → StorageSummary` | only if connected | Claims per StorageClass with requested and bound capacity, pool free capacity from `CSIStorageCapacity`, and mounted claims' usage from kubelet `stats/summary` through `nodes/proxy` (at most 8 ready nodes at once, 5 s and 16 MiB each; a refusal or a failing node is reported, not an error; an unauthorized reply stops usage reads until reconnect); read-only allowed | port |
+| 86 | `NodeMetrics` | `(clusterID) → map[node]Usage` | only if connected | Current usage per node from metrics-server; same errors as `PodMetrics` | M1 |
+| 87 | `ContainerMetrics` | `(ObjectRef) → map[container]Usage` | only if connected | One pod's usage per container; empty until sampled; same errors as `PodMetrics` | M1 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -412,7 +414,7 @@ How the code enforces it:
 | Atomic stale-conn guard | `MarkAuthExpired(id, conn, msg)`, `StopCluster(id, conn)`, `Hub.DropCluster(cluster, conn, err)` | Each acts only if `conn` is still the current connection, compared under the manager lock. A late 401 from a replaced connection cannot expire a fresh reconnect. |
 | Clean reconnect and reload | `core.dropCluster` hook | Runs for a 401, a kubeconfig reload that replaces or removes a connected context, and a reconnect that replaces a connection: `sessions.CloseCluster`, `hub.DropCluster` (terminal `error` to each affected subscription), `cache.StopCluster`, `releaseCRDWatchesFor` (with a `clusterTypes.epoch` check so a CRD handle acquired during the drop is released), `forgetMetrics`. |
 | User disconnect | `core.DisconnectCluster` | Same cleanup without the hook; subscriptions end with `unreachable` "disconnected". |
-| UI gate | `isUsable` in `features/clusters/clusterStore.ts` | Cluster-scoped hooks (`useSubscription`, `useObjectSubscription`, `EventsTab`, NavTree discovery, `usePodMetrics`) call the backend only when the cluster is live **and** `ready` or `degraded`. Otherwise the pane renders `ConnectPlaceholder` with the last error and a **Connect &lt;cluster&gt;** button (the reconnect action). |
+| UI gate | `isUsable` in `features/clusters/clusterStore.ts` | Cluster-scoped hooks (`useSubscription`, `useObjectSubscription`, `EventsTab`, NavTree discovery, the metrics hooks) call the backend only when the cluster is live **and** `ready` or `degraded`. Otherwise the pane renders `ConnectPlaceholder` with the last error and a **Connect &lt;cluster&gt;** button (the reconnect action). |
 | Restored panes | `Workspace.PaneView`, `state/workspace.ts` | Panes persist across launches but clusters are not reconnected; a pane whose cluster is not usable shows the Connect placeholder. Dock tabs return as Reconnect placeholders. |
 | Explicit activations only | `clusterStore.activation`, `usePanesFollowCatalog` | Panes move to a cluster only on `activate()` (catalog, hotbar, chord), never because a background `connect()` finished. |
 
@@ -714,7 +716,7 @@ flowchart TB
         table["ResourceTable<br/>TanStack Table + Virtual"]
         cells["cells: ContainerDots,<br/>WarningCell, LinkCell"]
         subs["useSubscription"]
-        pm["usePodMetrics<br/>30 s, in-flight guarded"]
+        pm["useTableMetrics<br/>30 s, in-flight guarded"]
         filters["Filters<br/>namespaces, labels, search"]
     end
 
@@ -825,9 +827,10 @@ flowchart TB
 
 ### 8.7 Metrics polling (Task 30)
 
-- `usePodMetrics(paneId)` calls `PodMetrics` every 30 s while the table is mounted, shows core Pods, the cluster is usable, and the window is visible; it polls immediately when the window becomes visible again.
+- `useTableMetrics(paneId)` calls `PodMetrics` (Pods table) or `NodeMetrics` (Nodes table) every 30 s while the table is mounted, the cluster is usable, and the window is visible; it polls immediately when the window becomes visible again.
+- Details poll the same way while shown: `useNodeMetrics` (node Resources card), `useNamespaceMetrics` (pod totals) and `useContainerMetrics` (container sections). The UI fills `ResourceLine.usage`; the backend summaries never query metrics. Bars are usage over allocatable (node) or over the limit, else the request (pod).
 - **In-flight guard:** the next poll is scheduled with a chained `setTimeout` only after the previous call settles, and a sequence ref drops late responses.
-- Backend: discovery of `metrics.k8s.io/v1beta1` is cached per `*cluster.Conn` (served: for the connection's life; not served: 5 min). Missing → `not_found` ("metrics-server is not installed"), 503 → `unreachable` (not cached), 403 → a "No permission" notice. CPU is returned in millicores, memory rounded to MiB.
+- Backend: discovery of `metrics.k8s.io/v1beta1` is cached per `*cluster.Conn` and resource (`pods`, `nodes`) (served: for the connection's life; not served: 5 min). Missing → `not_found` ("metrics-server is not installed"), 503 → `unreachable` (not cached), 403 → a "No permission" notice. CPU is returned in millicores, memory rounded to MiB.
 
 ### 8.8 Content Security Policy and local Monaco (Tasks 18, 20)
 

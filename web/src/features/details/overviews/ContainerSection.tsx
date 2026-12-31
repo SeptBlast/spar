@@ -6,6 +6,7 @@ import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
 import { containerColor, containerTitle } from '@/features/resources/cells/ContainerDots'
 import { isAccelerator } from '@/lib/accelerators'
 import { cn } from '@/lib/utils'
+import type { Usage } from '@/transport/types'
 import { list, num, record, str, strings, type Obj } from '../fields'
 import { Collapsible } from './Collapsible'
 import { containerState, count, describeState, envFromSource, envReference, shellJoin } from './podFormat'
@@ -65,6 +66,7 @@ const PROBES: [string, string][] = [
 export function ContainerSection({
   spec,
   status,
+  usage,
   init,
   now,
   readOnly,
@@ -74,6 +76,8 @@ export function ContainerSection({
 }: {
   spec: Obj
   status: Obj | undefined
+  /** Current use from metrics-server; absent for templates and unsampled containers. */
+  usage?: Usage
   init: boolean
   now: Date
   /** Absent (with onLogs/onShell) for a pod template: there is no pod to open. */
@@ -285,6 +289,7 @@ export function ContainerSection({
         )}
         <Prop label="Command">{command.length > 0 ? shellJoin(command) : ''}</Prop>
         <Prop label="Arguments">{args.length > 0 ? shellJoin(args) : ''}</Prop>
+        <Prop label="Usage">{usage ? `CPU ${usage.cpu} · Memory ${usage.memory}` : ''}</Prop>
         <Prop label="Requests">
           {Object.keys(requests).length > 0 ? <ResourceChips values={requests} testId="requests" /> : null}
         </Prop>

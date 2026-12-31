@@ -6,7 +6,7 @@ import { fakeLayout, renderWithSpar } from '@/test/spar'
 import { SparError } from '@/transport/transport'
 import type { ColumnHeader, Row } from '@/transport/types'
 import { ResourceTable } from './ResourceTable'
-import { METRICS_POLL_MS, usePodMetrics } from './usePodMetrics'
+import { METRICS_POLL_MS, useTableMetrics } from './usePodMetrics'
 
 const PODS = { group: '', version: 'v1', resource: 'pods' }
 const cols: ColumnHeader[] = [
@@ -29,7 +29,7 @@ const row = (name: string): Row => ({
 const state = applyEvent(EMPTY_ROWS, { type: 'snapshot', subId: 's', columns: cols, rows: [row('a'), row('b'), row('c')] })
 
 function PodTable() {
-  const metrics = usePodMetrics('pane-1')
+  const metrics = useTableMetrics('pane-1')
   return <ResourceTable paneId="pane-1" state={state} onSelect={() => {}} metrics={metrics} />
 }
 
@@ -52,7 +52,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('usePodMetrics', () => {
+describe('useTableMetrics', () => {
   it('metrics columns empty with notice when not_found', async () => {
     const calls: unknown[][] = []
     await renderWithSpar(<PodTable />, {
@@ -82,7 +82,7 @@ describe('usePodMetrics', () => {
       },
     })
     act(() => usePanes.getState().update('pane-1', { cluster: 'c1', gvr: PODS, namespaces: ['shop'] }))
-    await vi.waitFor(() => expect(cellOf('a', 'CPU')).toBe('1500m'))
+    await vi.waitFor(() => expect(cellOf('a', 'CPU')).toBe('1.5'))
     expect(cellOf('b', 'Memory')).toBe('2Gi')
     expect(n).toBe(1)
 

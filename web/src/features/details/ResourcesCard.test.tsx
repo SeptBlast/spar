@@ -54,7 +54,7 @@ describe('ResourcesCard', () => {
       'Allocatable',
       'Requested',
       'Limits',
-      'Usage',
+      'Requested %',
     ])
     expect(names()).toEqual(['CPU', 'Memory', 'Ephemeral storage', 'Pods', 'GPU (nvidia.com/gpu)'])
     const gpu = screen.getAllByTestId('resource-line')[4]
@@ -116,5 +116,39 @@ describe('ResourcesCard', () => {
     expect(cells(3)).toEqual(['GPU (nvidia.com/gpu)', '2', '2'])
     expect(cells(4)).toEqual(['MIG 1g.10gb (nvidia.com/mig-1g.10gb)slices', '2', '2'])
     expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
+  const used = () => screen.getByRole('progressbar', { name: 'CPU used' })
+  const withUsage = (requested: string, limits: string, allocatable = ''): ResourceSummary => ({
+    lines: [{ ...line('cpu', allocatable, allocatable, requested, limits, 0), usage: '500m' }],
+  })
+
+  it('a node usage bar is usage over allocatable, beside the requested one', () => {
+    render(<ResourcesCard summary={withUsage('1', '1', '2')} />)
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent).slice(-2)).toEqual(['Requested %', 'Used'])
+    expect(used()).toHaveAttribute('aria-valuenow', '25')
+    expect(screen.getByText('500m')).toBeInTheDocument()
+  })
+
+  it('a pod usage bar is usage over limit, else over request', () => {
+    const { unmount } = render(<ResourcesCard summary={withUsage('2', '1')} mode="pod" />)
+    expect(used()).toHaveAttribute('aria-valuenow', '50')
+    unmount()
+    render(<ResourcesCard summary={withUsage('2', '0')} mode="pod" />)
+    expect(used()).toHaveAttribute('aria-valuenow', '25')
+  })
+
+  it('shows the usage without a bar when limit and request are both 0', () => {
+    render(<ResourcesCard summary={withUsage('0', '')} mode="pod" />)
+    expect(screen.getByText('500m')).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
+  it('labels usage above its bound with the real share and a full bar', () => {
+    render(<ResourcesCard summary={{ lines: [{ ...line('cpu', '', '', '600m', '', 0), usage: '672m' }] }} mode="pod" />)
+    expect(screen.getByText('112%')).toBeInTheDocument()
+    expect(used()).toHaveAttribute('aria-valuetext', '112%')
+    expect(used()).toHaveAttribute('aria-valuenow', '100')
+    expect(used().firstElementChild).toHaveStyle({ width: '100%' })
   })
 })

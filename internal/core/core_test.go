@@ -193,6 +193,7 @@ func newFakeCluster(t *testing.T, id string, objs ...runtime.Object) *fakeCluste
 			crdGVR.ToSchema():    "CustomResourceDefinitionList",
 			widgetGVR.ToSchema(): "WidgetList",
 			podMetricsGVR:        "PodMetricsList",
+			nodeMetricsGVR:       "NodeMetricsList",
 		}, objs...)
 	kube := kubefake.NewClientset()
 	kube.PrependReactor("create", "selfsubjectaccessreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {

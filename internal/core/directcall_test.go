@@ -95,6 +95,20 @@ func TestDirectCallsRejectedCredentialsExpireCluster(t *testing.T) {
 			func(fc *fakeCluster) { fc.disc.gvErr = apierrors.NewUnauthorized("token expired") },
 			func(c *Core) error { _, err := c.PodMetrics(ctx, "dev", nil); return err },
 		},
+		"node metrics": {
+			func(fc *fakeCluster) {
+				withMetricsAPI(fc)
+				fc.dyn.PrependReactor("list", "nodes", unauthorized)
+			},
+			func(c *Core) error { _, err := c.NodeMetrics(ctx, "dev"); return err },
+		},
+		"container metrics": {
+			func(fc *fakeCluster) {
+				withMetricsAPI(fc)
+				fc.dyn.PrependReactor("list", "pods", unauthorized)
+			},
+			func(c *Core) error { _, err := c.ContainerMetrics(ctx, pod); return err },
+		},
 		"exec plugin failure": {
 			func(fc *fakeCluster) {
 				fc.kube.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {

@@ -421,6 +421,20 @@ func (a *App) PodMetrics(clusterID string, namespaces []string) (map[string]core
 	})
 }
 
+// NodeMetrics binds core.API.NodeMetrics.
+func (a *App) NodeMetrics(clusterID string) (map[string]core.Usage, error) {
+	return call1(a, func(ctx context.Context, api core.API) (map[string]core.Usage, error) {
+		return api.NodeMetrics(ctx, clusterID)
+	})
+}
+
+// ContainerMetrics binds core.API.ContainerMetrics.
+func (a *App) ContainerMetrics(ref stream.ObjectRef) (map[string]core.Usage, error) {
+	return call1(a, func(ctx context.Context, api core.API) (map[string]core.Usage, error) {
+		return api.ContainerMetrics(ctx, ref)
+	})
+}
+
 // Debug binds core.API.Debug.
 func (a *App) Debug() (core.DebugInfo, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.DebugInfo, error) { return api.Debug(ctx) })

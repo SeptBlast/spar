@@ -152,7 +152,7 @@ type Core struct {
 	// metricsMu (a leaf) guards metricsAPI, the per-connection
 	// metrics.k8s.io discovery result.
 	metricsMu  sync.Mutex
-	metricsAPI map[string]metricsProbe
+	metricsAPI map[metricsProbeKey]metricsProbe
 
 	shutdownOnce sync.Once
 	// stopping is set once Shutdown begins: nothing new is written.

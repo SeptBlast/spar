@@ -5,6 +5,7 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 ## Unreleased
 
 ### Added
+- Metrics: CPU and Memory columns on the Nodes table, usage bars in node and pod **Resources** cards, and per-container usage in pod details, from metrics-server where the cluster has it. The Resources cards' **Usage** column (requested over allocatable) is renamed **Requested %**. CPU and Memory in the Pods and Nodes tables use the cards' units (`118.53`, `1.5Gi`, not `118525m`, `1536Mi`), and a usage bar's label shows the real share above 100%.
 - Storage: the Overview shows storage per volume provider and StorageClass (claims, requested and bound capacity, usage of mounted volumes, and the free pool capacity a CSI driver publishes); the PersistentVolumeClaim table has a sortable **Used** column and the claim detail shows a usage bar, free space and inodes. Live usage comes from the kubelet through `nodes/proxy`; without that permission the rest still shows, with a notice. The Overview's GPU inventory, Storage and Totals sections collapse.
 - YAML editor: problems against the connected cluster's own schema (unknown fields, wrong types, missing required fields, custom resources included) are marked by line as you edit, before you save. It never blocks Save.
 - Warning events: the Overview counts the last hour's Warning events and links the objects they are about, and the pod ⚠ marker (table and detail) shows a pod's latest Warning event.

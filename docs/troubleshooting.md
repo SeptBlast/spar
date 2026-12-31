@@ -101,7 +101,7 @@ The first visit to a resource type lists every object of that type before the ta
 ### CPU and memory are empty
 
 - **metrics-server is not installed:** the cluster does not serve `metrics.k8s.io`. Spar asks again after 5 minutes, or reconnect after installing it.
-- **No permission to read pod metrics:** your RBAC does not allow listing `pods.metrics.k8s.io`.
+- **No permission to read pod or node metrics:** your RBAC does not allow listing `pods.metrics.k8s.io` or `nodes.metrics.k8s.io`.
 - **metrics-server is unavailable:** it is installed but not answering. Check its pods: `kubectl -n kube-system get deploy metrics-server`.
 
 ### GPU views are empty

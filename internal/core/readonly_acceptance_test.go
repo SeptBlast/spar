@@ -30,7 +30,7 @@ var nonMutatingAPI = []string{
 	"GetHotbar", "SetHotbar", "ListResourceTypes",
 	"Subscribe", "SubscribeObject", "Unsubscribe", "Get", "Events",
 	"OpenLogs", "OpenMultiLogs", "FrontendReady", "SessionInput", "SessionResize", "CloseSession",
-	"NodeResources", "PodResources", "ClusterSummary", "StorageSummary", "PodMetrics", "Debug",
+	"NodeResources", "PodResources", "ClusterSummary", "StorageSummary", "PodMetrics", "NodeMetrics", "ContainerMetrics", "Debug",
 	"GetSettings", "SaveSettings", "ListKubeconfigFiles", "ReadKubeconfig",
 	"WriteKubeconfig", "RenameContext", "DeleteContext", "SetContextNamespace",
 	"RolloutHistory", "DrainPreview",
