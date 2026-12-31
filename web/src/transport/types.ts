@@ -141,7 +141,7 @@ export interface OwnerLink {
   name: string
 }
 
-/** core.Usage: current metrics-server usage of one pod. */
+/** core.Usage: current metrics-server usage of a pod, node or container. */
 export interface Usage {
   /** Millicores, e.g. "250m". */
   cpu: string
@@ -375,6 +375,8 @@ export interface ResourceLine {
   unit?: string
   /** Pod lines: some container sets no limit, so `limits` is empty. */
   limitUnbounded?: boolean
+  /** Current use, filled by the UI from metrics-server. */
+  usage?: string
 }
 
 /** core.ResourceSummary */
@@ -929,6 +931,10 @@ export interface ApiMethods {
   StorageSummary(clusterID: string, namespaces: string[]): Promise<StorageSummary>
   /** Keyed "namespace/name"; not_found when metrics-server is not installed. */
   PodMetrics(clusterID: string, namespaces: string[]): Promise<Record<string, Usage> | null>
+  /** Keyed by node name. */
+  NodeMetrics(clusterID: string): Promise<Record<string, Usage> | null>
+  /** One pod's usage, keyed by container name. */
+  ContainerMetrics(ref: ObjectRef): Promise<Record<string, Usage> | null>
   Debug(): Promise<DebugInfo>
   GetSettings(): Promise<Settings>
   /** Validates (invalid), writes config.yaml and applies it live. */
@@ -1047,6 +1053,8 @@ export const API_METHODS = [
   'ClusterSummary',
   'StorageSummary',
   'PodMetrics',
+  'NodeMetrics',
+  'ContainerMetrics',
   'Debug',
   'GetSettings',
   'SaveSettings',

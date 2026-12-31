@@ -1,5 +1,5 @@
 import { usageLevel, type UsageLevel } from '@/features/gpu/familyTokens'
-import { formatQuantity } from '@/lib/quantity'
+import { formatQuantity, parseQuantity } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
 import type { ResourceLine, ResourceSummary } from '@/transport/types'
 import { BASE_ORDER, MIG_PREFIX, resourceLabel } from './resourceLabel'
@@ -57,28 +57,48 @@ interface ResourcesCardProps {
   summary: ResourceSummary
   /**
    * `node` (default) shows Capacity, Allocatable, Requested, Limits and a
-   * usage bar; `pod` shows the pod's Requested and Limits only.
+   * requested bar; `pod` shows the pod's Requested and Limits only.
    */
   mode?: 'node' | 'pod'
+}
+
+/**
+ * UsedCell is a line's current use, with a bar against `bound` (node:
+ * allocatable; pod: the limit, else the request) when that is above 0.
+ */
+function UsedCell({ line, node, label }: { line: ResourceLine; node: boolean; label: string }) {
+  if (!line.usage) return <span className="text-muted-foreground">—</span>
+  const limit = parseQuantity(line.limits)
+  const bound = node ? parseQuantity(line.allocatable) : limit > 0 ? limit : parseQuantity(line.requested)
+  const against = node ? 'allocatable' : limit > 0 ? 'the limit' : 'the request'
+  return (
+    <div className="flex items-center justify-end gap-1.5" title={bound > 0 ? `Of ${against}` : undefined}>
+      <span className="tabular-nums">{formatQuantity(line.name, line.usage)}</span>
+      {bound > 0 && <UsageBar fraction={parseQuantity(line.usage) / bound} label={label} what="used" />}
+    </div>
+  )
 }
 
 /**
  * ResourcesCard is the Resources table of node and pod details and the
  * cluster totals (spec §6.1): CPU, Memory, Ephemeral storage, Pods (nodes
  * only), then one row per accelerator resource, each MIG profile on its own
- * row with its unit. The usage bar comes from requestedFraction.
+ * row with its unit. The requested bar comes from requestedFraction; a line
+ * with `usage` adds a Used column.
  */
 export function ResourcesCard({ summary, mode = 'node' }: ResourcesCardProps) {
   const lines = ordered(summary.lines ?? []).filter((l) => mode === 'node' || l.name !== 'pods')
   if (lines.length === 0) return <p className="text-xs text-muted-foreground">No resources reported.</p>
   const node = mode === 'node'
-  const headers = node ? ['Resource', 'Capacity', 'Allocatable', 'Requested', 'Limits', 'Usage'] : ['Resource', 'Requested', 'Limits']
+  const used = lines.some((l) => l.usage)
+  const headers = node ? ['Resource', 'Capacity', 'Allocatable', 'Requested', 'Limits', 'Requested %'] : ['Resource', 'Requested', 'Limits']
+  if (used) headers.push('Used')
   return (
     <table aria-label="Resources" className="w-full text-xs">
       <thead>
         <tr className="border-b text-left text-muted-foreground">
           {headers.map((h, i) => (
-            <th key={h} className={cn('py-1 pr-2 font-medium', i > 0 && i < 5 && 'text-right')}>
+            <th key={h} className={cn('py-1 pr-2 font-medium', ((i > 0 && i < 5) || h === 'Used') && 'text-right')}>
               {h}
             </th>
           ))}
@@ -111,6 +131,11 @@ export function ResourcesCard({ summary, mode = 'node' }: ResourcesCardProps) {
               {node && (
                 <td className="py-1">
                   <UsageBar fraction={l.requestedFraction} label={label} />
+                </td>
+              )}
+              {used && (
+                <td className="py-1 pl-2">
+                  <UsedCell line={l} node={node} label={label} />
                 </td>
               )}
             </tr>

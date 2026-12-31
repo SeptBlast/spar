@@ -33,6 +33,9 @@ type ResourceLine struct {
 	RequestedFraction float64 `json:"requestedFraction"`
 	Unit              string  `json:"unit,omitempty"`
 	LimitUnbounded    bool    `json:"limitUnbounded,omitempty"`
+	// Usage is the current use as a canonical quantity. The UI fills it from
+	// NodeMetrics or PodMetrics; the backend summaries leave it empty.
+	Usage string `json:"usage,omitempty"`
 }
 
 // unitOf is the display unit of a resource line: "slices" for MIG profiles.

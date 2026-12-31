@@ -116,6 +116,15 @@ Tables update live.
 
 The Pods table shows a circle per container, and CPU and memory from metrics-server if the cluster has it.
 
+With metrics-server installed, current usage also appears in:
+
+- the Nodes table (**CPU** and **Memory** columns);
+- a node's **Resources** card: a **Used** column with a bar of usage against allocatable;
+- a pod's **Resources** card: a **Used** column with a bar against the limit, or against the request when there is no limit (no bar when neither is set);
+- each container section of a pod's details.
+
+Usage is read only while the table or detail is on screen, every *Metrics poll* seconds (Settings). Without metrics-server a one-line notice says so.
+
 ## Detail panel
 
 Selecting an object opens the detail panel with three tabs: **Overview**, **YAML** and **Events**. The action bar has Logs, Shell and Debug (pods), Logs (all pods) (workloads and Services), Shell (nodes), Edit, Delete, Copy name and Copy kubectl command.
@@ -380,7 +389,7 @@ Spar asks in a macOS dialog before a save that adds or changes a credential plug
 |---|---|---|---|
 | Informer grace (seconds) | 60 | 10 to 3600 | How long a watch keeps running after nothing shows it |
 | Log buffer (lines) | 100,000 | 1,000 to 1,000,000 | Lines a log tab keeps; applies to tabs opened afterwards |
-| Metrics poll (seconds) | 30 | 5 to 600 | How often the Pods table asks metrics-server, and the Storage views and claim table and detail read usage |
+| Metrics poll (seconds) | 30 | 5 to 600 | How often the Pods and Nodes tables and pod and node details ask metrics-server, and the Storage views and claim table and detail read usage |
 
 ## Keyboard shortcuts
 

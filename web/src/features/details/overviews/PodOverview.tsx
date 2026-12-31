@@ -8,7 +8,7 @@ import { podTarget } from '@/features/dock/podTarget'
 import { useDiscovery } from '@/features/nav/discovery'
 import { LinkCell } from '@/features/resources/cells/LinkCell'
 import { kindTarget, openNamespace, openObject } from '@/features/resources/links'
-import { useNamespaceMetrics } from '@/features/resources/usePodMetrics'
+import { useContainerMetrics, useNamespaceMetrics, type Metrics } from '@/features/resources/usePodMetrics'
 import { sameObject, useWarnings, warningText } from '@/features/warnings/useWarnings'
 import { useNow } from '@/lib/age'
 import { formatTimestamp } from '@/lib/time'
@@ -64,10 +64,9 @@ function PodWarning({ cluster, namespace, name, uid, mirrorUid }: PodWarningProp
   )
 }
 
-function MetricsSlot({ cluster, namespace, name }: { cluster: string; namespace: string; name: string }) {
+function MetricsSlot({ cluster, pod, metrics: { usage, error } }: { cluster: string; pod: string; metrics: Metrics }) {
   const usable = useClusterUsable(cluster)
-  const { usage, error } = useNamespaceMetrics(cluster, [namespace], true)
-  const mine = usage?.[`${namespace}/${name}`]
+  const mine = usage?.[pod]
   let body: ReactNode
   if (!usable) body = <p className="text-muted-foreground">Not connected: usage shows once the cluster is connected.</p>
   else if (error) body = <p className="text-status-warn">Usage unavailable: {error.message}</p>
@@ -101,6 +100,10 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
   const events = useObjectEvents(objRef)
   const dock = useDockStore()
   const { readOnly } = useClusterGuards(objRef.cluster)
+  // Nothing shows usage until the pod has loaded, so nothing is polled.
+  const podMetrics = useNamespaceMetrics(objRef.cluster, [objRef.namespace], !!object)
+  const containerMetrics = useContainerMetrics(objRef, !!object)
+  const containerUsage = containerMetrics.usage
 
   if (!object) return <p className="p-3 text-xs text-muted-foreground">Loading…</p>
 
@@ -140,14 +143,15 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
   const mainStatus = statuses('containerStatuses')
   const inits = list(spec.initContainers)
   const mains = list(spec.containers)
+  const podKey = `${namespace}/${str(meta.name) || objRef.name}`
 
   return (
     <div className="grid gap-4 p-3 text-xs">
       <PodWarning cluster={objRef.cluster} namespace={objRef.namespace} name={objRef.name} uid={str(meta.uid)} mirrorUid={str(record(meta.annotations)['kubernetes.io/config.mirror'])} />
-      <MetricsSlot cluster={objRef.cluster} namespace={namespace} name={str(meta.name) || objRef.name} />
+      <MetricsSlot cluster={objRef.cluster} pod={podKey} metrics={podMetrics} />
 
       <Section title="Resources">
-        <PodResourcesSection objRef={objRef} resourceVersion={str(meta.resourceVersion)} />
+        <PodResourcesSection objRef={objRef} resourceVersion={str(meta.resourceVersion)} usage={podMetrics.usage?.[podKey]} />
         <p className="text-[11px] text-muted-foreground">Pod totals; each container's requests and limits are listed below.</p>
       </Section>
 
@@ -253,17 +257,21 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
       {inits.length > 0 && (
         <Section title="Init Containers">
           {inits.map((c) => (
-            <ContainerSection key={str(c.name)} spec={c} status={initStatus.get(str(c.name))} init now={now} {...dockProps} />
+            <ContainerSection key={str(c.name)} spec={c} status={initStatus.get(str(c.name))} usage={containerUsage?.[str(c.name)]} init now={now} {...dockProps} />
           ))}
         </Section>
       )}
 
       <Section title="Containers">
+        {/* With both failing, the metrics slot above already says why. */}
+        {containerMetrics.error && !podMetrics.error && (
+          <p className="text-status-warn">Container usage unavailable: {containerMetrics.error.message}</p>
+        )}
         {mains.length === 0 ? (
           <p className="text-muted-foreground">No containers</p>
         ) : (
           mains.map((c) => (
-            <ContainerSection key={str(c.name)} spec={c} status={mainStatus.get(str(c.name))} init={false} now={now} {...dockProps} />
+            <ContainerSection key={str(c.name)} spec={c} status={mainStatus.get(str(c.name))} usage={containerUsage?.[str(c.name)]} init={false} now={now} {...dockProps} />
           ))
         )}
       </Section>

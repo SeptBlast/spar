@@ -6,6 +6,7 @@ import { READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
 import { usePanes } from '@/state/panes'
 import { clusterInfo, renderWithSpar } from '@/test/spar'
 import type { MemoryHandlers } from '@/transport/memory'
+import { SparError } from '@/transport/transport'
 import type { ResourceType } from '@/transport/types'
 import { ISTIO_POD_REF, istioPod, POD_NAME, POD_NS, STARTUP_CMD } from './fixtures/istioPod'
 import { TCP_ONLY_TOOLTIP } from './ContainerSection'
@@ -251,11 +252,45 @@ describe('PodOverview', () => {
     expect(t.calls.filter((c) => c[0] === 'PodMetrics')).toEqual([['PodMetrics', 'c1', [POD_NS]]])
   })
 
+  it('shows usage in each container section and the Resources card', async () => {
+    const { t } = await renderPod(
+      {
+        ContainerMetrics: async () => ({ app: { cpu: '100m', memory: '64Mi' }, sidecar: { cpu: '5m', memory: '8Mi' } }),
+        PodResources: async () => ({
+          lines: [{ name: 'cpu', capacity: '', allocatable: '', requested: '500m', limits: '1', requestedFraction: 0 }],
+        }),
+      },
+      { metadata: { name: POD_NAME, namespace: POD_NS }, spec: { containers: [{ name: 'app' }, { name: 'sidecar' }] } },
+    )
+    expect(await within(container('app')).findByText('CPU 100m · Memory 64Mi')).toBeInTheDocument()
+    expect(within(container('sidecar')).getByText('CPU 5m · Memory 8Mi')).toBeInTheDocument()
+    expect(await screen.findByRole('progressbar', { name: 'CPU used' })).toHaveAttribute('aria-valuenow', '25')
+    expect(t.calls.filter((c) => c[0] === 'ContainerMetrics')).toEqual([['ContainerMetrics', ISTIO_POD_REF]])
+  })
+
+  it('polls no metrics while the pod has not loaded', async () => {
+    const { t } = await renderPod({}, null)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(t.calls.filter((c) => c[0] === 'PodMetrics' || c[0] === 'ContainerMetrics')).toEqual([])
+  })
+
+  it('says once in Containers why container usage is missing', async () => {
+    await renderPod(
+      {
+        ContainerMetrics: async () => {
+          throw new SparError('forbidden', 'cannot list pods.metrics.k8s.io')
+        },
+      },
+      { metadata: { name: POD_NAME, namespace: POD_NS }, spec: { containers: [{ name: 'app' }, { name: 'sidecar' }] } },
+    )
+    expect(await within(region('Containers')).findAllByText('Container usage unavailable: cannot list pods.metrics.k8s.io')).toHaveLength(1)
+  })
+
   it('never polls metrics on a cluster that is not connected', async () => {
     const { t } = await renderPod({ ListClusters: async () => [clusterInfo('c1', { state: 'disconnected' })] })
     expect(region('Metrics')).toHaveTextContent('Not connected')
     await new Promise((r) => setTimeout(r, 20))
-    expect(t.calls.filter((c) => c[0] === 'PodMetrics' || c[0] === 'Events' || c[0] === 'ConnectCluster')).toEqual([])
+    expect(t.calls.filter((c) => c[0] === 'PodMetrics' || c[0] === 'ContainerMetrics' || c[0] === 'Events' || c[0] === 'ConnectCluster')).toEqual([])
   })
 
   it('renders a minimal pod without crashing', async () => {

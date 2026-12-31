@@ -320,7 +320,7 @@ export function SettingsDialog({
                 />
                 <NumberField
                   label="Metrics poll (seconds)"
-                  hint="How often the Pods table asks metrics-server (5–600)."
+                  hint="How often the Pods and Nodes tables, pod and node details and storage views read usage (5–600)."
                   value={settings.metricsPollSeconds}
                   onChange={(v) => patch({ metricsPollSeconds: v })}
                 />

@@ -139,7 +139,7 @@ function ObjectDetails({ paneId, objRef: given }: { paneId: string; objRef: Obje
           </TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="min-h-0 overflow-auto">
-          {node && <NodeResourcesSection cluster={objRef.cluster} resources={nodeResources} />}
+          {node && <NodeResourcesSection cluster={objRef.cluster} node={objRef.name} resources={nodeResources} />}
           {kindOverview ? (
             createElement(kindOverview, { paneId, objRef, object, onSelect: select })
           ) : (

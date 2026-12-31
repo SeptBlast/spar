@@ -57,7 +57,7 @@ import { kindTarget, openNamespace, openObject } from './links'
 import { sameObject } from '@/features/warnings/useWarnings'
 import type { TableVolumes } from '@/features/storage/useStorageSummary'
 import { usedFraction, volumeLevel } from '@/features/storage/volumeUsage'
-import { isPodsGVR, metricsKey, type PodMetrics } from './usePodMetrics'
+import { isPodsGVR, metricsKey, type Metrics } from './usePodMetrics'
 
 const features = tableFeatures({ rowSortingFeature, columnVisibilityFeature, rowSelectionFeature })
 const helper = createColumnHelper<typeof features, Row>()
@@ -173,8 +173,8 @@ interface ResourceTableProps {
    * undefined while unknown (well-known kinds still link).
    */
   types?: ResourceType[] | null
-  /** Pod usage from metrics-server (Pods table only). */
-  metrics?: PodMetrics
+  /** Usage from metrics-server (Pods and Nodes tables only). */
+  metrics?: Metrics
   /** Recent Warning events per pod, keyed like the usage (Pods table only). */
   warnings?: Record<string, ObjectWarning>
   /** Mounted claims' usage (PersistentVolumeClaim table only). */
@@ -270,14 +270,14 @@ export function ResourceTable({
   const data = useMemo(() => {
     const sort = toSort(sorting)
     // state.order is already sorted by DEFAULT_SORT.
-    const keys = sort === DEFAULT_SORT ? state.order : sortKeys(state, sort, pods || claims ? extraSort : undefined)
+    const keys = sort === DEFAULT_SORT ? state.order : sortKeys(state, sort, pods || nodes || claims ? extraSort : undefined)
     const rows: Row[] = []
     for (const k of keys) {
       const r = state.byKey.get(k)
       if (r) rows.push(r)
     }
     return filterByGpu(rows, gpuFilter)
-  }, [state, sorting, pods, claims, extraSort, gpuFilter])
+  }, [state, sorting, pods, nodes, claims, extraSort, gpuFilter])
   // Every node row, unfiltered, for the chip counts.
   const allRows = useMemo(() => (nodes ? [...state.byKey.values()] : []), [nodes, state.byKey])
 
@@ -384,6 +384,21 @@ export function ResourceTable({
         }) as ColumnDef<typeof features, Row, unknown>,
       )
     }
+    // CPU and Memory from metrics-server, on the Pods and Nodes tables.
+    const usageColumns =
+      (pods || nodes) && cols.length > 0
+        ? ([
+            [CPU_COLUMN, 'cpu'],
+            [MEMORY_COLUMN, 'memory'],
+          ] as const).map(
+            ([id, field]) =>
+              helper.accessor((r: Row) => usage?.[usageKey(r)]?.[field] ?? '', {
+                id,
+                header: id,
+              }) as ColumnDef<typeof features, Row, unknown>,
+          )
+        : []
+    if (nodes) defs.push(...usageColumns)
     if (cols.length > 0) {
       defs.push(
         helper.accessor((r: Row) => r.createdAt, {
@@ -400,14 +415,7 @@ export function ResourceTable({
           header: () => <span aria-label="Warning">⚠</span>,
           cell: ({ row }) => <WarningCell row={row.original} event={warnings?.[usageKey(row.original)]} />,
         }) as ColumnDef<typeof features, Row, unknown>,
-        helper.accessor((r: Row) => usage?.[usageKey(r)]?.cpu ?? '', {
-          id: CPU_COLUMN,
-          header: CPU_COLUMN,
-        }) as ColumnDef<typeof features, Row, unknown>,
-        helper.accessor((r: Row) => usage?.[usageKey(r)]?.memory ?? '', {
-          id: MEMORY_COLUMN,
-          header: MEMORY_COLUMN,
-        }) as ColumnDef<typeof features, Row, unknown>,
+        ...usageColumns,
         helper.accessor((r: Row) => String(r.containers?.length ?? 0), {
           id: CONTAINERS_COLUMN,
           header: CONTAINERS_COLUMN,
@@ -524,13 +532,13 @@ export function ResourceTable({
             {selectedCount > 0 && ` · ${selectedCount} selected`}
           </span>
         )}
-        {pods && metrics?.error && (
+        {(pods || nodes) && metrics?.error && (
           <span data-testid="metrics-notice" className="truncate text-status-warn" title={metrics.error.message}>
             {merged && metrics.errorCluster && `${shortName(metrics.errorCluster)}: `}
             {metrics.error.code === 'not_found'
               ? 'metrics-server is not installed: CPU and Memory are empty'
               : metrics.error.code === 'forbidden'
-                ? 'No permission to read pod metrics'
+                ? `No permission to read ${nodes ? 'node' : 'pod'} metrics`
                 : `CPU and Memory unavailable: ${metrics.error.message}`}
           </span>
         )}

@@ -3,9 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyEvent, EMPTY_ROWS, type RowState } from '@/state/rows'
 import { initialPanesState, usePanes } from '@/state/panes'
-import { fakeLayout } from '@/test/spar'
+import { clusterInfo, fakeLayout, renderWithSpar } from '@/test/spar'
+import { SparError } from '@/transport/transport'
 import type { ColumnHeader, Row } from '@/transport/types'
 import { ResourceTable } from './ResourceTable'
+import { useTableMetrics } from './usePodMetrics'
 
 const cols: ColumnHeader[] = [
   { name: 'Name', type: 'string' },
@@ -259,5 +261,102 @@ describe('ResourceTable', () => {
     const b = screen.getByRole('button', { name: 'Delete selected (1)' })
     expect(b).toBeDisabled()
     expect(b.closest('[title]')).toHaveAttribute('title', 'Cluster is read-only')
+  })
+})
+
+describe('ResourceTable node usage', () => {
+  const nodeState = applyEvent(EMPTY_ROWS, {
+    type: 'snapshot',
+    subId: 'sub-1',
+    columns: [{ name: 'Name', type: 'string' }],
+    rows: ['n1', 'n2'].map((name) => ({ ...row(0, ''), key: `c1/${name}`, uid: name, name, namespace: '', cells: [] })),
+  })
+  function NodeTable() {
+    return <ResourceTable paneId="pane-1" state={nodeState} onSelect={() => {}} metrics={useTableMetrics('pane-1')} />
+  }
+  const showNodes = () =>
+    act(() => usePanes.getState().update('pane-1', { view: 'resources', cluster: 'c1', gvr: { group: '', version: 'v1', resource: 'nodes' } }))
+  const cellsOf = (name: string) =>
+    within(screen.getAllByTestId('resource-row').find((r) => r.textContent?.includes(name))!)
+      .getAllByRole('cell')
+      .map((c) => c.textContent)
+
+  it('renders CPU and Memory from NodeMetrics', async () => {
+    const { t } = await renderWithSpar(<NodeTable />, {
+      NodeMetrics: async () => ({ n1: { cpu: '1500m', memory: '3Gi' } }),
+    })
+    showNodes()
+    expect(await screen.findByText('1500m')).toBeInTheDocument()
+    expect(cellsOf('n1')).toEqual(expect.arrayContaining(['1500m', '3Gi']))
+    expect(cellsOf('n2')).not.toContain('1500m')
+    expect(t.calls.filter((c) => c[0] === 'NodeMetrics' || c[0] === 'PodMetrics')).toEqual([['NodeMetrics', 'c1']])
+  })
+
+  it('shows a one-line notice when metrics-server is not installed', async () => {
+    await renderWithSpar(<NodeTable />, {
+      NodeMetrics: async () => {
+        throw new SparError('not_found', 'metrics-server is not installed')
+      },
+    })
+    showNodes()
+    expect(await screen.findByTestId('metrics-notice')).toHaveTextContent(
+      'metrics-server is not installed: CPU and Memory are empty',
+    )
+  })
+
+  it('sorts CPU and Memory on Nodes by quantity, not as text', async () => {
+    await renderWithSpar(<NodeTable />, {
+      NodeMetrics: async () => ({ n1: { cpu: '1500m', memory: '900Mi' }, n2: { cpu: '900m', memory: '2Gi' } }),
+    })
+    showNodes()
+    await screen.findByText('1500m')
+    const names = () => screen.getAllByTestId('resource-row').map((r) => within(r).getAllByRole('cell')[1].textContent)
+    await userEvent.click(screen.getByRole('button', { name: /^CPU/ }))
+    // As text '1500m' < '900m'; as quantities 900m is the smaller.
+    expect(names()).toEqual(['n2', 'n1'])
+    await userEvent.click(screen.getByRole('button', { name: /^CPU/ }))
+    expect(names()).toEqual(['n1', 'n2'])
+    // As text '2Gi' < '900Mi'.
+    await userEvent.click(screen.getByRole('button', { name: /^Memory/ }))
+    expect(names()).toEqual(['n1', 'n2'])
+  })
+
+  it('keeps same-named nodes of compared clusters apart', async () => {
+    const merged = applyEvent(EMPTY_ROWS, {
+      type: 'snapshot',
+      subId: 'sub-1',
+      columns: [{ name: 'Name', type: 'string' }],
+      rows: ['c1', 'c2'].map((cluster) => ({ ...row(0, ''), key: `${cluster}/n1`, uid: cluster, cluster, name: 'n1', namespace: '', cells: [] })),
+    })
+    function Compare() {
+      return <ResourceTable paneId="pane-1" state={merged} onSelect={() => {}} metrics={useTableMetrics('pane-1')} />
+    }
+    await renderWithSpar(<Compare />, {
+      ListClusters: async () => [clusterInfo('c1'), clusterInfo('c2')],
+      NodeMetrics: async (id) => ({ n1: { cpu: id === 'c1' ? '11m' : '22m', memory: '1Mi' } }),
+    })
+    showNodes()
+    act(() => usePanes.getState().update('pane-1', { compareClusters: ['c1', 'c2'] }))
+    expect(await screen.findByText('11m')).toBeInTheDocument()
+    expect(await screen.findByText('22m')).toBeInTheDocument()
+  })
+
+  it('does not ask again when the namespace filter changes', async () => {
+    const { t } = await renderWithSpar(<NodeTable />, { NodeMetrics: async () => ({ n1: { cpu: '1m', memory: '1Mi' } }) })
+    showNodes()
+    await screen.findByText('1m')
+    act(() => usePanes.getState().update('pane-1', { namespaces: ['shop'] }))
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    expect(t.calls.filter((c) => c[0] === 'NodeMetrics')).toHaveLength(1)
+  })
+
+  it('names node metrics in the forbidden notice', async () => {
+    await renderWithSpar(<NodeTable />, {
+      NodeMetrics: async () => {
+        throw new SparError('forbidden', 'nope')
+      },
+    })
+    showNodes()
+    expect(await screen.findByTestId('metrics-notice')).toHaveTextContent('No permission to read node metrics')
   })
 })
