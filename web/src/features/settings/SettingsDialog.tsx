@@ -22,7 +22,7 @@ import { useAppSettings } from './appSettings'
 import { ConfigErrorNotice } from './ConfigErrorNotice'
 import { KubeconfigEditor } from './KubeconfigEditor'
 import { MetricsSettings } from './MetricsSettings'
-import { cleanSource, needsSecret } from './metricsSource'
+import { cleanSource, needsSecret, stillFor, typedSecret, type TypedSecret } from './metricsSource'
 
 const NO_TAGS: ClusterTags = { production: false, readOnly: false }
 const CONTEXTS_CHANGED = 'Contexts changed: enter the password or token again.'
@@ -120,8 +120,9 @@ export function SettingsDialog({
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   // Typed metrics secrets by cluster ID, until Save stores them. Never read
-  // back. A context change can give an ID to another cluster, so it drops them.
-  const [secrets, setSecrets] = useState<{ values: Record<string, string>; dropped: boolean }>({
+  // back. A context change can give an ID to another cluster, so it drops them,
+  // and Save checks each still belongs to what it was typed for.
+  const [secrets, setSecrets] = useState<{ values: Record<string, TypedSecret>; dropped: boolean }>({
     values: {},
     dropped: false,
   })
@@ -154,10 +155,9 @@ export function SettingsDialog({
   // new ones, so a later Save does not write back the old snapshot.
   const refreshContexts = async () => {
     // First: nothing typed for an old ID may be saved against a new one.
-    setSecrets((s) => ({ values: {}, dropped: s.dropped || Object.values(s.values).some(Boolean) }))
+    setSecrets((s) => ({ values: {}, dropped: s.dropped || Object.values(s.values).some((v) => v.value) }))
     try {
       const fresh = await t.call('GetSettings')
-      setStored(fresh)
       setSettings((s) => (s ? { ...s, clusters: fresh.clusters, hotbar: fresh.hotbar } : s))
       clusters.setState({ hotbar: fresh.hotbar })
       await clusters.getState().refresh()
@@ -200,22 +200,26 @@ export function SettingsDialog({
       setSaving(false)
       return
     }
-    // A secret is bound to the saved URL, so it is stored after it. A save that
-    // changes the sources can move the IDs: then none is stored.
-    const typed = Object.entries(secrets.values).filter(([id, v]) => v && needsSecret(next.clusters[id]?.metrics))
-    const moved =
-      typed.length > 0 &&
-      (next.cloudKubeconfigs !== stored?.cloudKubeconfigs ||
-        next.kubeconfigSources.join('\n') !== stored.kubeconfigSources.join('\n'))
-    setStored(next)
+    // A secret is bound to the saved URL, so it is stored after it. The IDs may
+    // have moved since it was typed (a kubeconfig edited here or elsewhere, new
+    // sources): it is sent only if its ID is still what it was typed for.
+    const typed = Object.entries(secrets.values).filter(([id, s]) => s.value && needsSecret(next.clusters[id]?.metrics))
+    let skipped = false
     try {
-      if (!moved) for (const [id, secret] of typed) await t.call('SetMetricsSecret', id, secret)
+      if (typed.length > 0) {
+        const [fresh, list] = await Promise.all([t.call('GetSettings'), t.call('ListClusters')])
+        for (const [id, s] of typed) {
+          const cluster = list?.find((c) => c.id === id)
+          if (stillFor(s, cluster, fresh.clusters[id]?.metrics)) await t.call('SetMetricsSecret', id, s.value)
+          else skipped = true
+        }
+      }
     } catch (e) {
       setError(`Settings saved, but the metrics secret was not: ${toSparError(e).message}`)
       setSaving(false)
       return
     }
-    if (!moved) setSecrets({ values: {}, dropped: false })
+    if (!skipped) setSecrets({ values: {}, dropped: false })
     // Saved: refreshing the views is best effort and must not read as a failed save.
     setError(null)
     // The save rewrote config.yaml, so a load error or warnings no longer hold.
@@ -223,7 +227,7 @@ export function SettingsDialog({
     clusters.setState({ hotbar: next.hotbar })
     await clusters.getState().refresh().catch(() => {})
     setFiles((await t.call('ListKubeconfigFiles').catch(() => [] as string[])) ?? [])
-    if (moved) {
+    if (skipped) {
       await refreshContexts()
       setError(`Settings saved. ${CONTEXTS_CHANGED}`)
       setSaving(false)
@@ -472,9 +476,17 @@ export function SettingsDialog({
                 <MetricsSettings
                   saved={stored?.clusters ?? {}}
                   edited={settings.clusters}
-                  secrets={secrets.values}
+                  secrets={Object.fromEntries(Object.entries(secrets.values).map(([id, s]) => [id, s.value]))}
                   onChange={(id, metrics) => setTags(id, { metrics })}
-                  onSecret={(id, v) => setSecrets((s) => ({ values: { ...s.values, [id]: v }, dropped: false }))}
+                  onSecret={(id, v) => {
+                    const cluster = infos.find((c) => c.id === id)
+                    if (!cluster) return
+                    const src = settings.clusters[id]?.metrics
+                    setSecrets((s) => ({
+                      values: { ...s.values, [id]: typedSecret(s.values[id], v, cluster, src) },
+                      dropped: false,
+                    }))
+                  }}
                 />
               </Section>
             </TabsContent>

@@ -84,8 +84,11 @@ describe('Settings → Metrics', () => {
 
   it('keeps the secret write-only and stores it after the source is saved', async () => {
     const calls: unknown[][] = []
+    let stored = SETTINGS
     const d = await openMetrics({
+      GetSettings: async () => stored,
       SaveSettings: async (s) => {
+        stored = s
         calls.push(['SaveSettings', s])
       },
       SetMetricsSecret: async (...args) => {
@@ -202,32 +205,37 @@ describe('Settings → Metrics when cluster IDs move', () => {
   const tags = (host: string) => ({ production: false, readOnly: false, metrics: source(host) })
 
   async function open(both: boolean) {
-    let moved = false
+    // moved and savedURL stand for what changes behind the dialog's back.
+    const world = { moved: false, savedURL: '' }
     const calls: unknown[][] = []
     let closed = false
     let sources: string[] = []
+    let saved: Settings['clusters'] | undefined
+    const info = (id: string, file: string, name: string) => clusterInfo(id, { file, name })
     await renderWithSpar(<SettingsDialog open initialFile="/a" onOpenChange={(o) => (closed = !o)} />, {
       ListClusters: async () =>
-        moved
-          ? [clusterInfo('staging'), ...(both ? [clusterInfo('dev')] : [])]
-          : [clusterInfo('dev'), ...(both ? [clusterInfo('dev@b')] : [])],
-      GetSettings: async () => ({
-        ...SETTINGS,
-        kubeconfigSources: sources,
-        clusters: moved
+        world.moved
+          ? [info('staging', '/a', 'staging'), ...(both ? [info('dev', '/b', 'dev')] : [])]
+          : [info('dev', '/a', 'dev'), ...(both ? [info('dev@b', '/b', 'dev')] : [])],
+      GetSettings: async () => {
+        const clusters: Settings['clusters'] = world.moved
           ? { staging: tags('a'), ...(both && { dev: tags('b') }) }
-          : { dev: tags('a'), ...(both && { 'dev@b': tags('b') }) },
-      }),
+          : (saved ?? { dev: tags('a'), ...(both && { 'dev@b': tags('b') }) })
+        if (world.savedURL) clusters.dev = { ...clusters.dev, metrics: { ...source('a'), url: world.savedURL } }
+        return { ...SETTINGS, kubeconfigSources: sources, clusters }
+      },
       MetricsSource: async () => status({ mode: 'url' }),
       ListKubeconfigFiles: async () => ['/a'],
-      ReadKubeconfig: async () => `contexts:\n- name: ${moved ? 'staging' : 'dev'}\n  context:\n    cluster: k\n`,
+      ReadKubeconfig: async () =>
+        `contexts:\n- name: ${world.moved ? 'staging' : 'dev'}\n  context:\n    cluster: k\n`,
       RenameContext: async () => {
-        moved = true
+        world.moved = true
       },
       SaveSettings: async (s) => {
-        sources = s.kubeconfigSources
         // A changed source list reloads the kubeconfigs, moving the IDs too.
-        moved = true
+        if (s.kubeconfigSources.join() !== sources.join()) world.moved = true
+        sources = s.kubeconfigSources
+        saved = s.clusters
         calls.push(['SaveSettings'])
       },
       SetMetricsSecret: async (...args) => {
@@ -236,10 +244,11 @@ describe('Settings → Metrics when cluster IDs move', () => {
     })
     const dialog = within(await screen.findByRole('dialog', { name: 'Settings' }))
     const tab = (name: string) => userEvent.click(dialog.getByRole('tab', { name }))
+    const save = () => userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await dialog.findByRole('button', { name: 'Rename dev' })
     await tab('Metrics')
     await userEvent.type(dialog.getByLabelText('Token'), 'token-of-a')
-    return { dialog, tab, calls, closed: () => closed }
+    return { dialog, tab, save, calls, world, closed: () => closed }
   }
 
   const notice = 'Contexts changed: enter the password or token again.'
@@ -248,7 +257,7 @@ describe('Settings → Metrics when cluster IDs move', () => {
     ['whose ID is gone', false],
     ['whose ID now names another cluster', true],
   ])('drops a typed secret %s after a rename', async (_, both) => {
-    const { dialog, tab, calls } = await open(both)
+    const { dialog, tab, save, calls } = await open(both)
     await tab('Kubeconfig files')
     await userEvent.click(dialog.getByRole('button', { name: 'Rename dev' }))
     await userEvent.type(dialog.getByRole('textbox', { name: 'New name for dev' }), '{selectall}staging{enter}')
@@ -257,16 +266,46 @@ describe('Settings → Metrics when cluster IDs move', () => {
     await tab('Metrics')
     expect(await dialog.findByText(notice)).toBeInTheDocument()
     expect(dialog.getByLabelText('Token')).toHaveValue('')
-    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await save()
     await waitFor(() => expect(calls).toContainEqual(['SaveSettings']))
     expect(calls.filter((c) => c[0] === 'SetMetricsSecret')).toEqual([])
   })
 
+  it('stores the secret when nothing moved', async () => {
+    const { save, calls, closed } = await open(true)
+    await save()
+    await waitFor(() => expect(closed()).toBe(true))
+    expect(calls).toEqual([['SaveSettings'], ['SetMetricsSecret', 'dev', 'token-of-a']])
+  })
+
+  it.each([
+    ['the kubeconfig was edited outside Spar', (w: { moved: boolean }) => (w.moved = true)],
+    [
+      'the saved URL has another origin',
+      (w: { savedURL: string }) => (w.savedURL = 'https://elsewhere.example'),
+    ],
+  ])('does not store a secret when %s', async (_, change) => {
+    const { dialog, save, calls, world, closed } = await open(true)
+    change(world)
+    await save()
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Settings saved. ' + notice)
+    expect(calls).toEqual([['SaveSettings']])
+    expect(closed()).toBe(false)
+  })
+
+  it('does not store a secret typed before its URL changed origin', async () => {
+    const { dialog, save, calls } = await open(true)
+    await userEvent.type(dialog.getByRole('textbox', { name: 'URL' }), '.other')
+    await save()
+    expect(await dialog.findByRole('alert')).toHaveTextContent(notice)
+    expect(calls).toEqual([['SaveSettings']])
+  })
+
   it('does not store a secret when the same Save changes the sources', async () => {
-    const { dialog, tab, calls, closed } = await open(true)
+    const { dialog, tab, save, calls, closed } = await open(true)
     await tab('Kubeconfig sources')
     await userEvent.type(dialog.getByRole('textbox', { name: 'Kubeconfig sources' }), '/b')
-    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await save()
     expect(await dialog.findByRole('alert')).toHaveTextContent('Settings saved. ' + notice)
     expect(calls).toEqual([['SaveSettings']])
     expect(closed()).toBe(false)
@@ -275,7 +314,7 @@ describe('Settings → Metrics when cluster IDs move', () => {
     await tab('Metrics')
     await userEvent.selectOptions(dialog.getByRole('combobox', { name: 'Metrics cluster' }), 'staging')
     await userEvent.type(dialog.getByLabelText('Token'), 'token-of-a')
-    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await save()
     await waitFor(() => expect(closed()).toBe(true))
     expect(calls.slice(1)).toEqual([['SaveSettings'], ['SetMetricsSecret', 'staging', 'token-of-a']])
   })
