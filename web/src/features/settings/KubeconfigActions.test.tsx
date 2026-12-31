@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import { useSavedRevision } from '@/features/forwards/forwardStore'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { clusterInfo, renderWithSpar } from '@/test/spar'
+import { boundTags, clusterInfo, renderWithSpar } from '@/test/spar'
 import { SparError } from '@/transport/transport'
 import type { MemoryHandlers } from '@/transport/memory'
 import type { Settings } from '@/transport/types'
@@ -69,12 +69,14 @@ describe('KubeconfigEditor context actions', () => {
   })
 
   const priced = async () => {
-    const before = { ...SETTINGS, clusters: { 'id-dev': { production: true, readOnly: false, costs: { cpuCoreHour: 1 } } } }
-    const after = { ...SETTINGS, clusters: { 'id-staging': before.clusters['id-dev'] } }
+    const info = (name: string) => clusterInfo(`id-${name}`, { name, file: '/kube' })
+    const tags = { production: true, readOnly: false, costs: { cpuCoreHour: 1 } }
+    const before = { ...SETTINGS, clusters: { 'id-dev': boundTags(info('dev'), tags) } }
+    const after = { ...SETTINGS, clusters: { 'id-staging': boundTags(info('staging'), tags) } }
     let name = 'dev'
     let text = config(name)
     const r = await open({
-      ListClusters: async () => [clusterInfo(`id-${name}`, { name, file: '/kube' })],
+      ListClusters: async () => [info(name)],
       GetSettings: async () => (name === 'dev' ? before : after),
       ReadKubeconfig: async () => text,
       RenameContext: async (_p, _old, to) => {
@@ -109,7 +111,9 @@ describe('KubeconfigEditor context actions', () => {
     await userEvent.type(input, 'staging{enter}')
     await screen.findByRole('button', { name: 'Rename staging' })
     await waitFor(() => expect(calls('ListClusters').length).toBeGreaterThan(1))
-    expect(await saved()).toEqual({ 'id-staging': { production: true, readOnly: false, costs: { cpuCoreHour: 5 } } })
+    expect(await saved()).toEqual({
+      'id-staging': { file: '/kube', context: 'staging', production: true, readOnly: false, costs: { cpuCoreHour: 5 } },
+    })
   })
 
   it('drops unsaved cluster prices of a context that is gone', async () => {

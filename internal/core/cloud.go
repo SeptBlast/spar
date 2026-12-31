@@ -393,6 +393,7 @@ func (c *Core) CloudAdd(ctx context.Context, req CloudAddRequest) (out CloudAddR
 	// Read again: carrying guards over changed the configuration.
 	next := c.clusters.Config()
 	next.CloudKubeconfigs = true
+	next.Clusters = nil // UpdateConfig keeps the stored ones
 	err = c.clusters.UpdateConfig(next, func(cfg *config.Config) error { return cfg.Save(c.dir) })
 	e := auditEntry("save-settings", stream.ObjectRef{GVR: resources.GVR{Resource: "settings"}})
 	e.Detail = fmt.Sprintf("sources added %q", []string{dir})

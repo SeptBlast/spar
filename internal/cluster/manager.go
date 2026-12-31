@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -219,7 +220,7 @@ func NewManager(cfg *config.Config, sources []string, emit event.Emitter, opts M
 func (m *Manager) infoLocked(e *entry) Info {
 	info := Info{
 		ID: e.ctx.ID, Name: e.ctx.Name, Server: e.ctx.Server,
-		DefaultNamespace: e.ctx.Namespace, File: e.ctx.File, Source: e.ctx.Source,
+		DefaultNamespace: e.ctx.Namespace, File: absPath(e.ctx.File), Source: e.ctx.Source,
 		Provider: DetectProviderFor(e.ctx),
 		State:    e.state, Message: e.message,
 		Tags: m.tagsLocked(e), Invalid: e.invalid,
@@ -240,22 +241,27 @@ func (m *Manager) tagsLocked(e *entry) config.ClusterTags {
 	return t.Unbound()
 }
 
-// bindTagsLocked re-keys the stored tags to the current cluster IDs. A bound
-// entry moves to the ID its context has now; an unbound one is bound to the
-// context holding its ID. An entry whose context is not loaded is kept, out
-// of the way of any context that now has its key. Callers hold m.mu.
+// bindTagsLocked re-keys the stored tags to the current cluster IDs. Callers
+// hold m.mu.
 func (m *Manager) bindTagsLocked() {
-	if len(m.cfg.Clusters) == 0 {
-		return
+	if len(m.cfg.Clusters) > 0 {
+		m.cfg.Clusters = m.rekeyLocked(m.cfg.Clusters)
 	}
+}
+
+// rekeyLocked returns tags keyed by the current cluster IDs. A bound entry
+// moves to the ID its context has now; an unbound one is bound to the context
+// holding its ID. An entry whose context is not loaded is kept, out of the
+// way of any context that now has its key. Callers hold m.mu.
+func (m *Manager) rekeyLocked(tags map[string]config.ClusterTags) map[string]config.ClusterTags {
 	idOf := make(map[contextRef]string, len(m.entries))
 	for id, e := range m.entries {
 		idOf[refOf(e.ctx)] = id
 	}
-	next := make(map[string]config.ClusterTags, len(m.cfg.Clusters))
+	next := make(map[string]config.ClusterTags, len(tags))
 	var rest []string
-	for _, k := range slices.Sorted(maps.Keys(m.cfg.Clusters)) {
-		t := m.cfg.Clusters[k]
+	for _, k := range slices.Sorted(maps.Keys(tags)) {
+		t := tags[k]
 		id, loaded := idOf[contextRef{t.File, t.Context}]
 		if _, dup := next[id]; !loaded || (dup && k != id) {
 			rest = append(rest, k)
@@ -264,7 +270,7 @@ func (m *Manager) bindTagsLocked() {
 		next[id] = t
 	}
 	for _, k := range rest {
-		t := m.cfg.Clusters[k]
+		t := tags[k]
 		if e := m.entries[k]; e != nil && t.Context == "" {
 			if _, taken := next[k]; !taken {
 				r := refOf(e.ctx)
@@ -282,7 +288,171 @@ func (m *Manager) bindTagsLocked() {
 		}
 		next[free] = t
 	}
-	m.cfg.Clusters = next
+	return next
+}
+
+// oneEachLocked returns tags with one entry per context, bound files absolute
+// and clean: of several, the one under the context's current cluster ID, else
+// the first by key that was written so. The others are leftovers that no
+// context takes. Callers hold m.mu.
+func (m *Manager) oneEachLocked(tags map[string]config.ClusterTags) map[string]config.ClusterTags {
+	idOf := make(map[contextRef]string, len(m.entries))
+	for id, e := range m.entries {
+		idOf[refOf(e.ctx)] = id
+	}
+	type pick struct {
+		key   string
+		exact bool
+	}
+	ref := func(t config.ClusterTags) contextRef { return contextRef{absPath(t.File), t.Context} }
+	picks := make(map[contextRef]pick, len(tags))
+	for _, k := range slices.Sorted(maps.Keys(tags)) {
+		t := tags[k]
+		if t.Context == "" {
+			continue
+		}
+		r := ref(t)
+		exact := t.File == r.file
+		if cur, ok := picks[r]; !ok || k == idOf[r] || cur.key != idOf[r] && exact && !cur.exact {
+			picks[r] = pick{k, exact}
+		}
+	}
+	out := make(map[string]config.ClusterTags, len(tags))
+	for k, t := range tags {
+		if t.Context != "" {
+			r := ref(t)
+			if picks[r].key != k {
+				continue
+			}
+			t.File = r.file
+		}
+		out[k] = t
+	}
+	return out
+}
+
+// keyBase is the key an "unbound/<n>/<key>" leftover was stored under.
+func keyBase(key string) string {
+	for {
+		rest, ok := strings.CutPrefix(key, "unbound/")
+		if !ok {
+			return key
+		}
+		_, base, ok := strings.Cut(rest, "/")
+		if !ok {
+			return key
+		}
+		key = base
+	}
+}
+
+// storedAsLocked reports whether t is the settings of an entry stored under
+// key or a leftover of it. Callers hold m.mu.
+func (m *Manager) storedAsLocked(key string, t config.ClusterTags) bool {
+	for k, old := range m.cfg.Clusters {
+		if keyBase(k) == keyBase(key) && old.Unbound().Equal(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// placeLocked returns where UpdateConfig stores submitted, tags keyed by the
+// cluster IDs a caller read, which may have moved since. An entry goes with
+// the context it is bound to; two for one context are refused. One without a
+// binding that is unchanged is a copy of a stored entry, which stays as it is:
+// it must not follow its key to a context that came later. A changed one takes
+// the binding of the stored entry under its key, else of the context holding
+// its key. A stored entry whose context submitted does not name is kept: the
+// caller never saw it. Callers hold m.mu.
+func (m *Manager) placeLocked(submitted map[string]config.ClusterTags) (map[string]config.ClusterTags, error) {
+	all := make(map[string]config.ClusterTags, len(submitted))
+	named := make(map[contextRef]bool, len(submitted))
+	for _, id := range slices.Sorted(maps.Keys(submitted)) {
+		t := submitted[id]
+		switch {
+		case t.Context != "":
+			t.File = absPath(t.File)
+		case m.storedAsLocked(id, t):
+			continue
+		default:
+			if old := m.cfg.Clusters[id]; old.Context != "" {
+				t.File, t.Context = old.File, old.Context
+			} else if e := m.entries[id]; e != nil {
+				r := refOf(e.ctx)
+				t.File, t.Context = r.file, r.name
+			}
+		}
+		if ref := (contextRef{t.File, t.Context}); t.Context != "" {
+			if named[ref] {
+				return nil, apierr.New(apierr.Invalid, "two entries are for context %q of %s", t.Context, t.File)
+			}
+			named[ref] = true
+		}
+		all[id] = t
+	}
+	stored := m.oneEachLocked(m.cfg.Clusters)
+	for _, k := range slices.Sorted(maps.Keys(stored)) {
+		t := stored[k]
+		if t.Context != "" && named[contextRef{t.File, t.Context}] {
+			continue
+		}
+		if t.Context == "" {
+			// An entry without a binding is known by its key alone.
+			if _, sent := submitted[k]; sent {
+				if _, placed := all[k]; placed {
+					continue
+				}
+			}
+		}
+		key := k
+		for i := 1; ; i++ {
+			if _, taken := all[key]; !taken {
+				break
+			}
+			key = fmt.Sprintf("unbound/%d/%s", i, k)
+		}
+		all[key] = t
+	}
+	return m.rekeyLocked(all), nil
+}
+
+// PlaceTags returns the stored tags and where UpdateConfig would store
+// submitted (see placeLocked), both as of one moment, with their bindings and
+// one entry per context, so a caller can compare them context by context.
+func (m *Manager) PlaceTags(submitted map[string]config.ClusterTags) (stored, placed map[string]config.ClusterTags, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	placed, err = m.placeLocked(submitted)
+	if err != nil {
+		return nil, nil, err
+	}
+	clone := func(t map[string]config.ClusterTags) map[string]config.ClusterTags {
+		return (&config.Config{Clusters: t}).Clone().Clusters
+	}
+	return clone(m.oneEachLocked(m.cfg.Clusters)), clone(placed), nil
+}
+
+// BoundTags returns a copy of the stored tags, keyed by cluster ID, with the
+// binding of each and one entry per context.
+func (m *Manager) BoundTags() map[string]config.ClusterTags {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return (&config.Config{Clusters: m.oneEachLocked(m.cfg.Clusters)}).Clone().Clusters
+}
+
+// Bound returns the tags of a cluster with the binding of the context holding
+// id, for SetTags to write back, and false when id is unknown.
+func (m *Manager) Bound(id string) (config.ClusterTags, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.entries[id]
+	if e == nil {
+		return config.ClusterTags{}, false
+	}
+	t, r := m.tagsLocked(e), refOf(e.ctx)
+	t.File, t.Context = r.file, r.name
+	return t, true
 }
 
 // Tags returns the guard tags of a cluster, read under the manager lock.
@@ -299,7 +469,8 @@ func (m *Manager) Tags(id string) config.ClusterTags {
 // SetTags records t for the known cluster id under the manager lock, calls
 // persist (when non-nil) with the updated config while still holding it and
 // rolls the change back if persist fails. It returns the updated Info and
-// false when id is unknown. This is the only writer of the config's cluster
+// false when id is unknown. A t that carries a binding is refused as a
+// conflict when id holds another context by now. This is the only writer of the config's cluster
 // tags once a Manager owns it.
 func (m *Manager) SetTags(id string, t config.ClusterTags, persist func(*config.Config) error) (Info, bool, error) {
 	m.mu.Lock()
@@ -310,6 +481,9 @@ func (m *Manager) SetTags(id string, t config.ClusterTags, persist func(*config.
 	}
 	prev, had := m.cfg.Clusters[id]
 	r := refOf(e.ctx)
+	if t.Context != "" && (contextRef{t.File, t.Context}) != r {
+		return Info{}, true, apierr.New(apierr.Conflict, "The cluster changed: try again")
+	}
 	t.File, t.Context = r.file, r.name
 	m.cfg.SetTags(id, t)
 	if persist != nil {
@@ -347,7 +521,8 @@ func (m *Manager) BindTags(file, contextName string, tags config.ClusterTags, pe
 	if loaded != nil {
 		key = loaded.ctx.ID
 	}
-	for k, t := range m.cfg.Clusters {
+	// Leftovers of the context are not in effect: write none of them.
+	for k, t := range m.oneEachLocked(m.cfg.Clusters) {
 		if (contextRef{t.File, t.Context}) == ref {
 			key = k
 			break
@@ -448,24 +623,18 @@ func (m *Manager) Config() *config.Config {
 // persist (when non-nil) accepts next; on a persist error the old one stays.
 // Callers apply side effects (sources, informer grace) themselves.
 //
-// next.Clusters is keyed by cluster ID. Bindings in it are ignored: a known
-// ID's tags bind to its context, any other key keeps the binding it had, so a
-// caller can never move tags to another context.
+// next.Clusters is keyed by the cluster IDs the caller read; each entry is
+// stored with its context, whatever ID that has now (see placeLocked). Only
+// leftover entries of a context that has one in effect are removed.
 func (m *Manager) UpdateConfig(next *config.Config, persist func(*config.Config) error) error {
 	next = next.Clone()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for id, t := range next.Clusters {
-		var r contextRef
-		if e := m.entries[id]; e != nil {
-			r = refOf(e.ctx)
-		} else {
-			old := m.cfg.Clusters[id]
-			r = contextRef{old.File, old.Context}
-		}
-		t.File, t.Context = r.file, r.name
-		next.Clusters[id] = t
+	placed, err := m.placeLocked(next.Clusters)
+	if err != nil {
+		return err
 	}
+	next.Clusters = placed
 	if persist != nil {
 		if err := persist(next); err != nil {
 			return err

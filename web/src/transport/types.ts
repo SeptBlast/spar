@@ -41,6 +41,12 @@ export type ClusterState =
 
 /** config.ClusterTags */
 export interface ClusterTags {
+  /**
+   * The kubeconfig file and context name a stored entry is for, which
+   * SaveSettings goes by: cluster IDs can move. Only Settings carries them.
+   */
+  file?: string
+  context?: string
   /** This cluster's own prices, used instead of Settings.costs entirely. */
   costs?: Costs
   production: boolean

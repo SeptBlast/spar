@@ -58,7 +58,7 @@ func (m *Manager) KubeconfigFiles() []string {
 			continue
 		}
 		for _, f := range files {
-			f = filepath.Clean(f)
+			f = absPath(f)
 			if !seen[f] {
 				seen[f] = true
 				out = append(out, f)
@@ -123,7 +123,7 @@ func (m *Manager) resolveTarget(p string) (string, error) {
 		return "", apierr.New(apierr.Forbidden, "%q is not a regular file", p)
 	}
 	for _, s := range m.Sources() {
-		s = filepath.Clean(s)
+		s = absPath(s)
 		si, err := os.Stat(s)
 		switch {
 		case err != nil:

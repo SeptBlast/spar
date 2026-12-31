@@ -109,22 +109,49 @@ func TestNewSameNamedContextTakesNeitherIDNorTags(t *testing.T) {
 	assert.Equal(t, config.ClusterTags{Color: "red"}, byFile(t, restarted, a).Tags)
 }
 
-func TestUpdateConfigCannotMoveTags(t *testing.T) {
+func TestUpdateConfigKeepsTagsWithTheirContext(t *testing.T) {
 	a := writeKubeconfig(t, "a", unused, tokenUser)
 	b := writeKubeconfig(t, "b", unused, tokenUser)
 	m := NewManager(&config.Config{}, []string{a, b}, nil, ManagerOptions{})
 	t.Cleanup(m.Close)
 	next := m.Config()
-	next.SetTags("a", config.ClusterTags{ReadOnly: true, File: b, Context: "b"})
+	// Read while b's context had the ID "a": it stays with b's context.
+	next.SetTags("a", config.ClusterTags{Production: true, File: b, Context: "b"})
+	require.NoError(t, m.UpdateConfig(next, nil))
+	assert.False(t, m.Tags("a").Production)
+	assert.True(t, m.Tags("b").Production)
+
+	// An entry without a binding takes the context holding its ID, and
+	// leaving an entry out does not remove it.
+	next = &config.Config{}
+	next.SetTags("a", config.ClusterTags{ReadOnly: true})
 	require.NoError(t, m.UpdateConfig(next, nil))
 	assert.True(t, m.Tags("a").ReadOnly)
-	assert.False(t, m.Tags("b").ReadOnly)
+	assert.True(t, m.Tags("b").Production)
 
 	// A round trip through Config keeps the binding of an unloaded context.
 	m.SetSources([]string{b})
 	require.NoError(t, m.UpdateConfig(m.Config(), nil))
 	m.SetSources([]string{a, b})
 	assert.True(t, m.Tags("a").ReadOnly)
+}
+
+// A guard carried to a context goes to its entry in effect, not to a leftover
+// of it. BindTags picked by map order, so one run proves nothing.
+func TestBindTagsWritesTheEntryInEffect(t *testing.T) {
+	p := writeKubeconfig(t, "a", unused, tokenUser)
+	for range 64 {
+		// Loading moves the first to the ID "a" and keeps the second.
+		cfg := &config.Config{Clusters: map[string]config.ClusterTags{
+			"bbb": {File: p, Context: "a"},
+			"ccc": {File: p, Context: "a", Color: "red"},
+		}}
+		m := NewManager(cfg, []string{p}, nil, ManagerOptions{})
+		require.NoError(t, m.BindTags(p, "a", config.ClusterTags{ReadOnly: true}, nil))
+		got := m.Tags("a").ReadOnly
+		m.Close()
+		require.True(t, got)
+	}
 }
 
 func TestFileListedTwiceIsOneContext(t *testing.T) {
@@ -174,4 +201,32 @@ func TestDeleteContextKeepsItsTagEntry(t *testing.T) {
 	assert.Equal(t, config.ClusterTags{}, m.Tags("b"))
 	require.NoError(t, m.WriteKubeconfig(p, string(before))) // restored
 	assert.True(t, m.Tags("a").ReadOnly)
+}
+
+// Entries whose paths differ only in spelling are one context's: a caller
+// that sends the stored ones back is not refused.
+func TestEntriesForOnePathSpeltTwoWaysAreOne(t *testing.T) {
+	p := writeKubeconfig(t, "a", unused, tokenUser)
+	other := writeKubeconfig(t, "other", unused, tokenUser)
+	dirty := filepath.Dir(p) + "//" + filepath.Base(p)
+	cfg := &config.Config{Clusters: map[string]config.ClusterTags{
+		"zzz": {File: p, Context: "a", Production: true},
+		"0":   {File: dirty, Context: "a", Color: "red"},
+	}}
+	m := NewManager(cfg, []string{p}, nil, ManagerOptions{})
+	t.Cleanup(m.Close)
+	want := map[string]config.ClusterTags{"a": {File: p, Context: "a", Production: true}}
+
+	assert.Equal(t, want, m.BoundTags())
+	next := m.Config()
+	next.Clusters = m.BoundTags()
+	require.NoError(t, m.UpdateConfig(next, nil))
+
+	cfg.Clusters = map[string]config.ClusterTags{
+		"a": {File: p, Context: "a", Production: true},
+		"0": {File: dirty, Context: "a", Color: "red"},
+	}
+	unloaded := NewManager(cfg, []string{other}, nil, ManagerOptions{})
+	t.Cleanup(unloaded.Close)
+	assert.Equal(t, want, unloaded.BoundTags(), "the entry spelt as bindings are, though its key sorts later")
 }

@@ -243,7 +243,38 @@ func Load(dir string) (*Config, error) {
 	if err := c.decode(b); err != nil {
 		return nil, err
 	}
+	c.normaliseBindings()
 	return c, nil
+}
+
+// normaliseBindings makes every bound file path absolute and clean, the form
+// bindings are compared in. A path written otherwise never matched, so where
+// another entry already names the same context in that form, this one goes.
+func (c *Config) normaliseBindings() {
+	type binding struct{ file, context string }
+	exact := make(map[binding]bool, len(c.Clusters))
+	rewritten := map[string]ClusterTags{}
+	for k, t := range c.Clusters {
+		if t.File == "" {
+			continue
+		}
+		file, err := filepath.Abs(t.File)
+		switch {
+		case err != nil:
+		case file == t.File:
+			exact[binding{t.File, t.Context}] = true
+		default:
+			t.File = file
+			rewritten[k] = t
+		}
+	}
+	for k, t := range rewritten {
+		if exact[binding{t.File, t.Context}] {
+			delete(c.Clusters, k)
+		} else {
+			c.Clusters[k] = t
+		}
+	}
 }
 
 // Save writes config.yaml into dir atomically with mode 0600. It refuses when

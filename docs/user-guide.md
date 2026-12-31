@@ -377,6 +377,10 @@ Spar recognises the NVIDIA (including MIG), AMD, Intel, Habana Gaudi, Google TPU
 
 Open with **⌘,**. Theme, text size and cluster list options apply at once and are saved with the window layout. Everything else applies when you press **Save**, with no restart.
 
+Per-cluster settings, including the Production and Read-only guards, stay with their kubeconfig file and context name. If cluster IDs change while Settings is open, Save keeps them with their contexts; where that moves a setting to another ID, Settings stays open and says so. Settings for a context that is no longer found are kept until it returns.
+
+**A context renamed outside Spar starts without its guards.** Spar cannot tell that it was renamed: Production, Read-only and the other settings stay with the old name, and the new name has none until you set them again. Rename from **Settings → Kubeconfig files** to carry them over.
+
 | Tab | What it has |
 |---|---|
 | General | Theme (System, Light, Dark), text size, cluster list sort and hiding, informer grace, log buffer, metrics poll, logs folder, debug container and node shell images |

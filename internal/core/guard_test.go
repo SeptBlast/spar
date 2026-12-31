@@ -104,12 +104,7 @@ func TestSaveSettingsConfirmsClearedGuardsAndAddedSources(t *testing.T) {
 			asks:   []string{`cluster "ro": readOnly true->false`},
 			detail: `cluster "ro": readOnly true->false, production false->false`,
 		},
-		{
-			name:   "dropping a tag entry",
-			mutate: func(s *Settings) { delete(s.Clusters, "prod") },
-			asks:   []string{`cluster "prod": readOnly false->false, production true->false`},
-			detail: `cluster "prod": readOnly false->false, production true->false`,
-		},
+		{name: "leaving a tag entry out", mutate: func(s *Settings) { delete(s.Clusters, "prod") }},
 		{
 			name:   "adding a source",
 			mutate: func(s *Settings) { s.KubeconfigSources = []string{extra} },

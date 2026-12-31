@@ -356,11 +356,15 @@ func (c *Core) DisconnectCluster(_ context.Context, id string) (err error) {
 func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterTags) (err error) {
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
-	prev := c.tags(id)
+	// The context the change is for, taken before any dialog: its ID can name
+	// another by the time the user answers.
+	bound, known := c.clusters.Bound(id)
+	prev := bound.Unbound()
+	tags.File, tags.Context = bound.File, bound.Context
 	defer func() {
 		c.recordEntry(audit.Entry{Cluster: id, Verb: "set-tags", Detail: tagChange(prev, tags)}, err)
 	}()
-	if !c.clusters.Has(id) {
+	if !known {
 		return apierr.New(apierr.NotFound, "cluster %q not found", id)
 	}
 	if err := validMetricsChange(prev, tags); err != nil {

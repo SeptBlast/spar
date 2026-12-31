@@ -19,6 +19,7 @@ import { UpdateSettings } from '@/features/updates/UpdateSettings'
 import { isCancelled, toSparError } from '@/transport/transport'
 import type { ClusterTags, Settings } from '@/transport/types'
 import { useAppSettings } from './appSettings'
+import { boundTo, keyByContext } from './clusterTags'
 import { ConfigErrorNotice } from './ConfigErrorNotice'
 import { KubeconfigEditor } from './KubeconfigEditor'
 import { MetricsSettings } from './MetricsSettings'
@@ -97,10 +98,15 @@ function Section({ children }: { children: ReactNode }) {
 
 /** An edited cluster price form (null: use the default prices) and the context it was made for. */
 interface PriceEdit {
+  /** The cluster ID then; all there is to know an entry without a context by. */
+  id: string
   file?: string
   name?: string
   draft: PriceDraft | null
 }
+
+/** Price edits are kept by context: an ID can pass to another one. */
+const priceKey = (id: string, file?: string, name?: string) => (name === undefined ? id : `${file}\n${name}`)
 
 /**
  * SettingsDialog (⌘, and the palette, spec §6.7): General (theme and
@@ -136,7 +142,7 @@ export function SettingsDialog({
   // null until edited: stored prices are sent back as they are.
   const [priceDraft, setPriceDraft] = useState<PriceDraft | null>(null)
   const [priced, setPriced] = useState(initialCluster ?? '')
-  // Edited cluster prices only, by cluster ID.
+  // Edited cluster prices only, by priceKey.
   const [priceEdits, setPriceEdits] = useState<Record<string, PriceEdit>>({})
   const [files, setFiles] = useState<string[]>([])
   const [file, setFile] = useState<string | null>(initialFile ?? null)
@@ -146,6 +152,8 @@ export function SettingsDialog({
   const guard = (action: () => void) => (fileDirty ? setPending(() => action) : action())
   const close = (o: boolean) => (o ? onOpenChange(true) : guard(() => onOpenChange(false)))
   const [error, setError] = useState<string | null>(null)
+  // The last Save found that cluster IDs had moved.
+  const [moved, setMoved] = useState(false)
   const [saving, setSaving] = useState(false)
   // Typed metrics secrets by cluster ID, until Save stores them. Never read
   // back. A context change can give an ID to another cluster, so it drops them,
@@ -169,6 +177,7 @@ export function SettingsDialog({
         if (cancelled) return
         setSettings(s)
         setStored(s)
+        setMoved(false)
         setSecrets({ values: {}, dropped: [], saved: false })
         setSourcesText(s.kubeconfigSources.join('\n'))
         setFiles(f ?? [])
@@ -181,6 +190,38 @@ export function SettingsDialog({
       cancelled = true
     }
   }, [open, t])
+
+  // A hand-written entry has no context until one takes its ID, and Spar binds
+  // it to that one: read it again once the list shows the ID.
+  const appeared = Object.entries(settings?.clusters ?? {})
+    .flatMap(([id, tags]) => (tags.context === undefined && infos.some((c) => c.id === id) ? [id] : []))
+    .join('\n')
+  useEffect(() => {
+    if (!appeared) return
+    let cancelled = false
+    t.call('GetSettings').then(
+      (fresh) => {
+        if (cancelled) return
+        const bind = (s: Settings | null) => {
+          if (!s) return s
+          const tags = { ...s.clusters }
+          for (const id of appeared.split('\n')) {
+            const now = fresh.clusters[id]
+            if (tags[id] && tags[id].context === undefined && now?.context !== undefined) tags[id] = now
+          }
+          return { ...s, clusters: tags }
+        }
+        setSettings(bind)
+        setStored(bind)
+      },
+      (e: unknown) => {
+        if (!cancelled) setError(toSparError(e).message)
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [appeared, t])
 
   // A kubeconfig edit moves cluster tags and hotbar slots on disk: take the
   // new ones, so a later Save does not write back the old snapshot.
@@ -207,32 +248,42 @@ export function SettingsDialog({
     }
   }
 
-  // Cluster IDs change with their contexts: unsaved prices move to the new ID,
-  // and go with a context that is gone, rather than make an orphan entry.
+  // Cluster IDs change with their contexts: unsaved prices follow their
+  // context to its new ID, and go with one that is gone, rather than make an
+  // orphan entry.
   const followContexts = (fresh: Settings, renamed?: { file: string; from: string; to: string }) => {
     const loaded = clusters.getState().clusters
-    const idNow = (id: string, { file, name }: PriceEdit) => {
+    const follow = (edit: PriceEdit): PriceEdit | undefined => {
       // An entry with no loaded context is known by its ID alone.
-      if (name === undefined) return fresh.clusters[id] ? id : undefined
-      const wanted = renamed && file === renamed.file && name === renamed.from ? renamed.to : name
-      return loaded.find((c) => c.file === file && c.name === wanted)?.id
+      if (edit.name === undefined) return fresh.clusters[edit.id] ? edit : undefined
+      const name = renamed && edit.file === renamed.file && edit.name === renamed.from ? renamed.to : edit.name
+      const id = loaded.find((c) => c.file === edit.file && c.name === name)?.id
+      return id === undefined ? undefined : { ...edit, id, name }
     }
-    const moved = Object.entries(priceEdits).map(([id, edit]) => {
-      const to = idNow(id, edit)
-      const name = loaded.find((c) => c.id === to)?.name ?? edit.name
-      return { id, to, edit: { ...edit, name } }
-    })
-    setPriceEdits(Object.fromEntries(moved.flatMap(({ to, edit }) => (to ? [[to, edit]] : []))))
+    const moved = Object.values(priceEdits).map((edit) => ({ from: edit, to: follow(edit) }))
+    setPriceEdits(Object.fromEntries(moved.flatMap(({ to }) => (to ? [[priceKey(to.id, to.file, to.name), to]] : []))))
     setPriced((id) => {
-      const hit = moved.find((m) => m.id === id)
-      if (hit) return hit.to ?? ''
+      // The context priced was listed under before the change.
+      const was = infos.find((c) => c.id === id)
+      const hit = moved.find(({ from }) =>
+        was ? from.file === was.file && from.name === was.name : from.id === id,
+      )
+      if (hit) return hit.to?.id ?? ''
       return id === '' || loaded.some((c) => c.id === id) || fresh.clusters[id] ? id : ''
     })
   }
 
   const patch = (p: Partial<Settings>) => setSettings((s) => (s ? { ...s, ...p } : s))
+  // id is the cluster's ID now; a new entry is bound to its context.
   const setTags = (id: string, p: Partial<ClusterTags>) =>
-    setSettings((s) => (s ? { ...s, clusters: { ...s.clusters, [id]: { ...NO_TAGS, ...s.clusters[id], ...p } } } : s))
+    setSettings((s) => {
+      if (!s) return s
+      const loaded = clusters.getState().clusters
+      const tags = keyByContext(s.clusters, loaded)
+      const c = loaded.find((x) => x.id === id)
+      const binding = c && { file: c.file, context: c.name }
+      return { ...s, clusters: { ...tags, [id]: { ...(tags[id] ?? { ...NO_TAGS, ...binding }), ...p } } }
+    })
   const moveHotbar = (i: number, d: number) =>
     setSettings((s) => {
       if (!s) return s
@@ -246,16 +297,25 @@ export function SettingsDialog({
   const save = async () => {
     if (!settings) return
     let costs = settings.costs
-    const tagged = { ...settings.clusters }
+    const loaded = clusters.getState().clusters
+    const tagged = keyByContext(settings.clusters, loaded)
     let editing = ''
     try {
       if (priceDraft) costs = costsOfDraft(priceDraft)
-      for (const [id, { draft }] of Object.entries(priceEdits)) {
-        if (!draft && !tagged[id]?.costs) continue
-        editing = `${nameOf(id)}: `
+      for (const { id, file, name, draft } of Object.values(priceEdits)) {
+        // The edit's context may have another ID, or none, by now.
+        const key =
+          name === undefined
+            ? id
+            : (loaded.find((c) => c.file === file && c.name === name)?.id ??
+              Object.keys(tagged).find((k) => boundTo(tagged[k], file, name)) ??
+              `unbound/price/${priceKey(id, file, name)}`)
+        if (!draft && !tagged[key]?.costs) continue
+        editing = `${name ?? id}: `
         // An empty block still replaces the default prices.
         const own = draft ? (costsOfDraft(draft) ?? {}) : undefined
-        tagged[id] = { ...NO_TAGS, ...tagged[id], costs: own }
+        const binding = name === undefined ? undefined : { file, context: name }
+        tagged[key] = { ...(tagged[key] ?? { ...NO_TAGS, ...binding }), costs: own }
       }
     } catch (e) {
       setError(editing + (e as Error).message)
@@ -273,6 +333,7 @@ export function SettingsDialog({
       ),
     }
     setSaving(true)
+    setMoved(false)
     try {
       await t.call('SaveSettings', next)
     } catch (e) {
@@ -283,11 +344,16 @@ export function SettingsDialog({
     }
     // A secret is bound to the saved URL, so it is stored after it. The backend
     // refuses one whose ID no longer is what it was typed for.
-    const typed = Object.entries(secrets.values).filter(([id, s]) => s.value && needsSecret(next.clusters[id]?.metrics))
+    const typed = Object.entries(secrets.values).filter(([, s]) => s.value)
     const lost: DroppedSecret[] = []
     try {
       for (const [id, { value, ...expected }] of typed) {
         const { file, context } = expected
+        if (!loaded.some((c) => c.id === id && c.file === file && c.name === context)) {
+          lost.push({ file, context, reason: 'contexts' })
+          continue
+        }
+        if (!needsSecret(next.clusters[id]?.metrics)) continue
         if (expected.origin !== originOf(next.clusters[id]?.metrics?.url)) {
           lost.push({ file, context, reason: 'url' })
           continue
@@ -317,7 +383,17 @@ export function SettingsDialog({
     clusters.setState({ hotbar: next.hotbar })
     await clusters.getState().refresh().catch(() => {})
     setFiles((await t.call('ListKubeconfigFiles').catch(() => [] as string[])) ?? [])
-    if (unsaved) {
+    // Entries the backend stored under other IDs than they were loaded or sent with.
+    const rekeyed =
+      !!fresh &&
+      [stored?.clusters ?? {}, next.clusters].some((entries) =>
+        Object.entries(entries).some(([id, t]) => {
+          const now = fresh.clusters[id]
+          return t.context !== undefined && !(now && boundTo(now, t.file, t.context))
+        }),
+      )
+    if (unsaved || rekeyed) {
+      setMoved(rekeyed)
       await refreshContexts()
       setSaving(false)
       return
@@ -327,20 +403,27 @@ export function SettingsDialog({
   }
 
   const nameOf = (id: string) => infos.find((c) => c.id === id)?.name ?? id
+  // By the IDs the list shows.
+  const edited = keyByContext(settings?.clusters ?? {}, infos)
   // Loaded clusters, and any other entry with prices, so they can be fixed.
   const pricedClusters = [
     ...new Set([
       ...infos.map((c) => c.id),
-      ...Object.entries(settings?.clusters ?? {}).flatMap(([id, tags]) => (tags.costs ? [id] : [])),
+      ...Object.entries(edited).flatMap(([id, tags]) => (tags.costs ? [id] : [])),
     ]),
   ].map((id) => ({ id, name: nameOf(id) }))
   const prices = priceDraft ?? draftOf(settings?.costs)
-  const storedCosts = settings?.clusters[priced]?.costs
-  const ownPrices = priceEdits[priced] ? priceEdits[priced].draft : storedCosts ? draftOf(storedCosts) : null
-  const editOwnPrices = (draft: PriceDraft | null) => {
-    const info = infos.find((c) => c.id === priced)
-    setPriceEdits((e) => ({ ...e, [priced]: { file: info?.file, name: info?.name, draft } }))
+  const storedCosts = edited[priced]?.costs
+  const pricedInfo = infos.find((c) => c.id === priced)
+  const pricedContext = {
+    file: pricedInfo?.file ?? edited[priced]?.file,
+    name: pricedInfo?.name ?? edited[priced]?.context,
   }
+  const editKey = priceKey(priced, pricedContext.file, pricedContext.name)
+  const edit = priceEdits[editKey]
+  const ownPrices = edit ? edit.draft : storedCosts ? draftOf(storedCosts) : null
+  const editOwnPrices = (draft: PriceDraft | null) =>
+    setPriceEdits((e) => ({ ...e, [editKey]: { id: priced, ...pricedContext, draft } }))
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -527,7 +610,7 @@ export function SettingsDialog({
                 {infos.length === 0 && <p className="text-muted-foreground">No clusters.</p>}
                 <ul className="grid gap-1">
                   {infos.map((c) => {
-                    const tags = { ...NO_TAGS, ...settings.clusters[c.id] }
+                    const tags = { ...NO_TAGS, ...edited[c.id] }
                     return (
                       <li key={c.id} className="flex items-center gap-3">
                         <span className="min-w-0 flex-1 truncate" title={c.id}>
@@ -577,14 +660,14 @@ export function SettingsDialog({
             <TabsContent value="metrics">
               <Section>
                 <MetricsSettings
-                  saved={stored?.clusters ?? {}}
-                  edited={settings.clusters}
+                  saved={keyByContext(stored?.clusters ?? {}, infos)}
+                  edited={edited}
                   secrets={Object.fromEntries(Object.entries(secrets.values).map(([id, s]) => [id, s.value]))}
                   onChange={(id, metrics) => setTags(id, { metrics })}
                   onSecret={(id, v) => {
                     const cluster = infos.find((c) => c.id === id)
                     if (!cluster) return
-                    const src = settings.clusters[id]?.metrics
+                    const src = edited[id]?.metrics
                     setSecrets((s) => {
                       const typed = typedSecret(s.values[id], v, cluster, src)
                       const again = { file: cluster.file, context: cluster.name }
@@ -711,6 +794,11 @@ export function SettingsDialog({
               </li>
             ))}
           </ul>
+        )}
+        {moved && (
+          <p role="status" className="text-xs text-status-warn">
+            Clusters changed while Settings was open; settings were kept with their contexts.
+          </p>
         )}
         {settings && error && (
           <p role="alert" className="text-xs text-status-error">
