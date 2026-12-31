@@ -358,6 +358,13 @@ jobs:
         working-directory: cmd/spar
         shell: bash
         run: wails build ${{ matrix.tags }}
+      - name: Licence allow-list (macOS link set)
+        # The licences job runs on Linux, where macOS-only modules (cgo, darwin
+        # build tags) are not linked. This repeats the check for what the app
+        # actually ships; the release job runs it again before publishing.
+        run: |
+          npm --prefix web ci
+          scripts/third-party-notices.sh "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: spar-${{ runner.os }}
