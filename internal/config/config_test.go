@@ -202,3 +202,113 @@ func TestLoadWarnsAboutUnknownMetricsKeys(t *testing.T) {
 	assert.Contains(t, c.Warnings()[0], "clusters.dev.metrics.password")
 	assert.NotContains(t, c.Warnings()[0], "hunter2")
 }
+
+func TestLoadWarnsAboutBadCosts(t *testing.T) {
+	for name, costs := range map[string]string{
+		"negative": "cpuCoreHour: -1",
+		"casing":   "gpuHour: {H100: 1, h100: 2}",
+	} {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("version: 1\ncosts:\n  "+costs+"\n"), 0o600))
+		c, err := Load(dir)
+		require.NoError(t, err)
+		require.Len(t, c.Warnings(), 1, name)
+		assert.Contains(t, c.Warnings()[0], "costs", name)
+	}
+}
+
+func TestLoadCosts(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(`version: 1
+costs:
+  currency: EUR
+  cpuCoreHour: 0.04
+  memoryGiBHour: 0.005
+  gpuHour:
+    H100: 2.5
+    default: 1
+`), 0o600))
+	c, err := Load(dir)
+	require.NoError(t, err)
+	assert.Empty(t, c.Warnings())
+	want := &Costs{Currency: "EUR", CPUCoreHour: 0.04, MemoryGiBHour: 0.005, GPUHour: map[string]float64{"H100": 2.5, "default": 1}}
+	assert.Equal(t, want, c.Costs)
+	clone := c.Clone()
+	clone.Costs.GPUHour["H100"] = 9
+	assert.InDelta(t, 2.5, c.Costs.GPUHour["H100"], 1e-9, "Clone shares no map")
+}
+
+func TestClusterCostsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	c := &Config{Version: Version}
+	costs := &Costs{Currency: "EUR", CPUCoreHour: 0.1, GPUHour: map[string]float64{"H100": 3}}
+	c.SetTags("dev", ClusterTags{Costs: costs})
+	c.SetTags("empty", ClusterTags{Costs: &Costs{}})
+	require.NoError(t, c.Save(dir))
+	got, err := Load(dir)
+	require.NoError(t, err)
+	assert.Empty(t, got.Warnings())
+	assert.Equal(t, costs, got.Clusters["dev"].Costs)
+	assert.Equal(t, &Costs{}, got.Clusters["empty"].Costs, "an empty block still overrides")
+}
+
+func TestClusterTagsCostsAreCopiedAndCompared(t *testing.T) {
+	tags := ClusterTags{ReadOnly: true, File: "/f", Costs: &Costs{GPUHour: map[string]float64{"H100": 1}}}
+	c := &Config{Clusters: map[string]ClusterTags{"dev": tags}}
+	for name, copied := range map[string]ClusterTags{"Clone": c.Clone().Clusters["dev"], "Unbound": tags.Unbound()} {
+		assert.True(t, copied.Unbound().Equal(tags.Unbound()), name)
+		copied.Costs.GPUHour["H100"] = 9
+		assert.InDelta(t, 1, tags.Costs.GPUHour["H100"], 1e-9, name)
+		assert.False(t, copied.Unbound().Equal(tags.Unbound()), name)
+	}
+	assert.False(t, ClusterTags{Costs: &Costs{}}.Equal(ClusterTags{}))
+	assert.False(t, ClusterTags{ReadOnly: true}.Equal(ClusterTags{}))
+}
+
+func TestLoadWarnsAboutBadClusterCosts(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("version: 1\nclusters:\n  dev:\n    costs:\n      cpuCoreHour: -1\n"), 0o600))
+	c, err := Load(dir)
+	require.NoError(t, err)
+	require.Len(t, c.Warnings(), 1)
+	assert.Contains(t, c.Warnings()[0], "clusters.dev.costs")
+}
+
+func TestLoadWarnsAboutUnknownCostKeys(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(`version: 1
+costs:
+  cpuCoreHours: 1
+  GPUHour: {H100: 1}
+clusters:
+  dev:
+    Costs:
+      memoryGibHours: 2
+      gpuHour: {anything: 1}
+`), 0o600))
+	c, err := Load(dir)
+	require.NoError(t, err)
+	got := strings.Join(c.Warnings(), "\n")
+	assert.Contains(t, got, "unknown key costs.cpuCoreHours (did you mean cpuCoreHour?)")
+	assert.Contains(t, got, "unknown key costs.GPUHour (did you mean gpuHour?); it is read as gpuHour")
+	assert.Contains(t, got, "unknown key clusters.dev.Costs.memoryGibHours (did you mean memoryGiBHour?)")
+	assert.NotContains(t, got, "H100")
+	assert.NotContains(t, got, "anything")
+	assert.Len(t, c.Warnings(), 4, got)
+}
+
+func TestCloneEqualsOriginalWithMetricsAndCosts(t *testing.T) {
+	c := &Config{Clusters: map[string]ClusterTags{"dev": {
+		Metrics: &MetricsSource{Mode: "url", URL: "https://prom.example"},
+		Costs:   &Costs{GPUHour: map[string]float64{"H100": 1}},
+	}}}
+	orig := c.Clusters["dev"]
+	for name, copied := range map[string]ClusterTags{"Clone": c.Clone().Clusters["dev"], "Unbound": orig.Unbound()} {
+		assert.True(t, copied.Equal(orig), name)
+		assert.NotSame(t, orig.Metrics, copied.Metrics, name)
+		assert.NotSame(t, orig.Costs, copied.Costs, name)
+		copied.Metrics.Tenant = "t"
+		assert.False(t, copied.Equal(orig), name)
+		assert.Empty(t, orig.Metrics.Tenant, name)
+	}
+}

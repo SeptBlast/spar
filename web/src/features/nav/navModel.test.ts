@@ -52,6 +52,7 @@ describe('buildNav', () => {
       'Events',
       'Access Control',
     'Security',
+      'Cost',
     ])
     // Spec order inside a folder, absent kinds (DaemonSets, Jobs, …) hidden.
     expect(labels(children(nav, 'workloads'))).toEqual(['Pods', 'Deployments', 'StatefulSets'])
@@ -60,11 +61,12 @@ describe('buildNav', () => {
     expect(events?.kind === 'type' && events.type.gvr.group).toBe('')
     // A cluster without apps has no Applications, without nodes no Overview/Nodes.
     const bare = buildNav([rt('', 'pods', 'Pod', 'Workloads'), rt('', 'configmaps', 'ConfigMap', 'Config')])
-    expect(labels(bare)).toEqual(['Workloads', 'Config', 'Security'])
-    expect(buildNav([])).toEqual([])
+    expect(labels(bare)).toEqual(['Workloads', 'Config', 'Security', 'Cost'])
+    // Cost needs no API group.
+    expect(labels(buildNav([]))).toEqual(['Cost'])
     // Only the events.k8s.io group: Events still appears.
     const onlyNew = buildNav([rt('events.k8s.io', 'events', 'Event', 'Cluster')])
-    expect(labels(onlyNew)).toEqual(['Events'])
+    expect(labels(onlyNew)).toEqual(['Events', 'Cost'])
   })
 
   it('Security lists Posture with Pods, and Vulnerabilities only with Trivy reports', () => {
@@ -125,6 +127,7 @@ describe('buildNav', () => {
       'Events',
       'Access Control',
     'Security',
+      'Cost',
     ])
     // Fixed order, ResourceClaimTemplates absent.
     expect(labels(children(nav, 'device'))).toEqual(['DeviceClasses', 'ResourceSlices', 'ResourceClaims'])
@@ -141,7 +144,7 @@ describe('buildNav', () => {
       rt('gateway.networking.k8s.io', 'httproutes', 'HTTPRoute', 'Network'),
       rt('gateway.networking.k8s.io', 'gateways', 'Gateway', 'Network'),
     ])
-    expect(labels(nav).at(-1)).toBe('Custom Resources')
+    expect(labels(nav).slice(-2)).toEqual(['Custom Resources', 'Cost'])
     const groups = children(nav, 'custom')
     expect(labels(groups)).toEqual(['cert-manager.io', 'monitoring.coreos.com'])
     expect(labels(children(nav, 'custom/cert-manager.io'))).toEqual(['Certificate', 'Issuer'])

@@ -74,6 +74,8 @@ export interface CommandContext {
     /** Security Center views; both need a cluster. */
     securityPosture?(): void
     securityVulnerabilities?(): void
+    /** The Cost view; needs a cluster. */
+    cost?(): void
     /** The release open in the focused pane. */
     helmRelease?: { name: string; upgrade(): void; uninstall(): void }
   }
@@ -303,6 +305,9 @@ export function buildCommands(ctx: CommandContext): Command[] {
       keywords: ['security', 'trivy', 'cve', 'image'],
       run: run.securityVulnerabilities,
     })
+  }
+  if (run.cost) {
+    out.push({ id: 'view:cost', title: 'Cost', group: 'View', keywords: ['price', 'spend', 'requests'], run: run.cost })
   }
   if (run.helmRelease) {
     const { name, upgrade, uninstall } = run.helmRelease

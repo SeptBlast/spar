@@ -557,7 +557,7 @@ func (c *Core) carryGuards(path, name string, cl cloud.Cluster) error {
 			add = addGuards(add, info.Tags)
 		}
 	}
-	if addGuards(have, add) == have {
+	if addGuards(have, add).Equal(have) {
 		return nil
 	}
 	err := c.clusters.BindTags(path, name, add, func(cfg *config.Config) error { return cfg.Save(c.dir) })

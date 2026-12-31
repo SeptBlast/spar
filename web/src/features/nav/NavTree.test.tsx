@@ -55,7 +55,7 @@ describe('NavTree', () => {
       .getAllByRole('treeitem')
       .filter((el) => el.getAttribute('aria-level') === '3')
       .map((el) => el.getAttribute('aria-label'))
-    expect(top).toEqual(['Overview', 'Applications', 'Nodes', 'Workloads', 'Config', 'Namespaces', 'Security', 'Custom Resources'])
+    expect(top).toEqual(['Overview', 'Applications', 'Nodes', 'Workloads', 'Config', 'Namespaces', 'Security', 'Custom Resources', 'Cost'])
     expect(screen.queryByRole('treeitem', { name: 'Network' })).toBeNull()
 
     expect(item('Workloads')).toHaveAttribute('aria-expanded', 'false')
@@ -162,7 +162,7 @@ describe('NavTree in the catalog tree', () => {
     fireEvent.keyDown(item(/^c1 /), { key: 'End' })
     expect(item(/^c2 /)).toHaveFocus()
     fireEvent.keyDown(item(/^c2 /), { key: 'ArrowUp' })
-    expect(item('Custom Resources')).toHaveFocus()
+    expect(item('Cost')).toHaveFocus()
   })
 })
 

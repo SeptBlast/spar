@@ -100,9 +100,12 @@ describe('SettingsDialog', () => {
 
   it('shows the config.yaml load error under General until a save succeeds', async () => {
     useAppSettings.getState().apply({ ...SETTINGS, configError: 'a copy was kept at /tmp/copy' })
+    let configError: string | undefined = 'a copy was kept at /tmp/copy'
     await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
-      GetSettings: async () => ({ ...SETTINGS, configError: 'a copy was kept at /tmp/copy' }),
-      SaveSettings: async () => {},
+      GetSettings: async () => ({ ...SETTINGS, configError }),
+      SaveSettings: async () => {
+        configError = undefined
+      },
     })
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('a copy was kept at /tmp/copy')
@@ -111,18 +114,24 @@ describe('SettingsDialog', () => {
     await waitFor(() => expect(useAppSettings.getState().configError).toBeUndefined())
   })
 
-  it('lists config.yaml warnings until a save succeeds', async () => {
+  it.each([
+    ['a save clears', undefined],
+    ['still reported after a save', ['costs: the CPU price must be between 0 and 1000000']],
+  ])('lists config.yaml warnings and then those %s', async (_name, after) => {
     useAppSettings.getState().apply({ ...SETTINGS, configWarnings: ['unknown key logBuffer'] })
+    let warnings: string[] | undefined = ['unknown key logBuffer']
     await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
-      GetSettings: async () => ({ ...SETTINGS, configWarnings: ['unknown key logBuffer'] }),
-      SaveSettings: async () => {},
+      GetSettings: async () => ({ ...SETTINGS, configWarnings: warnings }),
+      SaveSettings: async () => {
+        warnings = after
+      },
     })
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     const list = await within(dialog).findByRole('list', { name: 'config.yaml warnings' })
     expect(within(list).getByRole('listitem')).toHaveTextContent('unknown key logBuffer')
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(useAppSettings.getState().configWarnings).toBeUndefined())
+    await waitFor(() => expect(useAppSettings.getState().configWarnings).toEqual(after))
   })
 
   it('opens the logs folder and names it', async () => {
@@ -228,5 +237,154 @@ describe('KubeconfigEditor', () => {
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'YAML editor' })).toHaveValue('# /b\n'))
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('SettingsDialog prices', () => {
+  const open = async (costs: Settings['costs'], saved: Settings[]) => {
+    await renderWithSpar(<SettingsDialog open initialTab="prices" onOpenChange={() => {}} />, {
+      GetSettings: async () => ({ ...SETTINGS, costs }),
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    return screen.findByRole('dialog', { name: 'Settings' })
+  }
+
+  it('saves prices by product, family and default', async () => {
+    const saved: Settings[] = []
+    const dialog = await open({ currency: 'USD', gpuHour: { H100: 2.5 } }, saved)
+    await userEvent.type(await within(dialog).findByRole('textbox', { name: 'CPU core per hour' }), '0.04')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Memory GiB per hour' }), '0.005')
+    const currency = within(dialog).getByRole('textbox', { name: 'Currency' })
+    await userEvent.clear(currency)
+    await userEvent.type(currency, 'EUR')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add GPU price' }))
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'GPU 2 name' }), 'default')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'GPU 2 price per hour' }), '1')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].costs).toEqual({ currency: 'EUR', cpuCoreHour: 0.04, memoryGiBHour: 0.005, gpuHour: { H100: 2.5, default: 1 } })
+  })
+
+  it('refuses a negative or non-numeric price', async () => {
+    const saved: Settings[] = []
+    const dialog = await open(undefined, saved)
+    const cpu = await within(dialog).findByRole('textbox', { name: 'CPU core per hour' })
+    for (const bad of ['-1', 'abc']) {
+      await userEvent.clear(cpu)
+      await userEvent.type(cpu, bad)
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('CPU core per hour must be a number, zero or more')
+      expect(saved).toEqual([])
+    }
+  })
+
+  it('drops removed GPU rows', async () => {
+    const saved: Settings[] = []
+    const dialog = await open({ currency: 'USD', gpuHour: { H100: 2.5 } }, saved)
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Remove GPU price 1' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].costs).toBeUndefined()
+  })
+})
+
+describe('SettingsDialog cluster prices', () => {
+  const COSTS = { currency: 'EUR', cpuCoreHour: 0.04, gpuHour: { H100: 2.5 } }
+  const open = async (clusters: Settings['clusters'], saved: Settings[], initialCluster?: string) => {
+    await renderWithSpar(<SettingsDialog open initialTab="prices" initialCluster={initialCluster} onOpenChange={() => {}} />, {
+      ListClusters: async () => [clusterInfo('c1', { name: 'prod-eks' }), clusterInfo('c2', { name: 'lab' })],
+      GetSettings: async () => ({ ...SETTINGS, costs: COSTS, clusters }),
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    return screen.findByRole('dialog', { name: 'Settings' })
+  }
+  const select = (dialog: HTMLElement, name: string) =>
+    userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Prices for' }), name)
+  const save = async (dialog: HTMLElement, saved: Settings[]) => {
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    return saved[0]
+  }
+
+  it('starts a cluster from a copy of the default prices', async () => {
+    const saved: Settings[] = []
+    const dialog = await open({}, saved)
+    await within(dialog).findByRole('combobox', { name: 'Prices for' })
+    await select(dialog, 'lab')
+    const useDefault = within(dialog).getByRole('checkbox', { name: 'Use default prices' })
+    expect(useDefault).toBeChecked()
+    expect(within(dialog).queryByRole('textbox', { name: 'CPU core per hour' })).toBeNull()
+    await userEvent.click(useDefault)
+    const cpu = within(dialog).getByRole('textbox', { name: 'CPU core per hour' })
+    expect(cpu).toHaveValue('0.04')
+    expect(within(dialog).getByRole('textbox', { name: 'GPU 1 name' })).toHaveValue('H100')
+    await userEvent.clear(cpu)
+    await userEvent.type(cpu, '0.1')
+    // Switching away keeps the unsaved prices; the default ones are untouched.
+    await select(dialog, 'Default')
+    expect(within(dialog).getByRole('textbox', { name: 'CPU core per hour' })).toHaveValue('0.04')
+    const sent = await save(dialog, saved)
+    expect(sent.costs).toEqual(COSTS)
+    expect(sent.clusters).toEqual({ c2: { production: false, readOnly: false, costs: { ...COSTS, cpuCoreHour: 0.1 } } })
+  })
+
+  it('opens on the given cluster and returns it to the default prices', async () => {
+    const saved: Settings[] = []
+    const dialog = await open({ c1: { production: true, readOnly: false, costs: { cpuCoreHour: 1 } } }, saved, 'c1')
+    expect(await within(dialog).findByRole('textbox', { name: 'CPU core per hour' })).toHaveValue('1')
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Use default prices' }))
+    expect((await save(dialog, saved)).clusters).toEqual({ c1: { production: true, readOnly: false } })
+  })
+
+  it('saves a guard change without touching stored bad prices', async () => {
+    const saved: Settings[] = []
+    const stored = { production: false, readOnly: false, costs: { cpuCoreHour: -1 } }
+    await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
+      ListClusters: async () => [clusterInfo('c1', { name: 'prod-eks' })],
+      GetSettings: async () => ({ ...SETTINGS, costs: { currency: 'USD', cpuCoreHour: -1 }, clusters: { c1: stored } }),
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    await userEvent.click(await within(dialog).findByRole('tab', { name: 'Clusters' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'prod-eks read-only' }))
+    const sent = await save(dialog, saved)
+    expect(sent.costs).toEqual({ currency: 'USD', cpuCoreHour: -1 })
+    expect(sent.clusters.c1).toEqual({ ...stored, readOnly: true })
+  })
+
+  it('saves edited cluster prices together with its cleaned metrics source', async () => {
+    const saved: Settings[] = []
+    const metrics = { mode: 'off', url: 'https://left.over' } as const
+    const dialog = await open({ c1: { production: false, readOnly: false, metrics, costs: { cpuCoreHour: 1 } } }, saved, 'c1')
+    const cpu = await within(dialog).findByRole('textbox', { name: 'CPU core per hour' })
+    await userEvent.clear(cpu)
+    await userEvent.type(cpu, '2')
+    expect((await save(dialog, saved)).clusters.c1).toStrictEqual({
+      production: false,
+      readOnly: false,
+      metrics: { mode: 'off' },
+      costs: { cpuCoreHour: 2 },
+    })
+  })
+
+  it('keeps an empty override and names the cluster of a bad price', async () => {
+    const saved: Settings[] = []
+    const dialog = await open({ c1: { production: false, readOnly: false, costs: { cpuCoreHour: 1 } } }, saved, 'c1')
+    const cpu = await within(dialog).findByRole('textbox', { name: 'CPU core per hour' })
+    await userEvent.clear(cpu)
+    await userEvent.type(cpu, '-1')
+    await select(dialog, 'Default')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('prod-eks: CPU core per hour must be a number, zero or more')
+    expect(saved).toEqual([])
+    await select(dialog, 'prod-eks')
+    await userEvent.clear(within(dialog).getByRole('textbox', { name: 'CPU core per hour' }))
+    expect((await save(dialog, saved)).clusters.c1.costs).toEqual({})
   })
 })

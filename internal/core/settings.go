@@ -58,6 +58,8 @@ type Settings struct {
 	// node shell pods; empty saves the default.
 	DebugImage     string `json:"debugImage"`
 	NodeShellImage string `json:"nodeShellImage"`
+	// Costs are the Cost view's prices; an empty currency saves as USD.
+	Costs config.Costs `json:"costs"`
 	// ConfigError is read-only: set when config.yaml could not be parsed and
 	// defaults are in use.
 	ConfigError string `json:"configError,omitempty"`
@@ -120,6 +122,7 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 		MetricsPollSeconds:   orDefault(cfg.MetricsPollSeconds, DefaultMetricsPollSeconds),
 		DebugImage:           imageOrDefault(cfg.DebugImage),
 		NodeShellImage:       imageOrDefault(cfg.NodeShellImage),
+		Costs:                costsOf(cfg),
 	}, nil
 }
 
@@ -172,6 +175,20 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 			return apierr.New(ae.Code, "cluster %q: %s", id, ae.Message)
 		}
 	}
+	// Only changed prices are validated: hand-edited bad ones, which Load
+	// warns about, must not block other settings such as a guard.
+	if old := costsOf(prev); !s.Costs.Equal(&old) {
+		if err := s.Costs.Validate(); err != nil {
+			return err
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(s.Clusters)) {
+		if costs := s.Clusters[id].Costs; !costs.Equal(prev.Clusters[id].Costs) {
+			if err := validClusterCosts(id, costs); err != nil {
+				return err
+			}
+		}
+	}
 	next := prev.Clone()
 	next.DiscardWarnings()
 	next.Kubeconfigs = asWritten(sources, prev.Kubeconfigs)
@@ -183,6 +200,9 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	next.MetricsPollSeconds = s.MetricsPollSeconds
 	next.DebugImage = storedImage(s.DebugImage)
 	next.NodeShellImage = storedImage(s.NodeShellImage)
+	next.Costs = storedCosts(s.Costs)
+	// Unchanged bad prices are saved as they are: keep saying so.
+	next.CheckPrices()
 	changes := diffSettings(prev, sources, s.Clusters)
 	switch {
 	case next.CloudKubeconfigs && !prev.CloudKubeconfigs:

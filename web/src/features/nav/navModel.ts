@@ -6,7 +6,7 @@ import type { GVR, ResourceType } from '@/transport/types'
  * from discovery (ListResourceTypes). Every entry is optional: discovery
  * differs between EKS, AKS, GKE, RKE2 and vanilla clusters, so an entry is
  * shown only when its API is served, and a folder only when it has
- * entries.
+ * entries. Cost is always listed.
  */
 
 /** The cluster views a pane can show besides a resource table. */
@@ -18,6 +18,7 @@ export type NavView =
   | 'gitops-drift'
   | 'security-posture'
   | 'security-vulnerabilities'
+  | 'cost'
 
 export type NavNode =
   | { kind: 'view'; id: string; label: string; view: NavView }
@@ -288,6 +289,8 @@ export function buildNav(types: ResourceType[]): NavNode[] {
         : []),
     ]),
     folder('custom', 'Custom Resources', customGroups),
+    // Priced from pod requests: it needs no API group of its own.
+    { kind: 'view', id: 'cost', label: 'Cost', view: 'cost' },
   ]
   return nodes.filter((n): n is NavNode => n !== null)
 }

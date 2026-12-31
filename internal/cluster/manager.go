@@ -373,7 +373,7 @@ func (m *Manager) BindTags(file, contextName string, tags config.ClusterTags, pe
 	if next.Color == "" {
 		next.Color = tags.Color
 	}
-	if next == old {
+	if next.Equal(old) {
 		m.mu.Unlock()
 		return nil
 	}

@@ -16,6 +16,7 @@ export type PaneView =
   | 'gitops-drift'
   | 'security-posture'
   | 'security-vulnerabilities'
+  | 'cost'
 
 /**
  * One workspace pane (spec §6.2): its own cluster, resource type, filters

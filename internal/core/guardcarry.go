@@ -97,7 +97,7 @@ func (c *Core) confirmGuardLoss(path, content string) (map[string]config.Cluster
 	}
 	maps.DeleteFunc(carry, func(name string, add config.ClusterTags) bool {
 		have := here[name].Tags
-		return addGuards(have, add) == have
+		return addGuards(have, add).Equal(have)
 	})
 	if len(lost) == 0 && len(carry) == 0 {
 		return carry, nil

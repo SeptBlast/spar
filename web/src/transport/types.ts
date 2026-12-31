@@ -41,6 +41,8 @@ export type ClusterState =
 
 /** config.ClusterTags */
 export interface ClusterTags {
+  /** This cluster's own prices, used instead of Settings.costs entirely. */
+  costs?: Costs
   production: boolean
   readOnly: boolean
   /** Privileged node shells are allowed; absent means no. */
@@ -487,6 +489,50 @@ export interface ClusterSummary {
   gpus: GPUInventoryRow[] | null
 }
 
+/** config.Costs: request prices per hour. */
+export interface Costs {
+  /** Default USD. */
+  currency?: string
+  cpuCoreHour?: number
+  memoryGiBHour?: number
+  /** Keyed by GPU product, family or "default". */
+  gpuHour?: Record<string, number>
+}
+
+/** core.CostLine */
+export interface CostLine {
+  namespace: string
+  /** "Deployment/web"; absent on namespace rows. */
+  owner?: string
+  pods: number
+  cpuHour: number
+  memoryHour: number
+  gpuHour: number
+  /** Per hour. */
+  total: number
+  /** total × 730. */
+  month: number
+  /** Some GPU was priced by "default". */
+  defaultGpu: boolean
+  /** Some MIG slice is priced as a whole GPU. */
+  mig?: boolean
+}
+
+/** core.CostSummary */
+export interface CostSummary {
+  /** Whose prices were used. */
+  source: 'cluster' | 'default'
+  currency: string
+  /** False when no price is set. */
+  priced: boolean
+  namespaces: CostLine[]
+  workloads: CostLine[]
+  /** GPU products with no price and no default. */
+  unpriced: string[]
+  /** What is left out or could not be read. */
+  notices?: string[]
+}
+
 /** core.Settings */
 export interface Settings {
   /** Files or folders; empty means defaultSources. */
@@ -505,6 +551,7 @@ export interface Settings {
   /** Debug container and node shell images; '' saves the default. */
   debugImage?: string
   nodeShellImage?: string
+  costs?: Costs
   /** Read-only: why config.yaml was not loaded and defaults are in use. */
   configError?: string
   /** Read-only: what was odd about config.yaml; empty after a save. */
@@ -965,6 +1012,7 @@ export interface ApiMethods {
   PodResources(ref: ObjectRef): Promise<ResourceSummary>
   ClusterSummary(clusterID: string): Promise<ClusterSummary>
   StorageSummary(clusterID: string, namespaces: string[]): Promise<StorageSummary>
+  CostSummary(clusterID: string, namespaces: string[]): Promise<CostSummary>
   /** Keyed "namespace/name"; not_found when metrics-server is not installed. */
   PodMetrics(clusterID: string, namespaces: string[]): Promise<Record<string, Usage> | null>
   /** Keyed by node name. */
@@ -1094,6 +1142,7 @@ export const API_METHODS = [
   'PodResources',
   'ClusterSummary',
   'StorageSummary',
+  'CostSummary',
   'PodMetrics',
   'NodeMetrics',
   'ContainerMetrics',

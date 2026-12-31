@@ -10,6 +10,8 @@ import type { Settings } from '@/transport/types'
 export const useAppSettings = create<{
   logBufferLines: number
   metricsPollSeconds: number
+  /** Counts applies, so a view can read again after a save. */
+  revision: number
   configError: string | undefined
   /** The configError banner was closed; not persisted, so it returns on restart. */
   configErrorDismissed: boolean
@@ -22,12 +24,13 @@ export const useAppSettings = create<{
 }>()((set) => ({
   logBufferLines: 100_000,
   metricsPollSeconds: 30,
+  revision: 0,
   configError: undefined,
   configErrorDismissed: false,
   configWarnings: undefined,
   configWarningsDismissed: false,
   apply: ({ logBufferLines, metricsPollSeconds, configError, configWarnings }) =>
-    set({ logBufferLines, metricsPollSeconds, configError, configWarnings }),
+    set((s) => ({ logBufferLines, metricsPollSeconds, configError, configWarnings, revision: s.revision + 1 })),
   dismissConfigError: () => set({ configErrorDismissed: true }),
   dismissConfigWarnings: () => set({ configWarningsDismissed: true }),
 }))

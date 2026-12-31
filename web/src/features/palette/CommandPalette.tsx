@@ -106,6 +106,7 @@ export function CommandPalette({
           cluster && types && hasTrivyReports(types)
             ? () => update(paneId, { cluster, view: 'security-vulnerabilities' })
             : undefined,
+        cost: cluster ? () => update(paneId, { cluster, view: 'cost' }) : undefined,
         cloudAccounts: () => useCloudDialog.getState().setOpen(true),
         helmRelease: release
           ? {

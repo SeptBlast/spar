@@ -8,8 +8,12 @@ package config
 
 import (
 	"errors"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/SeptBlast/spar/internal/apierr"
 )
@@ -24,6 +28,9 @@ type ClusterTags struct {
 	NodeShell bool `json:"nodeShell,omitempty"`
 	// Color overrides the cluster's derived avatar colour (any CSS colour).
 	Color string `json:"color,omitempty"`
+	// Costs, when set, prices this cluster instead of Config.Costs, entirely.
+	// Compare tags with Equal: == compares the Metrics and Costs pointers.
+	Costs *Costs `json:"costs,omitempty"`
 	// File and Context bind a stored entry to one kubeconfig context: the
 	// absolute kubeconfig path and the context name in it. The cluster ID
 	// keying Config.Clusters depends on load order, so tags apply only where
@@ -33,7 +40,6 @@ type ClusterTags struct {
 	File    string `json:"file,omitempty"`
 	Context string `json:"context,omitempty"`
 	// Metrics configures the cluster's Prometheus source; nil means detect it.
-	// Its value is never changed in place, so copies may share it.
 	Metrics *MetricsSource `json:"metrics,omitempty"`
 }
 
@@ -63,17 +69,90 @@ func (t ClusterTags) MetricsSource() MetricsSource {
 	return *t.Metrics
 }
 
-// Equal reports whether t and u hold the same settings.
-func (t ClusterTags) Equal(u ClusterTags) bool {
-	sameMetrics := (t.Metrics == nil) == (u.Metrics == nil) && t.MetricsSource() == u.MetricsSource()
-	t.Metrics, u.Metrics = nil, nil
-	return sameMetrics && t == u
-}
-
-// Unbound returns t without its binding: the tags alone.
+// Unbound returns t without its binding: the tags alone, sharing nothing
+// with t.
 func (t ClusterTags) Unbound() ClusterTags {
 	t.File, t.Context = "", ""
+	t.Metrics, t.Costs = t.Metrics.clone(), t.Costs.Clone()
 	return t
+}
+
+// Equal reports whether t and o hold the same settings; the metrics source and
+// the prices are compared by value.
+func (t ClusterTags) Equal(o ClusterTags) bool {
+	same := t.Costs.Equal(o.Costs) && (t.Metrics == nil) == (o.Metrics == nil) && t.MetricsSource() == o.MetricsSource()
+	t.Costs, o.Costs, t.Metrics, o.Metrics = nil, nil, nil, nil
+	return same && t == o
+}
+
+func (m *MetricsSource) clone() *MetricsSource {
+	if m == nil {
+		return nil
+	}
+	out := *m
+	return &out
+}
+
+// Clone returns a copy that shares nothing with c; nil stays nil.
+func (c *Costs) Clone() *Costs {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.GPUHour = maps.Clone(c.GPUHour)
+	return &out
+}
+
+// Equal reports whether c and o hold the same prices; nil only equals nil.
+func (c *Costs) Equal(o *Costs) bool {
+	if c == nil || o == nil {
+		return c == o
+	}
+	return c.Currency == o.Currency && c.CPUCoreHour == o.CPUCoreHour && c.MemoryGiBHour == o.MemoryGiBHour &&
+		maps.Equal(c.GPUHour, o.GPUHour)
+}
+
+// Costs are the request prices per hour of the Cost view.
+type Costs struct {
+	Currency      string  `json:"currency,omitempty"` // default USD
+	CPUCoreHour   float64 `json:"cpuCoreHour,omitempty"`
+	MemoryGiBHour float64 `json:"memoryGiBHour,omitempty"`
+	// GPUHour is keyed by product (H100), family (Hopper) or "default".
+	GPUHour map[string]float64 `json:"gpuHour,omitempty"`
+}
+
+// MaxPrice bounds a price per hour, so that no total reaches infinity.
+const MaxPrice = 1e6
+
+// Validate refuses prices outside 0..MaxPrice, blank GPU keys and GPU keys
+// that differ only by case.
+func (c Costs) Validate() error {
+	check := func(name string, v float64) error {
+		if math.IsNaN(v) || v < 0 || v > MaxPrice {
+			return apierr.New(apierr.Invalid, "the %s price must be between 0 and %d", name, int(MaxPrice))
+		}
+		return nil
+	}
+	if err := check("CPU", c.CPUCoreHour); err != nil {
+		return err
+	}
+	if err := check("memory", c.MemoryGiBHour); err != nil {
+		return err
+	}
+	seen := map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(c.GPUHour)) {
+		if strings.TrimSpace(key) == "" {
+			return apierr.New(apierr.Invalid, "a GPU price needs a product, family or \"default\"")
+		}
+		if other, ok := seen[strings.ToLower(key)]; ok {
+			return apierr.New(apierr.Invalid, "GPU prices %s and %s name the same GPU", other, key)
+		}
+		seen[strings.ToLower(key)] = key
+		if err := check("GPU "+key, c.GPUHour[key]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Config is the on-disk user configuration.
@@ -100,6 +179,8 @@ type Config struct {
 	// node shell pods; empty means the default.
 	DebugImage     string `json:"debugImage,omitempty"`
 	NodeShellImage string `json:"nodeShellImage,omitempty"`
+	// Costs prices the Cost view; nil when no price is set.
+	Costs *Costs `json:"costs,omitempty"`
 
 	// dir is where Load read the config from; see Persist.
 	dir string
@@ -116,13 +197,12 @@ func (c *Config) Clone() *Config {
 	out := *c
 	out.Kubeconfigs = append([]string(nil), c.Kubeconfigs...)
 	out.Hotbar = append([]string(nil), c.Hotbar...)
+	out.Costs = c.Costs.Clone()
 	if c.Clusters != nil {
 		out.Clusters = make(map[string]ClusterTags, len(c.Clusters))
 		for k, v := range c.Clusters {
-			if v.Metrics != nil {
-				m := *v.Metrics
-				v.Metrics = &m
-			}
+			v.Costs = v.Costs.Clone()
+			v.Metrics = v.Metrics.clone()
 			out.Clusters[k] = v
 		}
 	}

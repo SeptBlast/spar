@@ -26,6 +26,7 @@ import { LeftoverShellBanner } from '@/features/shells/LeftoverShellBanner'
 import { ConfigErrorBanner } from '@/features/settings/ConfigErrorNotice'
 import { ConfigWarningsNotice } from '@/features/settings/ConfigWarningsNotice'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
+import { useSettingsDialog } from '@/features/settings/settingsDialogStore'
 import { CompareDialog } from '@/features/compare/CompareDialog'
 import { ObjectDiff } from '@/features/compare/ObjectDiff'
 import type { GVR, ObjectRef } from '@/transport/types'
@@ -64,12 +65,8 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   useApplyTheme()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [debugOpen, setDebugOpen] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsFile, setSettingsFile] = useState<string | undefined>(undefined)
-  const openSettings = (file?: string) => {
-    setSettingsFile(file)
-    setSettingsOpen(true)
-  }
+  const settings = useSettingsDialog()
+  const openSettings = (file?: string) => settings.show({ file })
   // Compare dialogs (Task 26) act on the focused pane as it was when opened.
   const [comparing, setComparing] = useState<{ paneId: string; gvr: GVR; cluster: string } | null>(null)
   const [diffing, setDiffing] = useState<ObjectRef | null>(null)
@@ -210,7 +207,15 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
         onCompare={openCompare}
         onCompareWith={openCompareWith}
       />
-      {settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} initialFile={settingsFile} />}
+      {settings.open && (
+        <SettingsDialog
+          open
+          onOpenChange={(open) => !open && settings.close()}
+          initialFile={settings.file}
+          initialTab={settings.tab}
+          initialCluster={settings.cluster}
+        />
+      )}
       <WorkloadActionHost />
       {cloudOpen && <CloudDialog onClose={() => useCloudDialog.getState().setOpen(false)} />}
       {helmDialog && (

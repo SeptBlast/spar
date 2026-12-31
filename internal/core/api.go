@@ -53,6 +53,8 @@ type API interface {
 	ClusterSummary(ctx context.Context, clusterID string) (ClusterSummary, error)
 	// StorageSummary is a read, allowed on read-only clusters.
 	StorageSummary(ctx context.Context, clusterID string, namespaces []string) (StorageSummary, error)
+	// CostSummary prices pod requests; a read, allowed on read-only clusters.
+	CostSummary(ctx context.Context, clusterID string, namespaces []string) (CostSummary, error)
 	PodMetrics(ctx context.Context, clusterID string, namespaces []string) (map[string]Usage, error)
 	// NodeMetrics and ContainerMetrics are reads, allowed on read-only clusters.
 	NodeMetrics(ctx context.Context, clusterID string) (map[string]Usage, error)
