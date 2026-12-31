@@ -8,6 +8,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"os"
@@ -249,13 +250,14 @@ func Load(dir string) (*Config, error) {
 
 // normaliseBindings makes every bound file path absolute and clean, the form
 // bindings are compared in. A path written otherwise never matched, so where
-// another entry already names the same context in that form, this one goes.
+// another entry already names the same context in that form, this one goes,
+// with a warning.
 func (c *Config) normaliseBindings() {
 	type binding struct{ file, context string }
 	exact := make(map[binding]bool, len(c.Clusters))
 	rewritten := map[string]ClusterTags{}
 	for k, t := range c.Clusters {
-		if t.File == "" {
+		if t.File == "" || t.Context == "" {
 			continue
 		}
 		file, err := filepath.Abs(t.File)
@@ -268,8 +270,10 @@ func (c *Config) normaliseBindings() {
 			rewritten[k] = t
 		}
 	}
-	for k, t := range rewritten {
+	for _, k := range slices.Sorted(maps.Keys(rewritten)) {
+		t := rewritten[k]
 		if exact[binding{t.File, t.Context}] {
+			c.warnings = append(c.warnings, fmt.Sprintf("clusters.%q duplicates the entry for context %q in %s and is ignored; it is removed on the next save", k, t.Context, t.File))
 			delete(c.Clusters, k)
 		} else {
 			c.Clusters[k] = t
