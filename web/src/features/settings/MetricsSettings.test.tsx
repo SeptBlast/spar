@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { clusterInfo, renderWithSpar } from '@/test/spar'
+import { boundTags, clusterInfo, renderWithSpar } from '@/test/spar'
 import { SparError } from '@/transport/transport'
 import type { MemoryHandlers } from '@/transport/memory'
 import type { MetricsSource, MetricsSourceStatus, Settings } from '@/transport/types'
@@ -33,7 +33,7 @@ const status = (over: Partial<MetricsSourceStatus>): MetricsSourceStatus => ({
 
 const withSource = (metrics: MetricsSource): Settings => ({
   ...SETTINGS,
-  clusters: { c1: { production: false, readOnly: false, metrics } },
+  clusters: { c1: boundTags(clusterInfo('c1'), { production: false, readOnly: false, metrics }) },
 })
 
 /** target is what SetMetricsSecret expects of the cluster clusterInfo(id). */
@@ -226,7 +226,12 @@ describe('Settings → Metrics when cluster IDs move', () => {
         ? { staging: tags('a'), ...(both && { dev: tags('b') }) }
         : (saved ?? { dev: tags('a'), ...(both && { 'dev@b': tags('b') }) })
       if (world.savedURL) c.dev = { ...c.dev, metrics: { ...source('a'), url: world.savedURL } }
-      return c
+      return Object.fromEntries(
+        Object.entries(c).map(([id, t]) => {
+          const i = list().find((x) => x.id === id)
+          return [id, i ? boundTags(i, t) : t]
+        }),
+      )
     }
     await renderWithSpar(<SettingsDialog open initialFile="/a" onOpenChange={(o) => (closed = !o)} />, {
       ListClusters: async () => list(),

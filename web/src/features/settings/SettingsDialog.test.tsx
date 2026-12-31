@@ -1,10 +1,11 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTheme } from '@/features/theme/theme'
-import { clusterInfo, renderWithSpar } from '@/test/spar'
+import { boundTags, clusterInfo, renderWithSpar } from '@/test/spar'
 import { SparError } from '@/transport/transport'
-import type { Settings } from '@/transport/types'
+import type { MemoryHandlers } from '@/transport/memory'
+import type { ClusterInfo, ClusterTags, Settings } from '@/transport/types'
 import { useAppSettings } from './appSettings'
 import { KubeconfigEditor } from './KubeconfigEditor'
 import { SettingsDialog } from './SettingsDialog'
@@ -292,10 +293,18 @@ describe('SettingsDialog prices', () => {
 
 describe('SettingsDialog cluster prices', () => {
   const COSTS = { currency: 'EUR', cpuCoreHour: 0.04, gpuHour: { H100: 2.5 } }
+  const eks = clusterInfo('c1', { name: 'prod-eks' })
+  const infos = [eks, clusterInfo('c2', { name: 'lab' })]
   const open = async (clusters: Settings['clusters'], saved: Settings[], initialCluster?: string) => {
     await renderWithSpar(<SettingsDialog open initialTab="prices" initialCluster={initialCluster} onOpenChange={() => {}} />, {
-      ListClusters: async () => [clusterInfo('c1', { name: 'prod-eks' }), clusterInfo('c2', { name: 'lab' })],
-      GetSettings: async () => ({ ...SETTINGS, costs: COSTS, clusters }),
+      ListClusters: async () => infos,
+      GetSettings: async () => ({
+        ...SETTINGS,
+        costs: COSTS,
+        clusters: Object.fromEntries(
+          Object.entries(clusters).map(([id, tags]) => [id, boundTags(infos.find((i) => i.id === id)!, tags)]),
+        ),
+      }),
       SaveSettings: async (s) => {
         saved.push(s)
       },
@@ -329,7 +338,9 @@ describe('SettingsDialog cluster prices', () => {
     expect(within(dialog).getByRole('textbox', { name: 'CPU core per hour' })).toHaveValue('0.04')
     const sent = await save(dialog, saved)
     expect(sent.costs).toEqual(COSTS)
-    expect(sent.clusters).toEqual({ c2: { production: false, readOnly: false, costs: { ...COSTS, cpuCoreHour: 0.1 } } })
+    expect(sent.clusters).toEqual({
+      c2: { file: '/home/u/.kube/config', context: 'lab', production: false, readOnly: false, costs: { ...COSTS, cpuCoreHour: 0.1 } },
+    })
   })
 
   it('opens on the given cluster and returns it to the default prices', async () => {
@@ -337,12 +348,12 @@ describe('SettingsDialog cluster prices', () => {
     const dialog = await open({ c1: { production: true, readOnly: false, costs: { cpuCoreHour: 1 } } }, saved, 'c1')
     expect(await within(dialog).findByRole('textbox', { name: 'CPU core per hour' })).toHaveValue('1')
     await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Use default prices' }))
-    expect((await save(dialog, saved)).clusters).toEqual({ c1: { production: true, readOnly: false } })
+    expect((await save(dialog, saved)).clusters).toEqual({ c1: boundTags(eks, { production: true, readOnly: false }) })
   })
 
   it('saves a guard change without touching stored bad prices', async () => {
     const saved: Settings[] = []
-    const stored = { production: false, readOnly: false, costs: { cpuCoreHour: -1 } }
+    const stored = boundTags(eks, { production: false, readOnly: false, costs: { cpuCoreHour: -1 } })
     await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
       ListClusters: async () => [clusterInfo('c1', { name: 'prod-eks' })],
       GetSettings: async () => ({ ...SETTINGS, costs: { currency: 'USD', cpuCoreHour: -1 }, clusters: { c1: stored } }),
@@ -366,6 +377,8 @@ describe('SettingsDialog cluster prices', () => {
     await userEvent.clear(cpu)
     await userEvent.type(cpu, '2')
     expect((await save(dialog, saved)).clusters.c1).toStrictEqual({
+      file: eks.file,
+      context: eks.name,
       production: false,
       readOnly: false,
       metrics: { mode: 'off' },
@@ -386,5 +399,187 @@ describe('SettingsDialog cluster prices', () => {
     await select(dialog, 'prod-eks')
     await userEvent.clear(within(dialog).getByRole('textbox', { name: 'CPU core per hour' }))
     expect((await save(dialog, saved)).clusters.c1.costs).toEqual({})
+  })
+})
+
+describe('SettingsDialog and cluster IDs that move', () => {
+  const NOTE = 'Clusters changed while Settings was open; settings were kept with their contexts.'
+  const flags = (file: string, context: string, over: Partial<ClusterTags> = {}): ClusterTags => ({
+    production: false,
+    readOnly: false,
+    ...over,
+    file,
+    context,
+  })
+
+  async function open(infos: ClusterInfo[], handlers: MemoryHandlers) {
+    const closed: boolean[] = []
+    const r = await renderWithSpar(<SettingsDialog open onOpenChange={(o) => closed.push(o)} />, {
+      ListClusters: async () => infos,
+      ...handlers,
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    await userEvent.click(await within(dialog).findByRole('tab', { name: 'Clusters' }))
+    const box = (name: string) => within(dialog).getByRole('checkbox', { name })
+    const save = () => userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    return { ...r, dialog, box, save, closed }
+  }
+
+  it('sends every entry with its context, a new one included, and closes', async () => {
+    const saved: Settings[] = []
+    let stored = { ...SETTINGS, clusters: { c1: flags('/a', 'prod', { production: true }) } }
+    const d = await open(
+      [clusterInfo('c1', { name: 'prod', file: '/a' }), clusterInfo('c2', { name: 'lab', file: '/b' })],
+      {
+        GetSettings: async () => stored,
+        SaveSettings: async (s) => {
+          saved.push(s)
+          stored = s as typeof stored
+        },
+      },
+    )
+    await userEvent.click(d.box('lab production'))
+    await d.save()
+
+    await waitFor(() => expect(d.closed).toEqual([false]))
+    expect(saved[0].clusters).toEqual({
+      c1: flags('/a', 'prod', { production: true }),
+      c2: flags('/b', 'lab', { production: true }),
+    })
+    expect(within(d.dialog).queryByText(NOTE)).not.toBeInTheDocument()
+  })
+
+  it('shows and edits the flags of the context that has the ID now', async () => {
+    const saved: Settings[] = []
+    // Loaded while /a's context was "dev"; now /b's is.
+    const d = await open([clusterInfo('dev', { file: '/b' }), clusterInfo('staging', { file: '/a' })], {
+      GetSettings: async () => ({ ...SETTINGS, clusters: { dev: flags('/a', 'staging', { production: true }) } }),
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    expect(d.box('staging production')).toBeChecked()
+    expect(d.box('dev production')).not.toBeChecked()
+
+    await userEvent.click(d.box('dev read-only'))
+    await d.save()
+
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].clusters).toEqual({
+      staging: flags('/a', 'staging', { production: true }),
+      dev: flags('/b', 'dev', { readOnly: true }),
+    })
+  })
+
+  it('stays open and says so when the save moved an entry to another ID', async () => {
+    let stored: Settings = { ...SETTINGS, clusters: { dev: flags('/a', 'dev', { production: true }) } }
+    const infos = [clusterInfo('dev', { file: '/a' })]
+    const d = await open(infos, {
+      GetSettings: async () => stored,
+      SaveSettings: async () => {
+        // Another file's context has the ID "dev" now.
+        infos[0] = clusterInfo('dev', { file: '/b' })
+        stored = { ...SETTINGS, clusters: { 'unbound/1/dev': flags('/a', 'dev', { production: true }) } }
+      },
+    })
+    await d.save()
+
+    expect(await within(d.dialog).findByRole('status')).toHaveTextContent(NOTE)
+    expect(d.closed).toEqual([])
+
+    await d.save()
+    await waitFor(() => expect(d.closed).toEqual([false]))
+  })
+
+  it('lists, and does not store, a secret whose context lost its ID', async () => {
+    const secrets: unknown[] = []
+    const metrics = { mode: 'url', url: 'https://prom.example', auth: 'bearer' } as const
+    const d = await open([clusterInfo('dev', { file: '/a' })], {
+      GetSettings: async () => ({ ...SETTINGS, clusters: { dev: flags('/a', 'dev', { metrics }) } }),
+      MetricsSource: async () => ({ mode: 'url', origin: 'configured', endpoint: 'prom.example', tenant: false, secretSet: false, dcgm: false }),
+      SaveSettings: async () => {},
+      SetMetricsSecret: async (...args) => {
+        secrets.push(args)
+      },
+    })
+    await userEvent.click(within(d.dialog).getByRole('tab', { name: 'Metrics' }))
+    await userEvent.type(within(d.dialog).getByLabelText('Token'), 'tok')
+    act(() => d.clusters.setState({ clusters: [clusterInfo('dev', { file: '/b' })] }))
+    await d.save()
+
+    expect(await within(d.dialog).findByText(/\(dev in \/a\)/)).toBeInTheDocument()
+    expect(secrets).toEqual([])
+  })
+
+  it('keeps a hand-written entry off the context that has its ID now', async () => {
+    const saved: Settings[] = []
+    const legacy = { production: true, readOnly: false }
+    const d = await open([clusterInfo('dev', { file: '/a' })], {
+      GetSettings: async () => ({ ...SETTINGS, clusters: { dev: legacy } }),
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    expect(d.box('dev production')).not.toBeChecked()
+
+    await userEvent.click(d.box('dev read-only'))
+    await d.save()
+
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].clusters).toEqual({ dev: flags('/a', 'dev', { readOnly: true }), 'unbound/1/dev': legacy })
+  })
+
+  it('keeps unsaved prices of two contexts that had one ID in turn', async () => {
+    const saved: Settings[] = []
+    const d = await open([clusterInfo('dev', { file: '/a' })], {
+      GetSettings: async () => SETTINGS,
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    await userEvent.click(within(d.dialog).getByRole('tab', { name: 'Prices' }))
+    const price = async (value: string) => {
+      await userEvent.selectOptions(within(d.dialog).getByRole('combobox', { name: 'Prices for' }), 'dev')
+      await userEvent.click(within(d.dialog).getByRole('checkbox', { name: 'Use default prices' }))
+      await userEvent.type(within(d.dialog).getByRole('textbox', { name: 'CPU core per hour' }), value)
+    }
+    await price('1')
+    act(() => d.clusters.setState({ clusters: [clusterInfo('dev', { file: '/b' })] }))
+    await price('2')
+    await d.save()
+
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(Object.values(saved[0].clusters)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ file: '/a', context: 'dev', costs: { cpuCoreHour: 1 } }),
+        expect.objectContaining({ file: '/b', context: 'dev', costs: { cpuCoreHour: 2 } }),
+      ]),
+    )
+  })
+
+  it('reads a hand-written entry again once its context is listed', async () => {
+    const saved: Settings[] = []
+    let stored: Settings = { ...SETTINGS, clusters: { dev: { production: true, readOnly: false } } }
+    const d = await open([clusterInfo('other', { file: '/a' })], {
+      GetSettings: async () => stored,
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    await userEvent.click(d.box('other read-only'))
+
+    // The context appears, and Spar binds the entry to it.
+    stored = { ...SETTINGS, clusters: { dev: flags('/b', 'dev', { production: true }) } }
+    act(() => d.clusters.setState({ clusters: [clusterInfo('other', { file: '/a' }), clusterInfo('dev', { file: '/b' })] }))
+
+    await waitFor(() => expect(d.box('dev production')).toBeChecked())
+    expect(d.box('other read-only')).toBeChecked()
+    await userEvent.click(d.box('dev read-only'))
+    await d.save()
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].clusters).toEqual({
+      other: flags('/a', 'other', { readOnly: true }),
+      dev: flags('/b', 'dev', { production: true, readOnly: true }),
+    })
   })
 })

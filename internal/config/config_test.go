@@ -312,3 +312,31 @@ func TestCloneEqualsOriginalWithMetricsAndCosts(t *testing.T) {
 		assert.Empty(t, orig.Metrics.Tenant, name)
 	}
 }
+
+// Bindings are compared as absolute clean paths. A hand-written one that is
+// not never matched, so it gives way to an entry that names the context so.
+func TestLoadNormalisesBoundFiles(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, fileName), []byte(`version: 1
+clusters:
+  dev: {color: red, file: /k//a, context: dev}
+  zzz: {production: true, file: /k/a, context: dev}
+  lone: {readOnly: true, file: /k/./b, context: lone}
+  half: {color: red, file: /k/c}
+  other: {color: red, file: /k//c}
+`), 0o600))
+
+	c, err := Load(dir)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]ClusterTags{
+		"zzz":  {Production: true, File: "/k/a", Context: "dev"},
+		"lone": {ReadOnly: true, File: "/k/b", Context: "lone"},
+		// Without a context a file binds nothing: neither is a duplicate.
+		"half":  {Color: "red", File: "/k/c"},
+		"other": {Color: "red", File: "/k//c"},
+	}, c.Clusters)
+	assert.Equal(t, []string{
+		`clusters."dev" duplicates the entry for context "dev" in /k/a and is ignored; it is removed on the next save`,
+	}, c.Warnings())
+}

@@ -97,10 +97,11 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// GetSettings returns the current settings with defaults filled in.
+// GetSettings returns the current settings with defaults filled in. Clusters
+// carry their bindings, which SaveSettings takes back: IDs can move meanwhile.
 func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 	cfg := c.clusters.Config()
-	clusters := cfg.Clusters
+	clusters := c.clusters.BoundTags()
 	if clusters == nil {
 		clusters = map[string]config.ClusterTags{}
 	}
@@ -132,6 +133,9 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 // and tag changes are pushed as cluster-state events. Nothing reconnects.
 // Adding a source, clearing a readOnly or production tag, enabling a node
 // shell or changing the node shell image needs the user's confirmation. Every attempt is audited.
+//
+// s.Clusters may be keyed by IDs that have moved since it was read: each entry
+// is saved, compared and audited by the context it is bound to.
 func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
@@ -169,10 +173,15 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	if err := prev.Writable(); err != nil {
 		return err
 	}
-	for id, tags := range s.Clusters {
-		if err := validMetricsChange(prev.Clusters[id], tags); err != nil {
+	stored, placed, err := c.clusters.PlaceTags(s.Clusters)
+	if err != nil {
+		return err
+	}
+	clusters := tagChanges(stored, placed)
+	for _, t := range clusters {
+		if err := validMetricsChange(t.old, t.cur); err != nil {
 			ae := apierr.As(err)
-			return apierr.New(ae.Code, "cluster %q: %s", id, ae.Message)
+			return apierr.New(ae.Code, "cluster %q: %s", t.id, ae.Message)
 		}
 	}
 	// Only changed prices are validated: hand-edited bad ones, which Load
@@ -182,9 +191,9 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 			return err
 		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(s.Clusters)) {
-		if costs := s.Clusters[id].Costs; !costs.Equal(prev.Clusters[id].Costs) {
-			if err := validClusterCosts(id, costs); err != nil {
+	for _, t := range clusters {
+		if !t.cur.Costs.Equal(t.old.Costs) {
+			if err := validClusterCosts(t.id, t.cur.Costs); err != nil {
 				return err
 			}
 		}
@@ -193,7 +202,7 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	next.DiscardWarnings()
 	next.Kubeconfigs = asWritten(sources, prev.Kubeconfigs)
 	next.CloudKubeconfigs = s.CloudKubeconfigs
-	next.Clusters = s.Clusters
+	next.Clusters = placed
 	next.Hotbar = dedupe(s.Hotbar)
 	next.InformerGraceSeconds = s.InformerGraceSeconds
 	next.LogBufferLines = s.LogBufferLines
@@ -203,7 +212,7 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	next.Costs = storedCosts(s.Costs)
 	// Unchanged bad prices are saved as they are: keep saying so.
 	next.CheckPrices()
-	changes := diffSettings(prev, sources, s.Clusters)
+	changes := diffSettings(prev, sources, clusters)
 	switch {
 	case next.CloudKubeconfigs && !prev.CloudKubeconfigs:
 		changes.added = append(changes.added, cloud.Dir(c.dir))
@@ -260,7 +269,43 @@ type settingsChanges struct {
 	nodeShellDialog            string
 }
 
-func diffSettings(prev *config.Config, sources []string, clusters map[string]config.ClusterTags) settingsChanges {
+// tagPair is one context's tags before and after a save, under the cluster ID
+// (or key) it has after it.
+type tagPair struct {
+	id       string
+	old, cur config.ClusterTags
+}
+
+// tagBinding names the context a stored entry is for; an entry without a
+// binding is known by its key.
+type tagBinding struct{ file, context, key string }
+
+func bindingOf(key string, t config.ClusterTags) tagBinding {
+	if t.Context == "" {
+		return tagBinding{key: key}
+	}
+	return tagBinding{file: t.File, context: t.Context}
+}
+
+// tagChanges pairs the entries of stored and placed, each with one per
+// context, by context and in the order of their IDs, leaving the bindings out.
+func tagChanges(stored, placed map[string]config.ClusterTags) []tagPair {
+	before := make(map[tagBinding]tagPair, len(stored))
+	for k, t := range stored {
+		before[bindingOf(k, t)] = tagPair{id: k, old: t.Unbound()}
+	}
+	out := make([]tagPair, 0, len(placed))
+	for k, t := range placed {
+		b := bindingOf(k, t)
+		out = append(out, tagPair{k, before[b].old, t.Unbound()})
+		delete(before, b)
+	}
+	out = slices.AppendSeq(out, maps.Values(before))
+	slices.SortFunc(out, func(a, b tagPair) int { return strings.Compare(a.id, b.id) })
+	return out
+}
+
+func diffSettings(prev *config.Config, sources []string, clusters []tagPair) settingsChanges {
 	// Sources already in effect, including the defaults, are not "added".
 	var had []string
 	for _, s := range EffectiveSources(prev.Kubeconfigs) {
@@ -281,10 +326,8 @@ func diffSettings(prev *config.Config, sources []string, clusters map[string]con
 			}
 		}
 	}
-	ids := slices.AppendSeq(slices.Collect(maps.Keys(prev.Clusters)), maps.Keys(clusters))
-	slices.Sort(ids)
-	for _, id := range slices.Compact(ids) {
-		old, cur := prev.Clusters[id], clusters[id]
+	for _, t := range clusters {
+		id, old, cur := t.id, t.old, t.cur
 		if old.Equal(cur) {
 			continue
 		}

@@ -34,6 +34,7 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 - User guide, troubleshooting and security model documentation.
 
 ### Fixed
+- Settings: if cluster IDs changed while Settings was open (a context renamed, or another cluster taking an ID), **Save** could give one cluster another's settings, including the Production and Read-only guards. Settings now stay with their kubeconfig file and context name. Changing a guard from the cluster menu is refused if the cluster changed while the confirmation was open.
 - Helm: a `helm upgrade` running at the same moment as Spar records a stopped action, or uninstalls a failed install, can no longer leave two `deployed` revisions or a release without its objects. A stopped upgrade or rollback therefore leaves the replaced release as a `deployed` copy and a `failed` revision after it, so that `helm rollback` without a revision still goes back to it.
 - Compare with…: the diff editor's models are released after the editor, without a console error.
 - Settings: a tab taller than the dialog (General, on a small window) now scrolls inside the dialog instead of running under Save and off the screen.

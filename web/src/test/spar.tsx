@@ -6,7 +6,7 @@ import { createClusterStore } from '@/features/clusters/clusterStore'
 import { createDockStore } from '@/features/dock/dockStore'
 import { initialPanesState, usePanes } from '@/state/panes'
 import { createMemoryTransport, type MemoryHandlers } from '@/transport/memory'
-import type { ClusterInfo } from '@/transport/types'
+import type { ClusterInfo, ClusterTags } from '@/transport/types'
 
 export function clusterInfo(id: string, over: Partial<ClusterInfo> = {}): ClusterInfo {
   return {
@@ -22,6 +22,9 @@ export function clusterInfo(id: string, over: Partial<ClusterInfo> = {}): Cluste
     ...over,
   }
 }
+
+/** boundTags is a stored entry of the cluster, as GetSettings returns one. */
+export const boundTags = (info: ClusterInfo, tags: ClusterTags): ClusterTags => ({ ...tags, file: info.file, context: info.name })
 
 /**
  * renderWithSpar renders `ui` inside a SparProvider backed by a memory
