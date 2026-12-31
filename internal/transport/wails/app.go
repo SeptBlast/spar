@@ -450,8 +450,10 @@ func (a *App) TestMetricsSource(clusterID string, src config.MetricsSource, secr
 }
 
 // SetMetricsSecret binds core.API.SetMetricsSecret.
-func (a *App) SetMetricsSecret(clusterID, secret string) error {
-	return call0(a, func(ctx context.Context, api core.API) error { return api.SetMetricsSecret(ctx, clusterID, secret) })
+func (a *App) SetMetricsSecret(clusterID, secret string, expect core.MetricsSecretTarget) error {
+	return call0(a, func(ctx context.Context, api core.API) error {
+		return api.SetMetricsSecret(ctx, clusterID, secret, expect)
+	})
 }
 
 // Debug binds core.API.Debug.

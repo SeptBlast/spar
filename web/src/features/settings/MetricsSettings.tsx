@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { isUsable } from '@/features/clusters/clusterStore'
 import { toSparError } from '@/transport/transport'
 import type { ClusterTags, MetricsSource, MetricsSourceStatus } from '@/transport/types'
-import { cleanSource, needsSecret, unknownMode } from './metricsSource'
+import { cleanSource, needsSecret, originOf, unknownMode } from './metricsSource'
 
 const MODES = [
   ['auto', 'Auto-detect'],
@@ -133,7 +133,12 @@ export function MetricsSettings({
 
   const removeSecret = async () => {
     try {
-      await t.call('SetMetricsSecret', id, '')
+      const cluster = infos.find((c) => c.id === id)
+      await t.call('SetMetricsSecret', id, '', {
+        file: cluster?.file ?? '',
+        context: cluster?.name ?? '',
+        origin: originOf(saved[id]?.metrics?.url),
+      })
       onSecret(id, '')
       setRemoved((n) => n + 1)
     } catch (e) {

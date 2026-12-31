@@ -61,7 +61,7 @@ type API interface {
 	// only local state. All are allowed on read-only clusters.
 	MetricsSource(ctx context.Context, clusterID string) (MetricsSourceStatus, error)
 	TestMetricsSource(ctx context.Context, clusterID string, src config.MetricsSource, secret string) (MetricsSourceStatus, error)
-	SetMetricsSecret(ctx context.Context, clusterID, secret string) error
+	SetMetricsSecret(ctx context.Context, clusterID, secret string, expect MetricsSecretTarget) error
 	Debug(ctx context.Context) (DebugInfo, error)
 	GetSettings(ctx context.Context) (Settings, error)
 	SaveSettings(ctx context.Context, s Settings) error

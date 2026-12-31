@@ -48,7 +48,8 @@ export function KubeconfigEditor({
   path: string
   onDirtyChange?(dirty: boolean): void
   /** The file was changed on disk: contexts, tags or hotbar may differ. */
-  onChanged?(): void
+  /** After a change to the file; renamed when a context got a new name. */
+  onChanged?(renamed?: { from: string; to: string }): void
 }) {
   const t = useTransport()
   const theme = useEditorTheme()
@@ -114,7 +115,7 @@ export function KubeconfigEditor({
       return
     }
     setAction(null)
-    onChanged?.()
+    onChanged?.(kind === 'rename' ? { from: context, to: value.trim() } : undefined)
     try {
       const s = await t.call('ReadKubeconfig', path)
       setBase(s)

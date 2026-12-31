@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -137,6 +138,16 @@ func serviceLists(f *fixture) int {
 	return n
 }
 
+// target is what a user sees of a cluster when typing its secret.
+func target(f *fixture, id string) MetricsSecretTarget {
+	for _, c := range f.core.clusters.List() {
+		if c.ID == id {
+			return MetricsSecretTarget{File: c.File, Context: c.Name, Origin: c.Tags.MetricsSource().URL}
+		}
+	}
+	return MetricsSecretTarget{}
+}
+
 func TestMetricsSource_DetectsOncePerConnection(t *testing.T) {
 	p := newProm(t)
 	f, _ := metricsFixture(t, p)
@@ -231,7 +242,7 @@ func TestSetMetricsSecret_NeverInConfigOrAudit(t *testing.T) {
 	paths, _ := p.requests()
 	assert.Empty(t, paths, "nothing is sent without the token")
 
-	require.NoError(t, f.core.SetMetricsSecret(ctx, "dev", "s3cret\n"))
+	require.NoError(t, f.core.SetMetricsSecret(ctx, "dev", "s3cret\n", target(f, "dev")))
 	st, err = f.core.MetricsSource(ctx, "dev")
 	require.NoError(t, err)
 	assert.True(t, st.SecretSet)
@@ -255,7 +266,7 @@ func TestSetMetricsSecret_NeverInConfigOrAudit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"verb":"set-metrics-secret"`)
 
-	require.NoError(t, f.core.SetMetricsSecret(ctx, "dev", ""))
+	require.NoError(t, f.core.SetMetricsSecret(ctx, "dev", "", target(f, "dev")))
 	assert.Empty(t, secrets.values)
 	st, err = f.core.MetricsSource(ctx, "dev")
 	require.NoError(t, err)
@@ -270,7 +281,7 @@ func TestMetricsSecretStaysWithItsOrigin(t *testing.T) {
 	ctx := context.Background()
 	src := config.MetricsSource{Mode: "url", URL: p.URL, Auth: "basic", Username: "u"}
 	setSource(t, f, "dev", src)
-	require.NoError(t, f.core.SetMetricsSecret(ctx, "dev", "s3cret"))
+	require.NoError(t, f.core.SetMetricsSecret(ctx, "dev", "s3cret", target(f, "dev")))
 
 	moved := src
 	moved.URL = other.URL
@@ -289,7 +300,7 @@ func TestMetricsSecretStaysWithItsOrigin(t *testing.T) {
 	// it is refused outright.
 	india := config.MetricsSource{Mode: "url", URL: "https://prom.acme-india.example", Auth: "bearer"}
 	setSource(t, f, "dev", india)
-	require.NoError(t, f.core.SetMetricsSecret(ctx, "dev", "s3cret"))
+	require.NoError(t, f.core.SetMetricsSecret(ctx, "dev", "s3cret", target(f, "dev")))
 	india.URL = "https://prom.acme-\u0130ndia.example"
 	_, err = f.core.TestMetricsSource(ctx, "dev", india, "")
 	assert.Equal(t, apierr.Invalid, codeOf(t, err))
@@ -538,7 +549,9 @@ func TestMetricsSource_NoneInTheContextNamespace(t *testing.T) {
 func TestSetMetricsSecret_BlankIsAuditedAsDeleted(t *testing.T) {
 	f, secrets := metricsFixture(t, newProm(t))
 	secrets.values["dev"] = "x"
-	require.NoError(t, f.core.SetMetricsSecret(context.Background(), "dev", "  \n"))
+	setSource(t, f, "dev", config.MetricsSource{Mode: "url", URL: "https://prom.example"})
+	f.audit.reset()
+	require.NoError(t, f.core.SetMetricsSecret(context.Background(), "dev", "  \n", target(f, "dev")))
 	assert.Empty(t, secrets.values)
 	entries := f.audit.all()
 	require.Len(t, entries, 1)
@@ -579,15 +592,15 @@ func TestMetricsSourceRefusals(t *testing.T) {
 	f, _ := metricsFixture(t, newProm(t))
 	ctx := context.Background()
 
-	err := f.core.SetMetricsSecret(ctx, "dev", "s3cret")
+	err := f.core.SetMetricsSecret(ctx, "dev", "s3cret", target(f, "dev"))
 	assert.Equal(t, apierr.Invalid, codeOf(t, err), "no URL source to bind it to")
 	assert.NotContains(t, err.Error(), "s3cret")
-	assert.Equal(t, apierr.NotFound, codeOf(t, f.core.SetMetricsSecret(ctx, "nope", "x")))
+	assert.Equal(t, apierr.NotFound, codeOf(t, f.core.SetMetricsSecret(ctx, "nope", "x", target(f, "nope"))))
 	// A read-only cluster's local credential may be set.
 	setSource(t, f, "ro", config.MetricsSource{Mode: "url", URL: "https://prom.example", Auth: "bearer"})
 	tags := f.core.tags("ro")
 	require.True(t, tags.ReadOnly)
-	assert.NoError(t, f.core.SetMetricsSecret(ctx, "ro", "x"))
+	assert.NoError(t, f.core.SetMetricsSecret(ctx, "ro", "x", target(f, "ro")))
 
 	bad := config.MetricsSource{Mode: "url", URL: "http://prom.example"}
 	err = f.core.SetClusterTags(ctx, "dev", config.ClusterTags{Metrics: &bad})
@@ -624,4 +637,45 @@ func TestMetricsSource_NotConnected(t *testing.T) {
 	var ae *apierr.Error
 	require.True(t, errors.As(err, &ae))
 	assert.Equal(t, apierr.NotFound, ae.Code)
+}
+
+// The ID a secret was typed for may name another context, or point elsewhere,
+// by the time it arrives. Every cluster here shares one URL, so each part of
+// the expectation is the only thing that catches its case.
+func TestSetMetricsSecret_RefusesAChangedCluster(t *testing.T) {
+	f, secrets := metricsFixture(t, newProm(t))
+	ctx := context.Background()
+	src := config.MetricsSource{Mode: "url", URL: "https://Prom.example:443/a", Auth: "bearer"}
+	setSource(t, f, "dev", src)
+	seen := target(f, "dev")
+	// A browser's origin has no default port and a lower-case host.
+	seen.Origin = "https://prom.example"
+	require.NoError(t, f.core.SetMetricsSecret(ctx, "dev", "kept", seen))
+	stored := maps.Clone(secrets.values)
+
+	for name, change := range map[string]func(*MetricsSecretTarget){
+		"file":    func(e *MetricsSecretTarget) { e.File += ".other" },
+		"context": func(e *MetricsSecretTarget) { e.Context = "prod" },
+		"origin":  func(e *MetricsSecretTarget) { e.Origin = "https://elsewhere.example" },
+		"nothing": func(e *MetricsSecretTarget) { *e = MetricsSecretTarget{} },
+	} {
+		for _, secret := range []string{"new", ""} {
+			expect := seen
+			change(&expect)
+			f.audit.reset()
+			err := f.core.SetMetricsSecret(ctx, "dev", secret, expect)
+			assert.Equal(t, apierr.Conflict, codeOf(t, err), "%s %q", name, secret)
+			assert.Equal(t, "The cluster changed: enter the password or token again", msgOf(t, err))
+			assert.Equal(t, stored, secrets.values, "%s %q", name, secret)
+			assert.Equal(t, "error", f.audit.all()[0].Result)
+		}
+	}
+	// Without a saved direct URL there is nothing the origin can match.
+	setSource(t, f, "dev", config.MetricsSource{Mode: "off"})
+	assert.Equal(t, apierr.Conflict, codeOf(t, f.core.SetMetricsSecret(ctx, "dev", "", seen)))
+	assert.Equal(t, stored, secrets.values)
+	// Another context's cluster is reported as changed, whatever its source.
+	other := seen
+	other.Context = "prod"
+	assert.Equal(t, apierr.Conflict, codeOf(t, f.core.SetMetricsSecret(ctx, "dev", "new", other)))
 }

@@ -100,11 +100,16 @@ func validateURL(src config.MetricsSource) error {
 	return nil
 }
 
-// Origin is the scheme and host of a direct URL, which its secret is for.
+// Origin is the scheme and host of a direct URL, which its secret is for. A
+// default port is left out, as a browser's origin leaves it out.
 func Origin(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return ""
+	}
+	host := u.Host
+	if p := u.Port(); p == "443" && u.Scheme == "https" || p == "80" && u.Scheme == "http" {
+		host = strings.TrimSuffix(host, ":"+p)
 	}
 	// Only ASCII is folded: Unicode folding maps distinct hosts together.
 	return strings.Map(func(r rune) rune {
@@ -112,7 +117,7 @@ func Origin(rawURL string) string {
 			return r + 'a' - 'A'
 		}
 		return r
-	}, u.Scheme+"://"+u.Host)
+	}, u.Scheme+"://"+host)
 }
 
 func within(dir, path string) bool {

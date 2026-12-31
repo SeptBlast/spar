@@ -263,7 +263,7 @@ flowchart TB
 | 87 | `ContainerMetrics` | `(ObjectRef) → map[container]Usage` | only if connected | One pod's usage per container; empty until sampled; same errors as `PodMetrics` | M1 |
 | 88 | `MetricsSource` | `(cluster) → MetricsSourceStatus` | only if connected (a direct URL is contacted too) | Resolves the Prometheus source (detection once per connection) and probes `vector(1)`; a refusal is a `problem`, never `auth_expired`; describes `url` and `off` sources of an unconnected cluster without contact; read-only allowed | M2 |
 | 89 | `TestMetricsSource` | `(cluster, MetricsSource, secret) → MetricsSourceStatus` | as above; a `url` source needs no connection | Unsaved settings; the secret is not stored; the saved one is used only for the same origin | M2 |
-| 90 | `SetMetricsSecret` | `(cluster, secret) → error` | no | Keychain only, bound to the saved URL's origin; `""` deletes; audited as `set-metrics-secret` without the value; read-only allowed | M2 |
+| 90 | `SetMetricsSecret` | `(cluster, secret, MetricsSecretTarget) → error` | no | Keychain only, bound to the saved URL's origin; `conflict` unless the ID still has the expected file, context and URL origin; `""` deletes; audited as `set-metrics-secret` without the value; read-only allowed | M2 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 

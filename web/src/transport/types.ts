@@ -66,6 +66,13 @@ export interface MetricsSource {
   caFile?: string
 }
 
+/** core.MetricsSecretTarget: the cluster a secret was typed for. */
+export interface MetricsSecretTarget {
+  file: string
+  context: string
+  origin: string
+}
+
 /** core.MetricsSourceStatus */
 export interface MetricsSourceStatus {
   mode: 'service' | 'url' | 'none'
@@ -968,8 +975,8 @@ export interface ApiMethods {
   MetricsSource(clusterID: string): Promise<MetricsSourceStatus>
   /** Unsaved settings; the secret is used and not stored. */
   TestMetricsSource(clusterID: string, src: MetricsSource, secret: string): Promise<MetricsSourceStatus>
-  /** Stores the direct URL's password or token in the Keychain; '' deletes it. */
-  SetMetricsSecret(clusterID: string, secret: string): Promise<void>
+  /** Stores the direct URL's password or token in the Keychain; '' deletes it. conflict when the cluster is not as expected. */
+  SetMetricsSecret(clusterID: string, secret: string, expect: MetricsSecretTarget): Promise<void>
   Debug(): Promise<DebugInfo>
   GetSettings(): Promise<Settings>
   /** Validates (invalid), writes config.yaml and applies it live. */

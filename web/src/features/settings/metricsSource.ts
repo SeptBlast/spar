@@ -1,4 +1,4 @@
-import type { ClusterInfo, MetricsSource } from '@/transport/types'
+import type { ClusterInfo, MetricsSecretTarget, MetricsSource } from '@/transport/types'
 
 const trimmed = (v: string | undefined) => v || undefined
 
@@ -48,23 +48,21 @@ export const unknownMode = (src: MetricsSource | undefined): string | undefined 
 export const needsSecret = (src: MetricsSource | undefined) =>
   src?.mode === 'url' && (src.auth === 'basic' || src.auth === 'bearer')
 
-/**
- * A typed password or token, with what it was typed for: the context (file and
- * name) that held the cluster ID then, and the URL's origin.
- */
-export interface TypedSecret {
-  value: string
-  file: string
-  context: string
-  origin: string
-}
-
-const originOf = (url: string | undefined) => {
+/** originOf is the URL's scheme and host, or '' when it is not a URL. */
+export const originOf = (url: string | undefined) => {
   try {
     return new URL(url ?? '').origin
   } catch {
     return ''
   }
+}
+
+/**
+ * A typed password or token, with what it was typed for: the context (file and
+ * name) that held the cluster ID then, and the URL's origin.
+ */
+export interface TypedSecret extends MetricsSecretTarget {
+  value: string
 }
 
 /**
@@ -83,11 +81,24 @@ export const typedSecret = (
   origin: (prev?.value && prev.origin) || originOf(src?.url),
 })
 
-/** stillFor reports whether what now holds the ID is what the secret was typed for. */
-export const stillFor = (s: TypedSecret, cluster: ClusterInfo | undefined, src: MetricsSource | undefined) =>
-  !!cluster &&
-  cluster.file === s.file &&
-  cluster.name === s.context &&
-  needsSecret(src) &&
-  s.origin !== '' &&
-  originOf(src?.url) === s.origin
+/** Why a typed secret was not stored. */
+export const DROP_REASONS = {
+  contexts: 'Contexts changed: enter the password or token again.',
+  url: 'The URL changed: enter the password or token again.',
+}
+
+/** A secret that was not stored, until it is typed again or dismissed. */
+export interface DroppedSecret {
+  file: string
+  context: string
+  reason: keyof typeof DROP_REASONS
+}
+
+export const sameContext = (a: { file: string; context: string }, b: { file: string; context: string }) =>
+  a.file === b.file && a.context === b.context
+
+/** addDropped lists each context once, with its latest reason. */
+export const addDropped = (list: DroppedSecret[], more: DroppedSecret[]) => [
+  ...list.filter((d) => !more.some((m) => sameContext(d, m))),
+  ...more,
+]

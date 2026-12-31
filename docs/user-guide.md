@@ -380,7 +380,7 @@ Spar reads history and GPU figures from the cluster's Prometheus or Mimir. It ne
 
 A **Tenant** is sent as `X-Scope-OrgID` (Mimir, Cortex). Basic and bearer authentication work only with a direct URL.
 
-The password or token is kept in the macOS Keychain (service `dev.spar.metrics`), not in `config.yaml`. Settings only shows *Saved* or *Not set*. It belongs to the URL's scheme and host: if you change either, enter it again. **Save** stores it; **Test** uses what you typed without storing it. A refusal by Prometheus is shown as such and does not disconnect the cluster.
+The password or token is kept in the macOS Keychain (service `dev.spar.metrics`), not in `config.yaml`. Settings only shows *Saved* or *Not set*. It belongs to the URL's scheme and host: if you change either, enter it again. **Save** stores it; if the kubeconfig contexts or the URL changed after you typed it, Save keeps Settings open and asks for it again. **Test** uses what you typed without storing it. A refusal by Prometheus is shown as such and does not disconnect the cluster.
 
 A detected source is kept until you reconnect, or change the source or its secret. If none was found, Spar looks again after 5 minutes.
 

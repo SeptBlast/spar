@@ -333,11 +333,24 @@ func (c *Core) TestMetricsSource(ctx context.Context, clusterID string, src conf
 	return probeMetrics(ctx, client, st)
 }
 
+// MetricsSecretTarget is the cluster a secret was typed for, as the user saw
+// it: the kubeconfig file, the context name in it and the origin of its direct
+// URL. A cluster ID alone may name another context by the time it arrives.
+type MetricsSecretTarget struct {
+	File    string `json:"file"`
+	Context string `json:"context"`
+	Origin  string `json:"origin"`
+}
+
+func errClusterChanged() error {
+	return apierr.New(apierr.Conflict, "The cluster changed: enter the password or token again")
+}
+
 // SetMetricsSecret saves in the Keychain the password or token of the
-// cluster's direct URL, or deletes it when secret is empty. It changes only
-// local state, so read-only clusters allow it. The audit log never has the
-// value.
-func (c *Core) SetMetricsSecret(_ context.Context, clusterID, secret string) (err error) {
+// cluster's direct URL, or deletes it when secret is empty, if the cluster is
+// still the one expect describes (else Conflict). It changes only local state,
+// so read-only clusters allow it. The audit log never has the value.
+func (c *Core) SetMetricsSecret(_ context.Context, clusterID, secret string, expect MetricsSecretTarget) (err error) {
 	// saveMu: the URL the secret is bound to must not change under it.
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
@@ -349,20 +362,32 @@ func (c *Core) SetMetricsSecret(_ context.Context, clusterID, secret string) (er
 	defer func() {
 		c.recordEntry(audit.Entry{Cluster: clusterID, Verb: "set-metrics-secret", Detail: detail}, err)
 	}()
-	if !c.clusters.Has(clusterID) {
+	all := c.clusters.List()
+	at := slices.IndexFunc(all, func(i cluster.Info) bool { return i.ID == clusterID })
+	if at < 0 {
 		return apierr.New(apierr.NotFound, "cluster %q not found", clusterID)
 	}
 	if invalid != nil {
 		return invalid
 	}
+	// One snapshot, taken under the manager lock. The stored secret carries its
+	// origin, so a move of the ID after this cannot send it anywhere else.
+	src := all[at].Tags.MetricsSource()
+	if all[at].File != expect.File || all[at].Name != expect.Context {
+		return errClusterChanged()
+	}
 	if value != "" {
-		src := c.tags(clusterID).MetricsSource()
 		if src.Mode != metrics.ModeURL || src.Auth != metrics.AuthBasic && src.Auth != metrics.AuthBearer {
 			return apierr.New(apierr.Invalid, secretNeedsSourceReason)
 		}
 		if err := metrics.Validate(src); err != nil {
 			return err
 		}
+	}
+	if src.Mode != metrics.ModeURL || metrics.Origin(src.URL) != metrics.Origin(expect.Origin) {
+		return errClusterChanged()
+	}
+	if value != "" {
 		value = metrics.Origin(src.URL) + "\n" + value
 	}
 	if err := c.secrets.Set(clusterID, value); err != nil {
