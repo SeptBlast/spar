@@ -30,6 +30,7 @@ const SUMMARY: CostSummary = {
     line({ namespace: 'ml', owner: 'Deployment/train', pods: 2, gpuHour: 5, total: 5.06, month: 3693.8, defaultGpu: true }),
   ],
   unpriced: ['Tesla-T4'],
+  source: 'default',
 }
 
 const show = (handlers: MemoryHandlers) => renderWithSpar(<CostView paneId="pane-1" />, handlers)
@@ -40,7 +41,7 @@ const rows = (name: string) =>
     .slice(1)
     .map((r) => r.textContent)
 
-beforeEach(() => useSettingsDialog.setState({ open: false, tab: undefined }))
+beforeEach(() => useSettingsDialog.setState({ open: false, tab: undefined, cluster: undefined }))
 
 describe('CostView', () => {
   it('lists namespaces and workloads by total in the configured currency', async () => {
@@ -85,6 +86,16 @@ describe('CostView', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Set prices in Settings' }))
     expect(useSettingsDialog.getState()).toMatchObject({ open: true, tab: 'prices' })
     expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it.each([
+    ['default', 'Default prices'],
+    ['cluster', 'Prices for this cluster'],
+  ] as const)('says the prices are %s and links to them', async (source, text) => {
+    await show({ CostSummary: async () => ({ ...SUMMARY, source }) })
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit prices' }))
+    expect(useSettingsDialog.getState()).toMatchObject({ open: true, tab: 'prices', cluster: 'c1' })
   })
 
   it('asks for the pane namespaces, the typed ones, and again on Refresh', async () => {

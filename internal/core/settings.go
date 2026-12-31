@@ -167,6 +167,11 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	if err := s.Costs.Validate(); err != nil {
 		return err
 	}
+	for _, id := range slices.Sorted(maps.Keys(s.Clusters)) {
+		if err := validClusterCosts(id, s.Clusters[id].Costs); err != nil {
+			return err
+		}
+	}
 
 	prev := c.clusters.Config()
 	// Save would refuse too; do not ask the user to confirm first.

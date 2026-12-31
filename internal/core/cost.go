@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
+	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/cache"
 	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/config"
@@ -24,6 +25,9 @@ import (
 
 const (
 	defaultCurrency = "USD"
+	// The CostSummary sources: the cluster's own prices, or config's.
+	sourceCluster = "cluster"
+	sourceDefault = "default"
 	// defaultGPUKey is the gpuHour entry for GPUs no other entry names.
 	defaultGPUKey = "default"
 	hoursPerMonth = 730
@@ -51,8 +55,11 @@ type CostLine struct {
 
 // CostSummary is the request cost per namespace and per top-level owner, the
 // most expensive first. Priced is false when no price is set. Unpriced names
-// the GPU products that have neither a price nor a default.
+// the GPU products that have neither a price nor a default. Notices say what is
+// left out or could not be read. Source says which prices were used: the
+// "cluster"'s own or the "default" ones.
 type CostSummary struct {
+	Source     string     `json:"source"`
 	Currency   string     `json:"currency"`
 	Priced     bool       `json:"priced"`
 	Namespaces []CostLine `json:"namespaces"`
@@ -61,7 +68,7 @@ type CostSummary struct {
 	Notices    []string   `json:"notices,omitempty"`
 }
 
-// costsOf is cfg's prices with the default currency filled in.
+// costsOf is cfg's default prices with the currency filled in.
 func costsOf(cfg *config.Config) config.Costs {
 	var out config.Costs
 	if cfg.Costs != nil {
@@ -69,6 +76,30 @@ func costsOf(cfg *config.Config) config.Costs {
 	}
 	out.Currency = cmp.Or(out.Currency, defaultCurrency)
 	return out
+}
+
+// validClusterCosts is costs' validation error, naming the cluster.
+func validClusterCosts(id string, costs *config.Costs) error {
+	if costs == nil {
+		return nil
+	}
+	if err := costs.Validate(); err != nil {
+		return apierr.New(apierr.Invalid, "cluster %q: %s", id, apierr.As(err).Message)
+	}
+	return nil
+}
+
+// pricesFor is the prices of a cluster and where they come from: its own
+// block, which replaces the default one entirely, else the default one.
+// config.yaml may have been edited by hand, so they are checked here.
+func (c *Core) pricesFor(id string) (config.Costs, string, error) {
+	if own := c.tags(id).Costs; own != nil {
+		prices := *own
+		prices.Currency = cmp.Or(prices.Currency, defaultCurrency)
+		return prices, sourceCluster, validClusterCosts(id, own)
+	}
+	prices := costsOf(c.clusters.Config())
+	return prices, sourceDefault, prices.Validate()
 }
 
 // storedCosts is how config.yaml keeps s: nothing for the defaults.
@@ -235,12 +266,11 @@ func (c *Core) CostSummary(ctx context.Context, clusterID string, namespaces []s
 	if err != nil {
 		return CostSummary{}, err
 	}
-	prices := costsOf(c.clusters.Config())
-	// config.yaml may have been edited by hand.
-	if err := prices.Validate(); err != nil {
+	prices, source, err := c.pricesFor(clusterID)
+	if err != nil {
 		return CostSummary{}, err
 	}
-	out := CostSummary{Currency: prices.Currency, Namespaces: []CostLine{}, Workloads: []CostLine{}, Unpriced: []string{}}
+	out := CostSummary{Source: source, Currency: prices.Currency, Namespaces: []CostLine{}, Workloads: []CostLine{}, Unpriced: []string{}}
 	out.Priced = prices.CPUCoreHour > 0 || prices.MemoryGiBHour > 0 || len(prices.GPUHour) > 0
 	if !out.Priced {
 		return out, nil

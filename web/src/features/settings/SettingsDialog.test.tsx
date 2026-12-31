@@ -280,3 +280,69 @@ describe('SettingsDialog prices', () => {
     expect(saved[0].costs).toBeUndefined()
   })
 })
+
+describe('SettingsDialog cluster prices', () => {
+  const COSTS = { currency: 'EUR', cpuCoreHour: 0.04, gpuHour: { H100: 2.5 } }
+  const open = async (clusters: Settings['clusters'], saved: Settings[], initialCluster?: string) => {
+    await renderWithSpar(<SettingsDialog open initialTab="prices" initialCluster={initialCluster} onOpenChange={() => {}} />, {
+      ListClusters: async () => [clusterInfo('c1', { name: 'prod-eks' }), clusterInfo('c2', { name: 'lab' })],
+      GetSettings: async () => ({ ...SETTINGS, costs: COSTS, clusters }),
+      SaveSettings: async (s) => {
+        saved.push(s)
+      },
+    })
+    return screen.findByRole('dialog', { name: 'Settings' })
+  }
+  const select = (dialog: HTMLElement, name: string) =>
+    userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Prices for' }), name)
+  const save = async (dialog: HTMLElement, saved: Settings[]) => {
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    return saved[0]
+  }
+
+  it('starts a cluster from a copy of the default prices', async () => {
+    const saved: Settings[] = []
+    const dialog = await open({}, saved)
+    await within(dialog).findByRole('combobox', { name: 'Prices for' })
+    await select(dialog, 'lab')
+    const useDefault = within(dialog).getByRole('checkbox', { name: 'Use default prices' })
+    expect(useDefault).toBeChecked()
+    expect(within(dialog).queryByRole('textbox', { name: 'CPU core per hour' })).toBeNull()
+    await userEvent.click(useDefault)
+    const cpu = within(dialog).getByRole('textbox', { name: 'CPU core per hour' })
+    expect(cpu).toHaveValue('0.04')
+    expect(within(dialog).getByRole('textbox', { name: 'GPU 1 name' })).toHaveValue('H100')
+    await userEvent.clear(cpu)
+    await userEvent.type(cpu, '0.1')
+    // Switching away keeps the unsaved prices; the default ones are untouched.
+    await select(dialog, 'Default')
+    expect(within(dialog).getByRole('textbox', { name: 'CPU core per hour' })).toHaveValue('0.04')
+    const sent = await save(dialog, saved)
+    expect(sent.costs).toEqual(COSTS)
+    expect(sent.clusters).toEqual({ c2: { production: false, readOnly: false, costs: { ...COSTS, cpuCoreHour: 0.1 } } })
+  })
+
+  it('opens on the given cluster and returns it to the default prices', async () => {
+    const saved: Settings[] = []
+    const dialog = await open({ c1: { production: true, readOnly: false, costs: { cpuCoreHour: 1 } } }, saved, 'c1')
+    expect(await within(dialog).findByRole('textbox', { name: 'CPU core per hour' })).toHaveValue('1')
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Use default prices' }))
+    expect((await save(dialog, saved)).clusters).toEqual({ c1: { production: true, readOnly: false } })
+  })
+
+  it('keeps an empty override and names the cluster of a bad price', async () => {
+    const saved: Settings[] = []
+    const dialog = await open({ c1: { production: false, readOnly: false, costs: { cpuCoreHour: 1 } } }, saved, 'c1')
+    const cpu = await within(dialog).findByRole('textbox', { name: 'CPU core per hour' })
+    await userEvent.clear(cpu)
+    await userEvent.type(cpu, '-1')
+    await select(dialog, 'Default')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('prod-eks: CPU core per hour must be a number, zero or more')
+    expect(saved).toEqual([])
+    await select(dialog, 'prod-eks')
+    await userEvent.clear(within(dialog).getByRole('textbox', { name: 'CPU core per hour' }))
+    expect((await save(dialog, saved)).clusters.c1.costs).toEqual({})
+  })
+})

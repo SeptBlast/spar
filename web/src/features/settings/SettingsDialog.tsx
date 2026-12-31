@@ -33,7 +33,7 @@ import {
   type DroppedSecret,
   type TypedSecret,
 } from './metricsSource'
-import { PriceSettings } from './PriceSettings'
+import { ClusterPriceSettings } from './PriceSettings'
 import { costsOfDraft, draftOf, type PriceDraft } from './priceDraft'
 
 const NO_TAGS: ClusterTags = { production: false, readOnly: false }
@@ -107,12 +107,15 @@ export function SettingsDialog({
   onOpenChange,
   initialFile,
   initialTab,
+  initialCluster,
 }: {
   open: boolean
   onOpenChange(open: boolean): void
   /** Open on the Kubeconfig files tab with this file in the editor. */
   initialFile?: string
   initialTab?: 'prices'
+  /** The cluster the Prices tab opens on. */
+  initialCluster?: string
 }) {
   const t = useTransport()
   const clusters = useClusterStore()
@@ -124,6 +127,9 @@ export function SettingsDialog({
   const [settings, setSettings] = useState<Settings | null>(null)
   const [sourcesText, setSourcesText] = useState('')
   const [prices, setPrices] = useState<PriceDraft>(() => draftOf(undefined))
+  const [priced, setPriced] = useState(initialCluster ?? '')
+  // Edited cluster prices only; null returns a cluster to the default ones.
+  const [priceEdits, setPriceEdits] = useState<Record<string, PriceDraft | null>>({})
   const [files, setFiles] = useState<string[]>([])
   const [file, setFile] = useState<string | null>(initialFile ?? null)
   // Unsaved kubeconfig edits: switching file or closing asks first.
@@ -209,10 +215,19 @@ export function SettingsDialog({
   const save = async () => {
     if (!settings) return
     let costs
+    const tagged = { ...settings.clusters }
+    let editing = ''
     try {
       costs = costsOfDraft(prices)
+      for (const [id, draft] of Object.entries(priceEdits)) {
+        if (!draft && !tagged[id]?.costs) continue
+        editing = `${nameOf(id)}: `
+        // An empty block still replaces the default prices.
+        const own = draft ? (costsOfDraft(draft) ?? {}) : undefined
+        tagged[id] = { ...NO_TAGS, ...tagged[id], costs: own }
+      }
     } catch (e) {
-      setError((e as Error).message)
+      setError(editing + (e as Error).message)
       return
     }
     const next: Settings = {
@@ -223,7 +238,7 @@ export function SettingsDialog({
         .map((x) => x.trim())
         .filter(Boolean),
       clusters: Object.fromEntries(
-        Object.entries(settings.clusters).map(([id, tags]) => [id, { ...tags, metrics: cleanSource(tags.metrics) }]),
+        Object.entries(tagged).map(([id, tags]) => [id, { ...tags, metrics: cleanSource(tags.metrics) }]),
       ),
     }
     setSaving(true)
@@ -277,6 +292,15 @@ export function SettingsDialog({
   }
 
   const nameOf = (id: string) => infos.find((c) => c.id === id)?.name ?? id
+  // Loaded clusters, and any other entry with prices, so they can be fixed.
+  const pricedClusters = [
+    ...new Set([
+      ...infos.map((c) => c.id),
+      ...Object.entries(settings?.clusters ?? {}).flatMap(([id, tags]) => (tags.costs ? [id] : [])),
+    ]),
+  ].map((id) => ({ id, name: nameOf(id) }))
+  const storedCosts = settings?.clusters[priced]?.costs
+  const ownPrices = priceEdits[priced] !== undefined ? priceEdits[priced] : storedCosts ? draftOf(storedCosts) : null
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -579,7 +603,15 @@ export function SettingsDialog({
 
             <TabsContent value="prices">
               <Section>
-                <PriceSettings draft={prices} onChange={setPrices} />
+                <ClusterPriceSettings
+                  clusters={pricedClusters}
+                  selected={priced}
+                  onSelect={setPriced}
+                  defaults={prices}
+                  onDefaults={setPrices}
+                  own={ownPrices}
+                  onOwn={(draft) => setPriceEdits((e) => ({ ...e, [priced]: draft }))}
+                />
               </Section>
             </TabsContent>
 

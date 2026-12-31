@@ -366,6 +366,12 @@ func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterT
 	if err := validMetricsChange(prev, tags); err != nil {
 		return err
 	}
+	// Unchanged prices, even hand-edited bad ones, must not block a guard.
+	if !tags.Costs.Equal(prev.Costs) {
+		if err := validClusterCosts(id, tags.Costs); err != nil {
+			return err
+		}
+	}
 	if clearsGuard(prev, tags) {
 		if err := c.confirm("Remove cluster protection?",
 			fmt.Sprintf("Cluster %q: %s", id, tagChange(prev, tags))); err != nil {
@@ -424,6 +430,15 @@ func tagChange(prev, next config.ClusterTags) string {
 	}
 	if m := next.MetricsSource(); m != prev.MetricsSource() {
 		s += fmt.Sprintf(", metrics source changed (mode %q%s)", clip(cmp.Or(m.Mode, metrics.ModeAuto), maxLoggedSetting), loggedURL(m))
+	}
+	if !prev.Costs.Equal(next.Costs) {
+		source := func(c *config.Costs) string {
+			if c == nil {
+				return "default"
+			}
+			return "own"
+		}
+		s += fmt.Sprintf(", prices %s->%s", source(prev.Costs), source(next.Costs))
 	}
 	return s
 }

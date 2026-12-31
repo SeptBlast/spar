@@ -57,10 +57,9 @@ func (c *Config) decode(b []byte) error {
 	}
 	c.Version = Version
 	c.checkKeys(raw)
-	if c.Costs != nil {
-		if err := c.Costs.Validate(); err != nil {
-			c.warnings = append(c.warnings, fmt.Sprintf("costs: %s; the Cost view is unavailable until it is fixed", apierr.As(err).Message))
-		}
+	c.checkCosts("costs", c.Costs)
+	for _, id := range slices.Sorted(maps.Keys(c.Clusters)) {
+		c.checkCosts("clusters."+id+".costs", c.Clusters[id].Costs)
 	}
 	return nil
 }
@@ -107,6 +106,16 @@ func versionOf(raw rawMap) (int, error) {
 		return int(n), nil
 	}
 	return 0, nil
+}
+
+// checkCosts warns about prices the Cost view will refuse.
+func (c *Config) checkCosts(path string, costs *Costs) {
+	if costs == nil {
+		return
+	}
+	if err := costs.Validate(); err != nil {
+		c.warnings = append(c.warnings, fmt.Sprintf("%s: %s; the Cost view is unavailable until it is fixed", path, apierr.As(err).Message))
+	}
 }
 
 // checkKeys warns about keys Spar does not know, and keeps the top-level ones

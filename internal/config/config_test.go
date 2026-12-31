@@ -237,3 +237,39 @@ costs:
 	clone.Costs.GPUHour["H100"] = 9
 	assert.InDelta(t, 2.5, c.Costs.GPUHour["H100"], 1e-9, "Clone shares no map")
 }
+
+func TestClusterCostsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	c := &Config{Version: Version}
+	costs := &Costs{Currency: "EUR", CPUCoreHour: 0.1, GPUHour: map[string]float64{"H100": 3}}
+	c.SetTags("dev", ClusterTags{Costs: costs})
+	c.SetTags("empty", ClusterTags{Costs: &Costs{}})
+	require.NoError(t, c.Save(dir))
+	got, err := Load(dir)
+	require.NoError(t, err)
+	assert.Empty(t, got.Warnings())
+	assert.Equal(t, costs, got.Clusters["dev"].Costs)
+	assert.Equal(t, &Costs{}, got.Clusters["empty"].Costs, "an empty block still overrides")
+}
+
+func TestClusterTagsCostsAreCopiedAndCompared(t *testing.T) {
+	tags := ClusterTags{ReadOnly: true, File: "/f", Costs: &Costs{GPUHour: map[string]float64{"H100": 1}}}
+	c := &Config{Clusters: map[string]ClusterTags{"dev": tags}}
+	for name, copied := range map[string]ClusterTags{"Clone": c.Clone().Clusters["dev"], "Unbound": tags.Unbound()} {
+		assert.True(t, copied.Unbound().Equal(tags.Unbound()), name)
+		copied.Costs.GPUHour["H100"] = 9
+		assert.InDelta(t, 1, tags.Costs.GPUHour["H100"], 1e-9, name)
+		assert.False(t, copied.Unbound().Equal(tags.Unbound()), name)
+	}
+	assert.False(t, ClusterTags{Costs: &Costs{}}.Equal(ClusterTags{}))
+	assert.False(t, ClusterTags{ReadOnly: true}.Equal(ClusterTags{}))
+}
+
+func TestLoadWarnsAboutBadClusterCosts(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("version: 1\nclusters:\n  dev:\n    costs:\n      cpuCoreHour: -1\n"), 0o600))
+	c, err := Load(dir)
+	require.NoError(t, err)
+	require.Len(t, c.Warnings(), 1)
+	assert.Contains(t, c.Warnings()[0], "clusters.dev.costs")
+}

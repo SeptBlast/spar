@@ -41,6 +41,8 @@ export type ClusterState =
 
 /** config.ClusterTags */
 export interface ClusterTags {
+  /** This cluster's own prices, used instead of Settings.costs entirely. */
+  costs?: Costs
   production: boolean
   readOnly: boolean
   /** Privileged node shells are allowed; absent means no. */
@@ -518,6 +520,8 @@ export interface CostLine {
 
 /** core.CostSummary */
 export interface CostSummary {
+  /** Whose prices were used. */
+  source: 'cluster' | 'default'
   currency: string
   /** False when no price is set. */
   priced: boolean

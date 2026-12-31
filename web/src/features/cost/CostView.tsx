@@ -19,6 +19,9 @@ function money(digits: number) {
 const hourly = money(4)
 const monthly = money(2)
 
+const editPrices = (cluster: string | null | undefined) =>
+  useSettingsDialog.getState().show({ tab: 'prices', cluster: cluster ?? undefined })
+
 /**
  * The Cost view (spec §6.4): what the pods of the pane's cluster request,
  * priced per namespace and per top-level workload. It reads when opened, on
@@ -68,10 +71,18 @@ function Costs({ cluster, initial }: { cluster: string | null | undefined; initi
           {cost.error}
         </p>
       )}
+      {data && (
+        <p className="flex items-center gap-2 px-3 pt-1.5">
+          <span>{data.source === 'cluster' ? 'Prices for this cluster' : 'Default prices'}</span>
+          <Button variant="link" size="xs" className="h-auto p-0" onClick={() => editPrices(cluster)}>
+            Edit prices
+          </Button>
+        </p>
+      )}
       {data && !data.priced && (
         <div className="grid justify-items-center gap-2 p-6 text-center text-sm text-muted-foreground">
           <p>No prices are set, so there is nothing to cost.</p>
-          <Button variant="outline" size="sm" onClick={() => useSettingsDialog.getState().show({ tab: 'prices' })}>
+          <Button variant="outline" size="sm" onClick={() => editPrices(data.source === 'cluster' ? cluster : undefined)}>
             Set prices in Settings
           </Button>
         </div>

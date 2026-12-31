@@ -213,6 +213,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
           onOpenChange={(open) => !open && settings.close()}
           initialFile={settings.file}
           initialTab={settings.tab}
+          initialCluster={settings.cluster}
         />
       )}
       <WorkloadActionHost />

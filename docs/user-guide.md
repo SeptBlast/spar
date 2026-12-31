@@ -189,6 +189,8 @@ The figures refresh at the metrics poll interval while shown. The **GPU inventor
 
 **Cost** in the navigation tree (also in **⌘K**) prices what pods **request**, not what they use. Set the prices first in **Settings > Prices**: a currency (default USD), a price per CPU core hour and per GiB of memory per hour, and GPU prices per hour, each between 0 and 1,000,000. With no prices, the view says so and links to Settings.
 
+**Prices per cluster.** **Settings > Prices** has a **Prices for** selector: **Default**, or a cluster. A cluster uses the default prices until you untick **Use default prices**, which starts it with a copy of them. Its own prices then replace the default ones **entirely**: a price or GPU key that is only in the default is not used for that cluster. Ticking the box again returns it to the default. The Cost view says which prices it used, **Prices for this cluster** or **Default prices**, and **Edit prices** opens that cluster in Settings.
+
 A GPU price is keyed by product (`H100`), family (`Hopper`) or `default`, and looked up in that order. A product key matches whole words of the node's product label: `H100` covers `NVIDIA-H100-80GB-HBM3`, but `L40` does not cover `NVIDIA-L40S` and `A10` does not cover `A10G`. When several keys match, the one with the most words wins, then the longest. A vendor name alone (`NVIDIA`, `AMD`) is not a product key. Keys that differ only by case are refused.
 
 Two tables list the cost per namespace and per workload, most expensive first, per hour and per month (730 hours). A ReplicaSet counts for its controller (usually a Deployment) and a Job for its controller (usually a CronJob); a pod without a controller, and a static pod, shows as `Pod/name`. Pods that have succeeded or failed cost nothing; pending pods count.
@@ -382,7 +384,7 @@ Open with **⌘,**. Theme, text size and cluster list options apply at once and 
 | Clusters | Production, Read-only, Node shell and colour for each cluster |
 | Metrics | The [Prometheus or Mimir source](#metrics-sources) of each cluster |
 | Hotbar | Order and unpin |
-| Prices | Currency and the CPU, memory and GPU prices of the [Cost](#cost) view |
+| Prices | Currency and the CPU, memory and GPU prices of the [Cost](#cost) view, by default and per cluster |
 | Kubeconfig files | Edit a kubeconfig; rename, delete or set the namespace of a context |
 
 ### Metrics sources
@@ -492,6 +494,10 @@ clusters:
     production: true
     readOnly: false
     color: "#0f766e"
+    costs:
+      cpuCoreHour: 0.05
+      gpuHour:
+        H100: 3
     file: /Users/me/.kube/config
     context: prod-eu
 hotbar:
@@ -518,6 +524,7 @@ costs:
 | `clusters.<id>.readOnly` | bool | Read-only guard |
 | `clusters.<id>.nodeShell` | bool | Allow privileged node shells |
 | `clusters.<id>.color` | string | CSS colour |
+| `clusters.<id>.costs` | map | This cluster's own prices, with the keys of `costs`, used instead of `costs` entirely |
 | `clusters.<id>.file` | path | Kubeconfig file the entry is bound to. Spar maintains it |
 | `clusters.<id>.context` | string | Context name the entry is bound to. Spar maintains it |
 | `hotbar` | list of IDs | Pinned clusters in order |

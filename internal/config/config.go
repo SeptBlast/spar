@@ -28,6 +28,9 @@ type ClusterTags struct {
 	NodeShell bool `json:"nodeShell,omitempty"`
 	// Color overrides the cluster's derived avatar colour (any CSS colour).
 	Color string `json:"color,omitempty"`
+	// Costs, when set, prices this cluster instead of Config.Costs, entirely.
+	// Compare tags with Equal: == compares the Metrics and Costs pointers.
+	Costs *Costs `json:"costs,omitempty"`
 	// File and Context bind a stored entry to one kubeconfig context: the
 	// absolute kubeconfig path and the context name in it. The cluster ID
 	// keying Config.Clusters depends on load order, so tags apply only where
@@ -37,7 +40,6 @@ type ClusterTags struct {
 	File    string `json:"file,omitempty"`
 	Context string `json:"context,omitempty"`
 	// Metrics configures the cluster's Prometheus source; nil means detect it.
-	// Its value is never changed in place, so copies may share it.
 	Metrics *MetricsSource `json:"metrics,omitempty"`
 }
 
@@ -67,17 +69,47 @@ func (t ClusterTags) MetricsSource() MetricsSource {
 	return *t.Metrics
 }
 
-// Equal reports whether t and u hold the same settings.
-func (t ClusterTags) Equal(u ClusterTags) bool {
-	sameMetrics := (t.Metrics == nil) == (u.Metrics == nil) && t.MetricsSource() == u.MetricsSource()
-	t.Metrics, u.Metrics = nil, nil
-	return sameMetrics && t == u
-}
-
-// Unbound returns t without its binding: the tags alone.
+// Unbound returns t without its binding: the tags alone, sharing nothing
+// with t.
 func (t ClusterTags) Unbound() ClusterTags {
 	t.File, t.Context = "", ""
+	t.Metrics, t.Costs = t.Metrics.clone(), t.Costs.Clone()
 	return t
+}
+
+// Equal reports whether t and o hold the same settings; the metrics source and
+// the prices are compared by value.
+func (t ClusterTags) Equal(o ClusterTags) bool {
+	same := t.Costs.Equal(o.Costs) && (t.Metrics == nil) == (o.Metrics == nil) && t.MetricsSource() == o.MetricsSource()
+	t.Costs, o.Costs, t.Metrics, o.Metrics = nil, nil, nil, nil
+	return same && t == o
+}
+
+func (m *MetricsSource) clone() *MetricsSource {
+	if m == nil {
+		return nil
+	}
+	out := *m
+	return &out
+}
+
+// Clone returns a copy that shares nothing with c; nil stays nil.
+func (c *Costs) Clone() *Costs {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.GPUHour = maps.Clone(c.GPUHour)
+	return &out
+}
+
+// Equal reports whether c and o hold the same prices; nil only equals nil.
+func (c *Costs) Equal(o *Costs) bool {
+	if c == nil || o == nil {
+		return c == o
+	}
+	return c.Currency == o.Currency && c.CPUCoreHour == o.CPUCoreHour && c.MemoryGiBHour == o.MemoryGiBHour &&
+		maps.Equal(c.GPUHour, o.GPUHour)
 }
 
 // Costs are the request prices per hour of the Cost view.
@@ -165,18 +197,12 @@ func (c *Config) Clone() *Config {
 	out := *c
 	out.Kubeconfigs = append([]string(nil), c.Kubeconfigs...)
 	out.Hotbar = append([]string(nil), c.Hotbar...)
-	if c.Costs != nil {
-		costs := *c.Costs
-		costs.GPUHour = maps.Clone(costs.GPUHour)
-		out.Costs = &costs
-	}
+	out.Costs = c.Costs.Clone()
 	if c.Clusters != nil {
 		out.Clusters = make(map[string]ClusterTags, len(c.Clusters))
 		for k, v := range c.Clusters {
-			if v.Metrics != nil {
-				m := *v.Metrics
-				v.Metrics = &m
-			}
+			v.Costs = v.Costs.Clone()
+			v.Metrics = v.Metrics.clone()
 			out.Clusters[k] = v
 		}
 	}

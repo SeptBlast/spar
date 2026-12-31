@@ -4,8 +4,65 @@ import type { PriceDraft } from './priceDraft'
 
 const INPUT = 'rounded border bg-background px-2 py-1'
 
-/** Settings ▸ Prices: what the Cost view charges per hour of requests. */
-export function PriceSettings({ draft, onChange }: { draft: PriceDraft; onChange(draft: PriceDraft): void }) {
+/**
+ * Settings ▸ Prices: the default prices, or one cluster's. `own` is the chosen
+ * cluster's prices, null while it uses the default ones.
+ */
+export function ClusterPriceSettings({
+  clusters,
+  selected,
+  onSelect,
+  defaults,
+  onDefaults,
+  own,
+  onOwn,
+}: {
+  clusters: { id: string; name: string }[]
+  /** A cluster ID, or '' for the default prices. */
+  selected: string
+  onSelect(id: string): void
+  defaults: PriceDraft
+  onDefaults(draft: PriceDraft): void
+  own: PriceDraft | null
+  onOwn(draft: PriceDraft | null): void
+}) {
+  return (
+    <>
+      <p className="text-muted-foreground">
+        The Cost view prices what pods request, not what they use. A month is 730 hours.
+      </p>
+      <label className="flex items-center gap-2">
+        <span className="font-medium">Prices for</span>
+        <select className={INPUT} value={selected} onChange={(e) => onSelect(e.target.value)}>
+          <option value="">Default</option>
+          {clusters.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {selected === '' ? (
+        <PriceSettings draft={defaults} onChange={onDefaults} />
+      ) : (
+        <>
+          <label className="inline-flex items-center gap-2">
+            <input type="checkbox" checked={!own} onChange={(e) => onOwn(e.target.checked ? null : defaults)} />
+            Use default prices
+          </label>
+          {own ? (
+            <PriceSettings key={selected} draft={own} onChange={onOwn} />
+          ) : (
+            <p className="text-muted-foreground">This cluster is priced with the default prices.</p>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
+/** The prices form: what the Cost view charges per hour of requests. */
+function PriceSettings({ draft, onChange }: { draft: PriceDraft; onChange(draft: PriceDraft): void }) {
   const set = (p: Partial<PriceDraft>) => onChange({ ...draft, ...p })
   const setRow = (i: number, p: Partial<PriceDraft['gpu'][number]>) =>
     set({ gpu: draft.gpu.map((r, j) => (j === i ? { ...r, ...p } : r)) })
@@ -22,9 +79,6 @@ export function PriceSettings({ draft, onChange }: { draft: PriceDraft; onChange
   )
   return (
     <>
-      <p className="text-muted-foreground">
-        The Cost view prices what pods request, not what they use. A month is 730 hours.
-      </p>
       {field('Currency', 'currency')}
       {field('CPU core per hour', 'cpu')}
       {field('Memory GiB per hour', 'memory')}
