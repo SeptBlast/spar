@@ -18,6 +18,11 @@ function useDocumentVisible(): boolean {
 /**
  * haltsPolling: errors after which a call is not repeated on a timer. Asking
  * again could run a credential plugin without a user action.
+ *
+ * The Nodes table's GPU Util column (useTableGpus) does retry `unreachable`:
+ * there it is Prometheus that did not answer, on a cluster that is still
+ * connected (one that is not leaves the polled set), and halting would lose the
+ * column for good after one slow query. `auth_expired` halts it too.
  */
 export function haltsPolling(e: SparError): boolean {
   return e.code === 'auth_expired' || e.code === 'unreachable'

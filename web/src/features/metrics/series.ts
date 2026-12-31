@@ -30,10 +30,14 @@ export function formatValue(unit: string, v: number): string {
   if (unit === 'bytes') return formatBytes(v)
   if (unit === 'bytes/s') return `${formatBytes(v)}/s`
   if (unit === 'cores') return v > 0 && v < 0.01 ? `${Number((v * 1000).toPrecision(2))}m` : formatCores(v)
+  if (unit === 'percent') return `${Math.round(v)}%`
+  if (unit === 'celsius') return `${Math.round(v)} °C`
+  if (unit === 'watts') return `${Math.round(v)} W`
   return String(v)
 }
 
 /** The legend name of a series; `fallback` names a series without labels. */
 export function seriesName(labels: Record<string, string> | null, fallback: string): string {
-  return labels?.container || labels?.direction || labels?.gpu || fallback
+  const gpu = labels?.gpu && labels.GPU_I_ID ? `${labels.gpu}/${labels.GPU_I_ID}` : labels?.gpu
+  return labels?.container || labels?.direction || gpu || fallback
 }

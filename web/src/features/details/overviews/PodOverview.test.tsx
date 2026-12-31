@@ -363,3 +363,34 @@ describe('PodOverview', () => {
 vi.mock('@/lib/monaco', () => import('@/test/monacoMock'))
 
 vi.mock('uplot', () => import('@/test/uplotMock'))
+
+describe('PodOverview GPU panel', () => {
+  const gpuPod = (phase: string) => {
+    const pod = istioPod() as { spec: { containers: { resources?: unknown }[] }; status: { phase: string } }
+    pod.spec.containers[0].resources = { limits: { 'nvidia.com/gpu': '1' } }
+    pod.status.phase = phase
+    return pod as unknown as Record<string, unknown>
+  }
+  const handlers: MemoryHandlers = { GPUMetrics: async () => ({ gpus: [], podMapping: false, dcgm: true }) }
+  const unmapped = 'GPU-to-pod mapping is not enabled in the DCGM exporter'
+
+  it('reads GPU metrics only for a pod that asks for a GPU', async () => {
+    const pod = istioPod() as { spec: { containers: { resources?: unknown }[]; initContainers?: unknown[] } }
+    for (const c of pod.spec.containers) delete c.resources
+    pod.spec.initContainers = []
+    const { t } = await renderPod(handlers, pod as unknown as Record<string, unknown>)
+    await screen.findByRole('region', { name: 'Metrics' })
+    expect(t.calls.filter((c) => c[0] === 'GPUMetrics')).toEqual([])
+  })
+
+  it('blames the mapping for a running pod', async () => {
+    await renderPod(handlers, gpuPod('Running'))
+    expect(await screen.findByText(unmapped)).toBeInTheDocument()
+  })
+
+  it('does not for a pending one, which holds no GPU yet', async () => {
+    await renderPod(handlers, gpuPod('Pending'))
+    expect(await screen.findByText('The DCGM exporter reports no GPU for this pod.')).toBeInTheDocument()
+    expect(screen.queryByText(unmapped)).toBeNull()
+  })
+})

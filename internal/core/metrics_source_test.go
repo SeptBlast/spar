@@ -29,6 +29,7 @@ import (
 	"github.com/SeptBlast/spar/internal/audit"
 	"github.com/SeptBlast/spar/internal/cluster"
 	"github.com/SeptBlast/spar/internal/config"
+	"github.com/SeptBlast/spar/internal/metrics"
 )
 
 type fakeSecrets struct {
@@ -128,6 +129,12 @@ func setSource(t *testing.T, f *fixture, id string, src config.MetricsSource) {
 	require.NoError(t, f.core.SetClusterTags(context.Background(), id, tags))
 }
 
+// metricsClient is resolvedMetrics without the source.
+func (c *Core) metricsClient(ctx context.Context, clusterID string) (metrics.Client, MetricsSourceStatus, error) {
+	client, st, _, err := c.resolvedMetrics(ctx, clusterID)
+	return client, st, err
+}
+
 func serviceLists(f *fixture) int {
 	n := 0
 	for _, a := range f.clusters["dev"].kube.Actions() {
@@ -157,11 +164,11 @@ func TestMetricsSource_DetectsOncePerConnection(t *testing.T) {
 	for range 2 {
 		st, err := f.core.MetricsSource(ctx, "dev")
 		require.NoError(t, err)
-		assert.Equal(t, MetricsSourceStatus{Mode: "service", Origin: "detected", Endpoint: "monitoring/prometheus-operated:web"}, st)
+		assert.Equal(t, MetricsSourceStatus{Mode: "service", Origin: "detected", Endpoint: "monitoring/prometheus-operated:web", DCGM: true}, st)
 	}
 	assert.Equal(t, 1, serviceLists(f))
 	paths, _ := p.requests()
-	require.Len(t, paths, 2)
+	require.Len(t, paths, 3, "a probe each, and one DCGM detection for the connection")
 	assert.Equal(t, "/api/v1/namespaces/monitoring/services/prometheus-operated:web/proxy/api/v1/query", paths[0])
 }
 
@@ -248,7 +255,7 @@ func TestSetMetricsSecret_NeverInConfigOrAudit(t *testing.T) {
 	assert.True(t, st.SecretSet)
 	assert.Empty(t, st.Problem)
 	_, sent := p.requests()
-	assert.Equal(t, []string{"Bearer s3cret"}, sent)
+	assert.Equal(t, []string{"Bearer s3cret", "Bearer s3cret"}, sent, "the probe and the DCGM detection")
 
 	settings, err := f.core.GetSettings(ctx)
 	require.NoError(t, err)
@@ -500,7 +507,7 @@ func TestMetricsSource_DetectedWithTenant(t *testing.T) {
 	st, err := f.core.MetricsSource(context.Background(), "dev")
 	require.NoError(t, err)
 	assert.True(t, st.Tenant)
-	assert.Equal(t, []string{"t1"}, p.tenants())
+	assert.Equal(t, []string{"t1", "t1"}, p.tenants(), "the probe and the DCGM detection")
 }
 
 // "Nothing found" and "not allowed to look" are asked again after a while;
@@ -580,7 +587,7 @@ func TestTestMetricsSource_DoesNotStore(t *testing.T) {
 	assert.Empty(t, st.Problem)
 	assert.False(t, st.SecretSet)
 	_, sent := p.requests()
-	assert.Equal(t, []string{"Bearer typed"}, sent)
+	assert.Equal(t, []string{"Bearer typed", "Bearer typed"}, sent)
 	assert.Empty(t, secrets.values)
 	assert.Nil(t, f.core.tags("dev").Metrics)
 

@@ -1,0 +1,11 @@
+[
+ {
+  "gpu": "0",
+  "UUID": "GPU-0",
+  "modelName": "NVIDIA H100",
+  "namespace": "ml",
+  "pod": "train-0",
+  "container": "main",
+  "instance": "10.0.0.7:9400"
+ }
+]

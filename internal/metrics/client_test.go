@@ -335,3 +335,18 @@ func writePEM(t *testing.T, path string, der []byte) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
 }
+
+// GPU reads join every GPU of a cluster, so the chart's series cap is not theirs.
+func TestClient_InstantKeepsEverySeries(t *testing.T) {
+	var series []string
+	for i := range maxSeries * 3 {
+		series = append(series, fmt.Sprintf(`{"metric":{"i":"%d"},"value":[1,"1"]}`, i))
+	}
+	s := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[%s]}}`, strings.Join(series, ","))
+	})
+	got, err := urlClient(t, config.MetricsSource{URL: s.URL}, "").Instant(context.Background(), "up")
+	require.NoError(t, err)
+	assert.Len(t, got.Series, maxSeries*3)
+	assert.False(t, got.Truncated)
+}

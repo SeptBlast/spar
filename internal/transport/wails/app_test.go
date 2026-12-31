@@ -450,6 +450,10 @@ func (s *stubAPI) MetricsSource(_ context.Context, id string) (core.MetricsSourc
 	return core.MetricsSourceStatus{Endpoint: "status:" + id}, nil
 }
 
+func (s *stubAPI) GPUMetrics(_ context.Context, id, node string) (core.GPUMetricsResult, error) {
+	return core.GPUMetricsResult{GPUs: []core.GPUStat{{Node: id + "/" + node}}}, nil
+}
+
 func (s *stubAPI) TestMetricsSource(_ context.Context, id string, src config.MetricsSource, secret string) (core.MetricsSourceStatus, error) {
 	return core.MetricsSourceStatus{Endpoint: "test:" + id + ":" + src.URL + ":" + secret}, nil
 }
@@ -457,6 +461,14 @@ func (s *stubAPI) TestMetricsSource(_ context.Context, id string, src config.Met
 func (s *stubAPI) SetMetricsSecret(_ context.Context, id, secret string, expect core.MetricsSecretTarget) error {
 	s.gotID = id + ":" + secret + ":" + expect.File + ":" + expect.Context + ":" + expect.Origin
 	return nil
+}
+
+func TestAppPassesGPUMetricsArguments(t *testing.T) {
+	a := NewWithAPI(&stubAPI{})
+	a.Startup(context.Background())
+	got, err := a.GPUMetrics("c1", "n1")
+	require.NoError(t, err)
+	assert.Equal(t, "c1/n1", got.GPUs[0].Node)
 }
 
 func TestAppPassesMetricsSourceArguments(t *testing.T) {

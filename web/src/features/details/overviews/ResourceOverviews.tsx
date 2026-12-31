@@ -7,6 +7,8 @@ import { useActionRequest } from '@/features/actions/actionStore'
 import { READ_ONLY_TOOLTIP, useClusterGuards } from '@/features/actions/useClusterGuards'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { NodeCharts } from '@/features/metrics/MetricsCharts'
+import { NodeGpus } from '@/features/gpu/GpuPanel'
+import { hasNvidiaGpu } from '@/features/gpu/nvidia'
 import { useStorageSummary } from '@/features/storage/useStorageSummary'
 import { usedFraction, volumeLevel } from '@/features/storage/volumeUsage'
 import { formatAge, useNow } from '@/lib/age'
@@ -617,6 +619,11 @@ export function NodeOverview(props: OverviewProps) {
       <Section title="Usage over time">
         <NodeCharts cluster={props.objRef.cluster} name={props.objRef.name} />
       </Section>
+      {(hasNvidiaGpu(status.allocatable) || hasNvidiaGpu(status.capacity)) && (
+        <Section title="GPUs">
+          <NodeGpus cluster={props.objRef.cluster} name={props.objRef.name} />
+        </Section>
+      )}
       <Section title="Node Properties">
         <PropertiesTable>
           <Prop label="Addresses">{list(status.addresses).map((a) => `${str(a.type)} ${str(a.address)}`).join(' · ')}</Prop>

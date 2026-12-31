@@ -1,0 +1,1620 @@
+{
+ "util": [
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-10",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-1",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "10"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-11",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "11"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-12",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "12"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-13",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "13"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-14",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "14"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-15",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "15"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-16",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "16"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-17",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "17"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-20",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-2",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "20"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-21",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "21"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-22",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "22"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-23",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "23"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-24",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "24"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-25",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "25"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-26",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "26"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-27",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "27"
+   ]
+  }
+ ],
+ "fbUsed": [
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-10",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-1",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "1000"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-11",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1001"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-12",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1002"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-13",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1003"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-14",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1004"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-15",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1005"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-16",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1006"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-17",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1007"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-20",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-2",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "1000"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-21",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1001"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-22",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1002"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-23",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1003"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-24",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1004"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-25",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1005"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-26",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1006"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-27",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "1007"
+   ]
+  }
+ ],
+ "fbFree": [
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-10",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-1",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "2000"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-11",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2001"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-12",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2002"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-13",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2003"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-14",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2004"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-15",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2005"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-16",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2006"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-17",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2007"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-20",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-2",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "2000"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-21",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2001"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-22",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2002"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-23",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2003"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-24",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2004"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-25",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2005"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-26",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2006"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-27",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2007"
+   ]
+  }
+ ],
+ "temp": [
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-10",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-1",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "40"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-11",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "41"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-12",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "42"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-13",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "43"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-14",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "44"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-15",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "45"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-16",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "46"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-17",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "47"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-20",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-2",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "40"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-21",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "41"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-22",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "42"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-23",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "43"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-24",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "44"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-25",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "45"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-26",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "46"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-27",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "47"
+   ]
+  }
+ ],
+ "power": [
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-10",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-1",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "100"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-11",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "101"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-12",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "102"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-13",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "103"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-14",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "104"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-15",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "105"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-16",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "106"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-17",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "107"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-20",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-2",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "100"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-21",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "101"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-22",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "102"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-23",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "103"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-24",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "104"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-25",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "105"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-26",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "106"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-27",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "107"
+   ]
+  }
+ ],
+ "xid": [
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-10",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-1",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-11",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-12",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-13",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-14",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-15",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-16",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-17",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-20",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm",
+    "namespace": "ml",
+    "pod": "train-2",
+    "container": "main"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-21",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-22",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-23",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "79"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-24",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-25",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-26",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-27",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  }
+ ],
+ "xids24h": [
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-10",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-11",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-12",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-13",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-14",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-15",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-16",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-17",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-a",
+    "instance": "10.0.0.1:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "0",
+    "UUID": "GPU-20",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "1",
+    "UUID": "GPU-21",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "2",
+    "UUID": "GPU-22",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "3",
+    "UUID": "GPU-23",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "2"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "4",
+    "UUID": "GPU-24",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "5",
+    "UUID": "GPU-25",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "6",
+    "UUID": "GPU-26",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  },
+  {
+   "metric": {
+    "gpu": "7",
+    "UUID": "GPU-27",
+    "modelName": "NVIDIA H100",
+    "Hostname": "node-b",
+    "instance": "10.0.0.2:9400",
+    "job": "dcgm"
+   },
+   "value": [
+    1,
+    "0"
+   ]
+  }
+ ]
+}

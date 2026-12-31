@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/SeptBlast/spar/internal/apierr"
@@ -9,8 +10,8 @@ import (
 )
 
 // MetricsQuery asks for one chart. Target is pod, container or node, Panel
-// cpu, memory, network or filesystem (a container has only cpu and memory),
-// and Range 1h, 6h, 24h or 7d. Name is the pod's or the node's.
+// cpu, memory, network or filesystem (a container has only cpu and memory) or,
+// for a pod or a node, gpu-util, gpu-fb, gpu-temp or gpu-power, and Range 1h, 6h, 24h or 7d. Name is the pod's or the node's.
 type MetricsQuery struct {
 	Cluster   string `json:"cluster"`
 	Target    string `json:"target"`
@@ -22,8 +23,8 @@ type MetricsQuery struct {
 }
 
 // MetricsSeries is one chart's data: every series has a point at every step of
-// the range, with a nil value where Prometheus has none. Unit is cores, bytes
-// or bytes/s. Truncated says some series were dropped. Basis, on a node chart
+// the range, with a nil value where Prometheus has none. Unit is cores, bytes,
+// bytes/s, percent, celsius or watts. Truncated says some series were dropped. Basis, on a node chart
 // with data, says what was measured: "node", the node's own cgroup, or
 // "containers", the sum of the containers on it. Note says why a chart is left
 // out, and takes its place.
@@ -52,7 +53,10 @@ var metricsRanges = map[string]struct{ span, step time.Duration }{
 	"7d":  {7 * 24 * time.Hour, 42 * time.Minute},
 }
 
-var metricsUnits = map[string]string{"cpu": "cores", "memory": "bytes", "network": "bytes/s", "filesystem": "bytes"}
+var metricsUnits = map[string]string{
+	"cpu": "cores", "memory": "bytes", "network": "bytes/s", "filesystem": "bytes",
+	"gpu-util": "percent", "gpu-fb": "bytes", "gpu-temp": "celsius", "gpu-power": "watts",
+}
 
 // QueryMetrics reads one chart from the cluster's metrics source, up to now. It
 // is a read, allowed on read-only clusters, and never dials. Without a source
@@ -95,13 +99,24 @@ func (c *Core) QueryMetrics(ctx context.Context, q MetricsQuery) (MetricsSeries,
 	}
 	var res metrics.Result
 	basis, note := "", ""
-	if q.Target == "node" {
+	switch {
+	case q.Target == "node" && strings.HasPrefix(q.Panel, "gpu-"):
+		if sel.GPUMatchers, err = c.nodeGPUMatchers(ctx, q.Cluster, q.Name, r.span, client, source); err != nil {
+			return MetricsSeries{}, err
+		}
+		if len(sel.GPUMatchers) == 0 {
+			return MetricsSeries{Unit: metricsUnits[q.Panel], Series: []metrics.Series{}}, nil
+		}
+		if promql, err = metrics.PromQL(q.Target, q.Panel, sel, window); err == nil {
+			res, err = read(promql)
+		}
+	case q.Target == "node":
 		node := source.node(q.Name)
 		if sel, err = c.nodeSelector(ctx, q.Cluster, q.Name, client, node); err != nil {
 			return MetricsSeries{}, err
 		}
 		res, basis, note, err = readNode(q.Panel, sel, window, source, node, read)
-	} else {
+	default:
 		res, err = read(promql)
 	}
 	if err != nil {

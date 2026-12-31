@@ -1,0 +1,112 @@
+# `QUERY` is replaced by GPUXIDChangesPromQL; all series are read at 25h.
+evaluation_interval: 1m
+tests:
+  - name: healthy since start
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="0"}'
+        values: '0x1500'
+    promql_expr_test:
+      - expr: QUERY
+        eval_time: 25h
+        exp_samples:
+          - labels: '{UUID="G"}'
+            value: 0
+  - name: first error after a zero, newer names
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="0"}'
+        values: '0x1400 stale'
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="13"}'
+        values: '_x1401 13x99'
+    promql_expr_test:
+      - expr: QUERY
+        eval_time: 25h
+        exp_samples:
+          - labels: '{UUID="G"}'
+            value: 1
+  - name: first series of the GPU is already an error
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="13"}'
+        values: '_x1400 13x100'
+    promql_expr_test:
+      - expr: QUERY
+        eval_time: 25h
+        exp_samples:
+          - labels: '{UUID="G"}'
+            value: 1
+  - name: two errors, the first one new
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="31"}'
+        values: '_x1400 31x49 stale'
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="43"}'
+        values: '_x1450 43x50'
+    promql_expr_test:
+      - expr: QUERY
+        eval_time: 25h
+        exp_samples:
+          - labels: '{UUID="G"}'
+            value: 2
+  - name: an error older than the window
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="31"}'
+        values: '31x1500'
+    promql_expr_test:
+      - expr: QUERY
+        eval_time: 25h
+        exp_samples:
+          - labels: '{UUID="G"}'
+            value: 0
+  - name: the older field name
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERRORS{gpu="0",UUID="G",err_code="0"}'
+        values: '0x1400 stale'
+      - series: 'DCGM_FI_DEV_XID_ERRORS{gpu="0",UUID="G",err_code="79"}'
+        values: '_x1401 79x99'
+    promql_expr_test:
+      - expr: QUERY
+        eval_time: 25h
+        exp_samples:
+          - labels: '{UUID="G"}'
+            value: 1
+  - name: a new workload is not an error
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="31",pod="a",vgpu="0",pod_label_app="a",hpc_job="1",dra_claim_name="c"}'
+        values: '31x1400 stale'
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="31",pod="b",vgpu="1",pod_label_app="b",hpc_job="2",dra_claim_name="d"}'
+        values: '_x1401 31x99'
+    promql_expr_test:
+      - expr: QUERY
+        eval_time: 25h
+        exp_samples:
+          - labels: '{UUID="G"}'
+            value: 0
+  - name: a restart with a new instance keeps the count
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="31",instance="a"}'
+        values: '_x1000 31x100 stale'
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="43",instance="b"}'
+        values: '_x1200 43x300'
+    promql_expr_test:
+      - expr: QUERY
+        eval_time: 25h
+        exp_samples:
+          - labels: '{UUID="G"}'
+            value: 2
+  - name: an old error and one missed scrape are not a new one
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="G",err_code="31"}'
+        values: '31x700 stale 31x798'
+    promql_expr_test:
+      - expr: QUERY
+        eval_time: 25h
+        exp_samples:
+          - labels: '{UUID="G"}'
+            value: 0

@@ -61,6 +61,8 @@ func (apiServerUnauthorized) Is(target error) bool {
 type Client interface {
 	Query(ctx context.Context, promql string, at time.Time) (Result, error)
 	QueryRange(ctx context.Context, promql string, start, end time.Time, step time.Duration) (Result, error)
+	// Instant is Query now, keeping every series: only the reply's size bounds it.
+	Instant(ctx context.Context, promql string) (Result, error)
 }
 
 // Result is the series of one query. Truncated says some were dropped.
@@ -225,7 +227,12 @@ func (c *client) Query(ctx context.Context, promql string, at time.Time) (Result
 	if !at.IsZero() {
 		v.Set("time", seconds(at))
 	}
-	return c.get(ctx, "api/v1/query", v)
+	return c.get(ctx, "api/v1/query", v, maxSeries)
+}
+
+// Instant evaluates promql now and keeps every series.
+func (c *client) Instant(ctx context.Context, promql string) (Result, error) {
+	return c.get(ctx, "api/v1/query", url.Values{"query": {promql}}, math.MaxInt)
 }
 
 // QueryRange evaluates promql from start to end every step.
@@ -235,14 +242,14 @@ func (c *client) QueryRange(ctx context.Context, promql string, start, end time.
 		"start": {seconds(start)},
 		"end":   {seconds(end)},
 		"step":  {strconv.FormatFloat(step.Seconds(), 'f', -1, 64)},
-	})
+	}, maxSeries)
 }
 
 func seconds(t time.Time) string {
 	return strconv.FormatFloat(float64(t.UnixMilli())/1000, 'f', -1, 64)
 }
 
-func (c *client) get(ctx context.Context, path string, params url.Values) (Result, error) {
+func (c *client) get(ctx context.Context, path string, params url.Values, limit int) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	u := c.base.JoinPath(path)
@@ -267,7 +274,7 @@ func (c *client) get(ctx context.Context, path string, params url.Values) (Resul
 	if len(body) > maxReplyBytes {
 		return Result{}, apierr.New(apierr.Invalid, "Prometheus returned too much data (over %d MiB)", maxReplyBytes>>20)
 	}
-	return parse(body)
+	return parse(body, limit)
 }
 
 func transportError(ctx context.Context, err error) error {
@@ -314,7 +321,7 @@ func (c *client) statusError(res *http.Response, body []byte) error {
 	return apierr.New(apierr.Invalid, "Prometheus refused the query (HTTP %d)", status)
 }
 
-func parse(body []byte) (Result, error) {
+func parse(body []byte, limit int) (Result, error) {
 	var reply struct {
 		Status string `json:"status"`
 		Data   struct {
@@ -334,8 +341,8 @@ func parse(body []byte) (Result, error) {
 		return Result{}, bad
 	}
 	found := reply.Data.Result
-	out := Result{Series: make([]Series, 0, min(len(found), maxSeries)), Truncated: len(found) > maxSeries}
-	for _, s := range found[:min(len(found), maxSeries)] {
+	out := Result{Series: make([]Series, 0, min(len(found), limit)), Truncated: len(found) > limit}
+	for _, s := range found[:min(len(found), limit)] {
 		points := s.Values
 		if s.Value != nil {
 			points = []Point{*s.Value}

@@ -32,7 +32,7 @@ var nonMutatingAPI = []string{
 	"OpenLogs", "OpenMultiLogs", "FrontendReady", "SessionInput", "SessionResize", "CloseSession",
 	"NodeResources", "PodResources", "ClusterSummary", "StorageSummary", "CostSummary", "PodMetrics", "NodeMetrics", "ContainerMetrics", "Debug",
 	// Metrics sources: reads, and a Keychain item of this machine.
-	"MetricsSource", "TestMetricsSource", "SetMetricsSecret", "QueryMetrics",
+	"MetricsSource", "TestMetricsSource", "SetMetricsSecret", "QueryMetrics", "GPUMetrics",
 	"GetSettings", "SaveSettings", "ListKubeconfigFiles", "ReadKubeconfig",
 	"WriteKubeconfig", "RenameContext", "DeleteContext", "SetContextNamespace",
 	"RolloutHistory", "DrainPreview",

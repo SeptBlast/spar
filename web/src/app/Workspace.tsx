@@ -17,6 +17,7 @@ import { ApplicationsView } from '@/features/nav/ApplicationsView'
 import { ClusterOverview } from '@/features/overview/ClusterOverview'
 import { Filters } from '@/features/resources/Filters'
 import { ResourceTable } from '@/features/resources/ResourceTable'
+import { useTableGpus } from '@/features/gpu/useTableGpus'
 import { useTableMetrics } from '@/features/resources/usePodMetrics'
 import { useTableVolumes } from '@/features/storage/useStorageSummary'
 import { usePodWarnings } from '@/features/warnings/useWarnings'
@@ -344,16 +345,18 @@ export function PaneView({ paneId, closable = false }: { paneId: string; closabl
 /**
  * PaneTable is the pane's live table plus what only a mounted table needs:
  * the cluster's types (Controlled By links) and, polled while it is shown,
- * metrics-server usage for Pods and Nodes and volume usage for claims.
+ * metrics-server usage for Pods and Nodes, DCGM GPU utilisation for Nodes and
+ * volume usage for claims.
  */
-function PaneTable(props: Omit<ComponentProps<typeof ResourceTable>, 'types' | 'metrics' | 'warnings' | 'volumes'>) {
+function PaneTable(props: Omit<ComponentProps<typeof ResourceTable>, 'types' | 'metrics' | 'gpus' | 'warnings' | 'volumes'>) {
   const cluster = usePaneCluster(props.paneId)
   const usable = useClusterUsable(cluster)
   const discovery = useDiscovery(cluster, usable)
   const metrics = useTableMetrics(props.paneId)
+  const gpus = useTableGpus(props.paneId, props.state)
   const warnings = usePodWarnings(props.paneId)
   const volumes = useTableVolumes(props.paneId)
-  return <ResourceTable {...props} types={discovery?.types} metrics={metrics} warnings={warnings} volumes={volumes} />
+  return <ResourceTable {...props} types={discovery?.types} metrics={metrics} gpus={gpus} warnings={warnings} volumes={volumes} />
 }
 
 /** Back (⌘[) and forward (⌘]) through the pane's link history. */

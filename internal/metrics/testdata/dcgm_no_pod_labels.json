@@ -1,0 +1,17 @@
+[
+ {
+  "gpu": "0",
+  "UUID": "GPU-0",
+  "modelName": "NVIDIA H100",
+  "Hostname": "node-a"
+ },
+ {
+  "gpu": "1",
+  "UUID": "GPU-1",
+  "modelName": "NVIDIA H100",
+  "namespace": "gpu-operator",
+  "pod": "nvidia-dcgm-exporter-x7",
+  "container": "nvidia-dcgm-exporter",
+  "Hostname": "node-a"
+ }
+]

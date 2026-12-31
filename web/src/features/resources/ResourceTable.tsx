@@ -58,6 +58,8 @@ import { sameObject } from '@/features/warnings/useWarnings'
 import type { TableVolumes } from '@/features/storage/useStorageSummary'
 import { usedFraction, volumeLevel } from '@/features/storage/volumeUsage'
 import { isPodsGVR, metricsKey, type Metrics } from './usePodMetrics'
+import type { TableGpus } from '@/features/gpu/useTableGpus'
+import { formatValue } from '@/features/metrics/series'
 
 const features = tableFeatures({ rowSortingFeature, columnVisibilityFeature, rowSelectionFeature })
 const helper = createColumnHelper<typeof features, Row>()
@@ -67,6 +69,8 @@ const CLUSTER_COLUMN = 'Cluster'
 const WARNING_COLUMN = '__warning'
 const CPU_COLUMN = 'CPU'
 const MEMORY_COLUMN = 'Memory'
+/** Node table: the mean utilisation of a node's GPUs, from DCGM. */
+const GPU_UTIL_COLUMN = 'GPU Util'
 const CONTAINERS_COLUMN = 'Containers'
 /** PVC table: live usage of mounted claims, after their Capacity. */
 const USED_COLUMN = 'Used'
@@ -106,6 +110,7 @@ const FIXED_WIDTH: Record<string, string> = {
   [AGE_COLUMN]: '64px',
   [CPU_COLUMN]: '72px',
   [MEMORY_COLUMN]: '80px',
+  [GPU_UTIL_COLUMN]: '80px',
 }
 
 function isNodesGVR(gvr: { group: string; resource: string } | null): boolean {
@@ -175,6 +180,8 @@ interface ResourceTableProps {
   types?: ResourceType[] | null
   /** Usage from metrics-server (Pods and Nodes tables only). */
   metrics?: Metrics
+  /** GPU utilisation from DCGM (Nodes table only). */
+  gpus?: TableGpus
   /** Recent Warning events per pod, keyed like the usage (Pods table only). */
   warnings?: Record<string, ObjectWarning>
   /** Mounted claims' usage (PersistentVolumeClaim table only). */
@@ -196,6 +203,7 @@ export function ResourceTable({
   onDeleteSelected,
   types,
   metrics,
+  gpus,
   warnings,
   volumes,
 }: ResourceTableProps) {
@@ -211,6 +219,7 @@ export function ResourceTable({
   const merged = (pane?.compareClusters?.length ?? 0) > 1
   const gpuFilter = nodes ? pane?.gpuFilter : undefined
   const usage = metrics?.usage ?? null
+  const gpuUtil = gpus?.util ?? null
   // Sort and column visibility are controlled by the pane (persisted by the
   // workspace); row selection is local and resets with the table's key.
   const paneSort = pane?.sort ?? null
@@ -254,6 +263,7 @@ export function ResourceTable({
     () => ({
       [CPU_COLUMN]: (r) => parseQuantity(usage?.[usageKey(r)]?.cpu ?? ''),
       [MEMORY_COLUMN]: (r) => parseQuantity(usage?.[usageKey(r)]?.memory ?? ''),
+      [GPU_UTIL_COLUMN]: (r) => gpuUtil?.[usageKey(r)] ?? -1,
       // Judged at sort time; the cells tick on the shared clock.
       [WARNING_COLUMN]: (r) => {
         const event = warnings?.[usageKey(r)]
@@ -264,7 +274,7 @@ export function ResourceTable({
       // Fullest first when descending; claims without usage sort last.
       [USED_COLUMN]: (r) => usedFraction(volumeUsage?.[usageKey(r)]),
     }),
-    [usage, warnings, volumeUsage],
+    [usage, gpuUtil, warnings, volumeUsage],
   )
 
   const data = useMemo(() => {
@@ -404,6 +414,18 @@ export function ResourceTable({
           )
         : []
     if (nodes) defs.push(...usageColumns)
+    if (nodes && gpuUtil && cols.length > 0) {
+      defs.push(
+        helper.accessor((r: Row) => String(gpuUtil[usageKey(r)] ?? ''), {
+          id: GPU_UTIL_COLUMN,
+          header: GPU_UTIL_COLUMN,
+          cell: ({ row }) => {
+            const v = gpuUtil[usageKey(row.original)]
+            return v == null ? '—' : formatValue('percent', v)
+          },
+        }) as ColumnDef<typeof features, Row, unknown>,
+      )
+    }
     if (cols.length > 0) {
       defs.push(
         helper.accessor((r: Row) => r.createdAt, {
@@ -438,7 +460,7 @@ export function ResourceTable({
         .map((x) => x.d)
     }
     return defs
-  }, [state.columns, pods, nodes, claims, paneId, types, usage, warnings, volumeUsage, merged])
+  }, [state.columns, pods, nodes, claims, paneId, types, usage, gpuUtil, warnings, volumeUsage, merged])
 
   const table = useTable({
     features,
@@ -545,6 +567,12 @@ export function ResourceTable({
               : metrics.error.code === 'forbidden'
                 ? `No permission to read ${nodes ? 'node' : 'pod'} metrics`
                 : `CPU and Memory unavailable: ${metrics.error.message}`}
+          </span>
+        )}
+        {nodes && gpus?.error && (
+          <span data-testid="gpu-notice" className="truncate text-status-warn" title={gpus.error.message}>
+            {merged && gpus.errorCluster && `${shortName(gpus.errorCluster)}: `}
+            GPU Util {gpus.stale ? 'not updated' : 'unavailable'}: {gpus.error.message}
           </span>
         )}
         {claims && volumes?.problem && (

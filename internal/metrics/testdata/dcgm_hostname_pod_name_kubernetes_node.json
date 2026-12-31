@@ -1,0 +1,13 @@
+[
+ {
+  "gpu": "0",
+  "UUID": "GPU-0",
+  "modelName": "NVIDIA H100",
+  "namespace": "ml",
+  "pod": "train-0",
+  "container": "main",
+  "Hostname": "nvidia-dcgm-exporter-x7",
+  "kubernetes_node": "node-a",
+  "instance": "10.244.0.9:9400"
+ }
+]

@@ -17,7 +17,14 @@ type Selector struct {
 	Namespace, Pod, Container, Node string
 	ByInstance                      bool
 	NodeIPs                         []string
+	// GPUMatchers are the labels that put DCGM series on Node, for its GPU
+	// charts; without any, the node label is asked for.
+	GPUMatchers []Matcher
 }
+
+// Matcher is one label and the value it must have. Name is one of Spar's own
+// label names, never input.
+type Matcher struct{ Name, Value string }
 
 // NodeProbePromQL counts the container series labelled as node's.
 func NodeProbePromQL(node string) string {
@@ -39,6 +46,9 @@ func PromQL(target, panel string, sel Selector, window time.Duration) (string, e
 	// Without the pod's own cgroup and its pause container.
 	containers := "{" + pod + `,container!="",container!="POD"}`
 	one := "{" + pod + ",container=" + quote(sel.Container) + "}"
+	if field, ok := gpuPanels[panel]; ok && (target == "pod" || target == "node") {
+		return gpuRange(target, field, sel), nil
+	}
 	switch target + "/" + panel {
 	case "pod/cpu":
 		return "sum by (container) (rate(container_cpu_usage_seconds_total" + containers + w + "))", nil
