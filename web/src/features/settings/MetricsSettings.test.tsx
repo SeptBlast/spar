@@ -192,3 +192,91 @@ describe('Settings → Metrics', () => {
     expect(status_).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * Two files each with a context `dev`: the second is `dev@b` until the first is
+ * renamed to `staging`, when it takes over the ID `dev`.
+ */
+describe('Settings → Metrics when cluster IDs move', () => {
+  const source = (host: string): MetricsSource => ({ mode: 'url', url: `https://${host}.example`, auth: 'bearer' })
+  const tags = (host: string) => ({ production: false, readOnly: false, metrics: source(host) })
+
+  async function open(both: boolean) {
+    let moved = false
+    const calls: unknown[][] = []
+    let closed = false
+    let sources: string[] = []
+    await renderWithSpar(<SettingsDialog open initialFile="/a" onOpenChange={(o) => (closed = !o)} />, {
+      ListClusters: async () =>
+        moved
+          ? [clusterInfo('staging'), ...(both ? [clusterInfo('dev')] : [])]
+          : [clusterInfo('dev'), ...(both ? [clusterInfo('dev@b')] : [])],
+      GetSettings: async () => ({
+        ...SETTINGS,
+        kubeconfigSources: sources,
+        clusters: moved
+          ? { staging: tags('a'), ...(both && { dev: tags('b') }) }
+          : { dev: tags('a'), ...(both && { 'dev@b': tags('b') }) },
+      }),
+      MetricsSource: async () => status({ mode: 'url' }),
+      ListKubeconfigFiles: async () => ['/a'],
+      ReadKubeconfig: async () => `contexts:\n- name: ${moved ? 'staging' : 'dev'}\n  context:\n    cluster: k\n`,
+      RenameContext: async () => {
+        moved = true
+      },
+      SaveSettings: async (s) => {
+        sources = s.kubeconfigSources
+        // A changed source list reloads the kubeconfigs, moving the IDs too.
+        moved = true
+        calls.push(['SaveSettings'])
+      },
+      SetMetricsSecret: async (...args) => {
+        calls.push(['SetMetricsSecret', ...args])
+      },
+    })
+    const dialog = within(await screen.findByRole('dialog', { name: 'Settings' }))
+    const tab = (name: string) => userEvent.click(dialog.getByRole('tab', { name }))
+    await dialog.findByRole('button', { name: 'Rename dev' })
+    await tab('Metrics')
+    await userEvent.type(dialog.getByLabelText('Token'), 'token-of-a')
+    return { dialog, tab, calls, closed: () => closed }
+  }
+
+  const notice = 'Contexts changed: enter the password or token again.'
+
+  it.each([
+    ['whose ID is gone', false],
+    ['whose ID now names another cluster', true],
+  ])('drops a typed secret %s after a rename', async (_, both) => {
+    const { dialog, tab, calls } = await open(both)
+    await tab('Kubeconfig files')
+    await userEvent.click(dialog.getByRole('button', { name: 'Rename dev' }))
+    await userEvent.type(dialog.getByRole('textbox', { name: 'New name for dev' }), '{selectall}staging{enter}')
+    await dialog.findByRole('button', { name: 'Rename staging' })
+
+    await tab('Metrics')
+    expect(await dialog.findByText(notice)).toBeInTheDocument()
+    expect(dialog.getByLabelText('Token')).toHaveValue('')
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(calls).toContainEqual(['SaveSettings']))
+    expect(calls.filter((c) => c[0] === 'SetMetricsSecret')).toEqual([])
+  })
+
+  it('does not store a secret when the same Save changes the sources', async () => {
+    const { dialog, tab, calls, closed } = await open(true)
+    await tab('Kubeconfig sources')
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Kubeconfig sources' }), '/b')
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Settings saved. ' + notice)
+    expect(calls).toEqual([['SaveSettings']])
+    expect(closed()).toBe(false)
+
+    // Entered again, it is stored for the cluster now picked.
+    await tab('Metrics')
+    await userEvent.selectOptions(dialog.getByRole('combobox', { name: 'Metrics cluster' }), 'staging')
+    await userEvent.type(dialog.getByLabelText('Token'), 'token-of-a')
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(closed()).toBe(true))
+    expect(calls.slice(1)).toEqual([['SaveSettings'], ['SetMetricsSecret', 'staging', 'token-of-a']])
+  })
+})
