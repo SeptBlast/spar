@@ -33,6 +33,7 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 ### Fixed
 - Helm: a `helm upgrade` running at the same moment as Spar records a stopped action, or uninstalls a failed install, can no longer leave two `deployed` revisions or a release without its objects. A stopped upgrade or rollback therefore leaves the replaced release as a `deployed` copy and a `failed` revision after it, so that `helm rollback` without a revision still goes back to it.
 - Compare with…: the diff editor's models are released after the editor, without a console error.
+- Settings: a tab taller than the dialog (General, on a small window) now scrolls inside the dialog instead of running under Save and off the screen.
 - Credential plugins (`aws`, `kubelogin`, `gke-gcloud-auth-plugin`) are found when Spar is opened from Finder or the Dock.
 - Disconnect during a connect no longer reconnects; expired credentials found by any call stop polling instead of re-running the plugin.
 - Renaming a guarded context in the kubeconfig editor, or adding another context for a guarded server, keeps the read-only and production guards.

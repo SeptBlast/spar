@@ -75,8 +75,10 @@ function TextField({ label, value, onChange, hint }: { label: string; value: str
   )
 }
 
+// A tab's content. The tab panel around it is the scroll container (see the
+// Tabs className): a flex-1 panel needs min-h-0 to shrink below its content.
 function Section({ children }: { children: ReactNode }) {
-  return <div className="grid content-start gap-3 overflow-auto p-1 text-xs">{children}</div>
+  return <div className="grid content-start gap-3 p-1 text-xs">{children}</div>
 }
 
 /**
@@ -202,7 +204,10 @@ export function SettingsDialog({
         {!settings ? (
           <p className="text-xs text-muted-foreground">{error ?? 'Loading settings…'}</p>
         ) : (
-          <Tabs defaultValue={initialFile ? 'files' : 'general'} className="min-h-0 flex-1">
+          <Tabs
+            defaultValue={initialFile ? 'files' : 'general'}
+            className="min-h-0 flex-1 [&>[data-slot=tabs-content]]:min-h-0 [&>[data-slot=tabs-content]]:overflow-auto"
+          >
             <TabsList>
               <TabsTrigger value="general">General</TabsTrigger>
               <TabsTrigger value="sources">Kubeconfig sources</TabsTrigger>
