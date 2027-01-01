@@ -41,6 +41,10 @@ const (
 	// aiGatherTimeout bounds reading the evidence of a request.
 	aiGatherTimeout = 30 * time.Second
 	maxAITokenLen   = 128
+	// Cancels that came before their preview are remembered, this many and
+	// this long.
+	maxAICancelled = 64
+	aiCancelledTTL = time.Minute
 
 	aiContentLog = "ai-content.log"
 )
@@ -347,6 +351,12 @@ func (c *Core) cancellablePreview(ctx context.Context, token string) (context.Co
 	ctx, cancel := context.WithCancel(ctx)
 	c.aiMu.Lock()
 	defer c.aiMu.Unlock()
+	at, early := c.aiCancelled[token]
+	delete(c.aiCancelled, token)
+	if early && time.Since(at) <= aiCancelledTTL {
+		cancel()
+		return nil, nil, apierr.New(apierr.Forbidden, cancelledMessage)
+	}
 	if _, busy := c.aiCancels[token]; busy {
 		cancel()
 		return nil, nil, apierr.New(apierr.Conflict, "the cancel token is already in use")
@@ -360,14 +370,32 @@ func (c *Core) cancellablePreview(ctx context.Context, token string) (context.Co
 	}, nil
 }
 
-// CancelAIPreview stops a running PreviewAI and its reads. An unknown or
+// CancelAIPreview stops a running PreviewAI and its reads, or the one that
+// has yet to register the token: the two calls are not ordered. An unknown or
 // finished token is not an error.
 func (c *Core) CancelAIPreview(_ context.Context, token string) error {
 	c.aiMu.Lock()
 	defer c.aiMu.Unlock()
 	if cancel := c.aiCancels[token]; cancel != nil {
 		cancel()
+		return nil
 	}
+	if token == "" || len(token) > maxAITokenLen {
+		return nil
+	}
+	oldest := ""
+	for k, at := range c.aiCancelled {
+		switch {
+		case time.Since(at) > aiCancelledTTL:
+			delete(c.aiCancelled, k)
+		case oldest == "" || at.Before(c.aiCancelled[oldest]):
+			oldest = k
+		}
+	}
+	if len(c.aiCancelled) >= maxAICancelled {
+		delete(c.aiCancelled, oldest)
+	}
+	c.aiCancelled[token] = time.Now()
 	return nil
 }
 

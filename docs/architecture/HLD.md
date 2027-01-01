@@ -271,7 +271,7 @@ flowchart TB
 | 95 | `TestAIProvider` | `(provider) → AIProviderStatus` | no (asks the provider) | One small request with one tool; a failure is `problem`; records `toolUse` in `config.yaml`; audited as `test-ai-provider`; read-only allowed | A1 |
 | 96 | `PreviewAI` | `(AIRequest) → AIPreview` | only if connected | The exact redacted request and its provider; sends nothing; `forbidden` by the cluster's `aiPolicy`; read-only allowed | A3 |
 | 97 | `StartAI` | `(AIRequest) → sessionID` | only if connected | Sends it as an `ai` session streamed as `session-data`; `forbidden` by `aiPolicy`, `invalid` with no provider; one `ai` audit entry per model request; read-only allowed | A3 |
-| 98 | `CancelAIPreview` | `(token) → error` | no | Stops the running `PreviewAI` that named `cancelToken`, and its reads; an unknown token is not an error; a page reload cancels them all; read-only allowed | A3 |
+| 98 | `CancelAIPreview` | `(token) → error` | no | Stops the running `PreviewAI` that named `cancelToken`, and its reads; an unknown token is not an error, and a cancel that arrives before its preview still stops it (64 remembered, 1 minute); a page reload cancels them all; read-only allowed | A3 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 

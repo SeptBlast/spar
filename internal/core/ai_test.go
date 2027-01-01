@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -838,4 +839,44 @@ func TestPreviewAI_Cancel(t *testing.T) {
 	}
 	f, _ := diagnoseFixture(t, false)
 	require.NoError(t, f.core.CancelAIPreview(context.Background(), "unknown"))
+}
+
+// The calls are asynchronous: a cancel can arrive before its preview.
+func TestPreviewAI_CancelFirst(t *testing.T) {
+	ctx := context.Background()
+	f, _ := diagnoseFixture(t, false)
+	f.clusters["dev"].kube.ClearActions()
+	f.clusters["dev"].dyn.ClearActions()
+	require.NoError(t, f.core.CancelAIPreview(ctx, "early"))
+	req := diagnose(aiRef)
+	req.CancelToken = "early"
+	_, err := f.core.PreviewAI(ctx, req)
+	require.Error(t, err)
+	assert.Equal(t, "cancelled by user", msgOf(t, err))
+	assert.Empty(t, f.clusters["dev"].dyn.Actions(), "no reads")
+	for _, a := range f.clusters["dev"].kube.Actions() {
+		assert.NotEqual(t, "events", a.GetResource().Resource)
+	}
+	assert.Empty(t, f.core.aiPreviews)
+	req.CancelToken = "other"
+	_, err = f.core.PreviewAI(ctx, req)
+	require.NoError(t, err)
+}
+
+func TestCancelAIPreview_EarlyCancelsAreBounded(t *testing.T) {
+	ctx := context.Background()
+	f, _ := diagnoseFixture(t, false)
+	for i := range maxAICancelled + 10 {
+		require.NoError(t, f.core.CancelAIPreview(ctx, strconv.Itoa(i)))
+	}
+	require.NoError(t, f.core.CancelAIPreview(ctx, strings.Repeat("x", maxAITokenLen+1)))
+	assert.Len(t, f.core.aiCancelled, maxAICancelled)
+
+	req := diagnose(aiRef)
+	req.CancelToken = strconv.Itoa(maxAICancelled + 9)
+	f.core.aiMu.Lock()
+	f.core.aiCancelled[req.CancelToken] = time.Now().Add(-aiCancelledTTL - time.Second)
+	f.core.aiMu.Unlock()
+	_, err := f.core.PreviewAI(ctx, req)
+	require.NoError(t, err, "an old cancel is forgotten")
 }

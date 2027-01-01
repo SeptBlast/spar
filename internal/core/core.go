@@ -173,12 +173,14 @@ type Core struct {
 	aiKeys ai.KeyStore
 	newAI  func(config.AIProvider, string) (ai.Provider, error)
 	// aiMu (a leaf) guards the AI threads, their ids oldest first, the requests
-	// previewed and not yet sent, and the running previews by cancel token. aiLogMu serialises the content log.
+	// previewed and not yet sent, the running previews by cancel token, and the tokens
+	// cancelled before their preview registered. aiLogMu serialises the content log.
 	aiMu        sync.Mutex
 	aiThreads   map[string]*aiThread
 	aiThreadIDs []string
 	aiPreviews  map[string]*aiPrepared
 	aiCancels   map[string]context.CancelFunc
+	aiCancelled map[string]time.Time
 	aiLogMu     sync.Mutex
 
 	shutdownOnce sync.Once
@@ -249,6 +251,7 @@ func New(deps Deps) *Core {
 		aiThreads:         map[string]*aiThread{},
 		aiPreviews:        map[string]*aiPrepared{},
 		aiCancels:         map[string]context.CancelFunc{},
+		aiCancelled:       map[string]time.Time{},
 	}
 	if c.aiKeys == nil {
 		c.aiKeys = ai.NewKeychain()
