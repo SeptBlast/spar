@@ -1,0 +1,5 @@
+config:
+  password: |-
+    hunter2
+    second line
+next: 1

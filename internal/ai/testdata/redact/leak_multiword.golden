@@ -1,0 +1,24 @@
+password: [REDACTED]
+password: | # note
+  [REDACTED]
+password: !!str [REDACTED]
+password: &a [REDACTED]
+password:
+  [REDACTED]
+passwords: [REDACTED]
+tokens:
+[REDACTED]
+{"password":[REDACTED]}
+{"value":"[REDACTED]","name":"DB_PASSWORD"}
+"Authorization":[REDACTED]
+map[Accept:[*/*] Authorization:[REDACTED]]
+<add key="DbPassword" value="[REDACTED]"/>
+secret: >-
+  [REDACTED]
+password = [REDACTED]
+{
+  "password": [REDACTED]
+}
+password: [REDACTED]
+- name: ADMIN_PASSWORD
+  value: [REDACTED]

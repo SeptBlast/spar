@@ -1,0 +1,5 @@
+spec.adminPassword: Invalid value: "zzLEAK1": weak
+Pod "x" is invalid: spec.apiKey: Unsupported value: zzLEAK2
+data[password]: Duplicate value: "zzLEAK3"
+{"message":"spec.token: Invalid value: \"zzLEAK4\": too short"}
+spec.replicas: Invalid value: -1: must be greater than 0

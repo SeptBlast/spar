@@ -1,0 +1,7 @@
+{"env":[{"name":"DB_PASSWORD","value":"hunter2"},{"name":"DB_HOST","value":"db"}]}
+{"patch":"{\"name\":\"API_TOKEN\",\"value\":\"hunter2\"}"}
+env:
+  - name: CLIENT_SECRET
+    value: hunter2
+  - name: SECRET_NAME
+    value: web-tls

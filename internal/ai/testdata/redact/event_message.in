@@ -1,0 +1,1 @@
+Failed to pull image "r.example/app:1": Get "https://bot:hunter2@r.example/v2/": 401 Unauthorized

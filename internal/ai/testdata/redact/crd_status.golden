@@ -1,0 +1,2 @@
+status:
+  message: 'connect postgres://[REDACTED]@db/x failed, api_key=[REDACTED]'

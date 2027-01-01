@@ -1,0 +1,29 @@
+password: "[REDACTED]"
+password: {}
+  [REDACTED]
+password: [REDACTED]
+secret: [REDACTED]
+<password><![CDATA[[REDACTED]]]></password>
+<password>
+  [REDACTED]
+</password>
+<token>
+<![CDATA[
+[REDACTED]
+]]>
+</token>
+CREATE USER a IDENTIFIED BY '[REDACTED]';
+ALTER ROLE a WITH PASSWORD '[REDACTED]';
+SET PASSWORD '[REDACTED]'
+  loaded token: [REDACTED] ok
+  using token: [REDACTED] ok
+passphrase: [REDACTED]
+privateKey: [REDACTED]
+AccountKey: [REDACTED]
+tls_key: [REDACTED]
+X-Amz-Signature: [REDACTED]
+got [REDACTED] [REDACTED] [REDACTED]
+got [REDACTED]
+secret:
+  name: db
+  # password: [REDACTED]

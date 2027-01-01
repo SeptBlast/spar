@@ -1,0 +1,3 @@
+annotations:
+  example.com/webhook: https://hooks:hunter2@hooks.example.com/x
+  example.com/token: abc123

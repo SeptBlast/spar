@@ -1,0 +1,2 @@
+status:
+  message: 'connect postgres://app:hunter2@db/x failed, api_key=abc123'

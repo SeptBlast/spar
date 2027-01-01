@@ -1,0 +1,7 @@
+api_key: [REDACTED]
+API-KEY=[REDACTED]
+"apiKey":"[REDACTED]","user":"bob"
+X-Api-Key: [REDACTED]
+client_secret=[REDACTED]
+token: [REDACTED]
+{"auths":{"r.example":{"auth":"[REDACTED]"}}}

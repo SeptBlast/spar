@@ -1,0 +1,13 @@
+applying manifest:
+apiVersion: v1
+data:
+  [REDACTED]
+kind: Secret
+metadata:
+  name: db
+---
+{"apiVersion":"v1","data":[REDACTED],"kind":"Secret"}
+{"level":"info","obj":"{\"kind\":\"Secret\",\"data\":[REDACTED]
+stringData:
+  [REDACTED]
+stringData: [REDACTED]

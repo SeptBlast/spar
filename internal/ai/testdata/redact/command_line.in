@@ -1,0 +1,5 @@
+curl -u admin:hunter2 https://x
+curl --user "admin:hunter2" https://x
+sshpass -p hunter2 ssh db
+redis-cli -h cache -a hunter2 ping
+token=abc&sig=hunter2 next

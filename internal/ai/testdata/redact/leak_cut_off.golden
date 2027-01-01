@@ -1,0 +1,15 @@
+["redis-server","--requirepass","[REDACTED]"]
+["app", "--password", "[REDACTED]"]
+- --api-token
+- [REDACTED]
+requirepass [REDACTED]
+masterauth [REDACTED]
+password=[REDACTED]
+token: [REDACTED]
+secret: [REDACTED]
+password: {
+  [REDACTED]
+---
+- redis-cli
+- -a
+- [REDACTED]

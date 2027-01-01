@@ -1,0 +1,3 @@
+expected -----BEGIN PRIVATE KEY----- header
+the -----END PRIVATE KEY----- footer was missing
+panic: cannot parse config

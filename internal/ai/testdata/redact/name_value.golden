@@ -1,0 +1,7 @@
+{"env":[{"name":"DB_PASSWORD","value":"[REDACTED]"},{"name":"DB_HOST","value":"db"}]}
+{"patch":"{\"name\":\"API_TOKEN\",\"value\":\"[REDACTED]\"}"}
+env:
+  - name: CLIENT_SECRET
+    value: [REDACTED]
+  - name: SECRET_NAME
+    value: web-tls

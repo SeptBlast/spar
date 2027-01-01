@@ -1,0 +1,5 @@
+curl -u admin:[REDACTED] https://x
+curl --user "admin:[REDACTED]" https://x
+sshpass -p [REDACTED] ssh db
+redis-cli -h cache -a [REDACTED] ping
+token=[REDACTED]

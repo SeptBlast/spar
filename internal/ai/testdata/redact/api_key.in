@@ -1,0 +1,7 @@
+api_key: abc123
+API-KEY=abc123
+"apiKey":"abc123","user":"bob"
+X-Api-Key: abc123
+client_secret=abc123&grant_type=x
+token: Bearer abc
+{"auths":{"r.example":{"auth":"dXNlcjpodW50ZXIy"}}}

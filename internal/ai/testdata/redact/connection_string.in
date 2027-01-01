@@ -1,0 +1,7 @@
+postgres://admin:hunter2@db.local:5432/app
+mongodb+srv://u:pa/ss?w#d@cluster0.example.net/db
+redis://:hunter2@redis:6379
+https://oauth2-abcdef@git.example.com/repo.git
+{"url":"amqp:\/\/guest:guest@mq"}
+root:hunter2@tcp(mysql:3306)/app
+Server=db;User Id=sa;Password=hunter2;Encrypt=true

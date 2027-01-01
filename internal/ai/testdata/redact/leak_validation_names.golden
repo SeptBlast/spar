@@ -1,0 +1,7 @@
+spec.data["password"]: Invalid value: "[REDACTED]": weak
+"password": Invalid value: "[REDACTED]"
+password:Invalid value: "[REDACTED]"
+password: Invalid value:
+  [REDACTED]
+apiKey: Unsupported value:
+[REDACTED]
