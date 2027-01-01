@@ -109,7 +109,7 @@ func runAIToEnd(t *testing.T, f *fixture, req AIRequest) []AIEvent {
 	require.Eventually(t, func() bool {
 		_, ok := f.events.find(func(e event.Event) bool { return e.Type == "session-closed" && e.SessionID == id })
 		return ok
-	}, 5*time.Second, time.Millisecond)
+	}, 30*time.Second, time.Millisecond) // completion wait; large redactions are slow under -race on CI
 	f.events.mu.Lock()
 	defer f.events.mu.Unlock()
 	var out []AIEvent
