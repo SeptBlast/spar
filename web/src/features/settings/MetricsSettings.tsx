@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { isUsable } from '@/features/clusters/clusterStore'
 import { toSparError } from '@/transport/transport'
 import type { ClusterTags, MetricsSource, MetricsSourceStatus } from '@/transport/types'
-import { cleanSource, needsSecret, originOf, unknownMode } from './metricsSource'
+import { cleanSource, needsSecret, unknownMode } from './metricsSource'
 
 const MODES = [
   ['auto', 'Auto-detect'],
@@ -55,6 +55,7 @@ export function MetricsSettings({
   saved,
   edited,
   secrets,
+  saving,
   onChange,
   onSecret,
 }: {
@@ -62,6 +63,8 @@ export function MetricsSettings({
   saved: Record<string, ClusterTags>
   edited: Record<string, ClusterTags>
   secrets: Record<string, string>
+  /** Save clears what was typed, so nothing is typed while it runs. */
+  saving: boolean
   onChange(id: string, src: MetricsSource): void
   onSecret(id: string, secret: string): void
 }) {
@@ -137,7 +140,7 @@ export function MetricsSettings({
       await t.call('SetMetricsSecret', id, '', {
         file: cluster?.file ?? '',
         context: cluster?.name ?? '',
-        origin: originOf(saved[id]?.metrics?.url),
+        origin: saved[id]?.metrics?.url ?? '',
       })
       onSecret(id, '')
       setRemoved((n) => n + 1)
@@ -224,7 +227,8 @@ export function MetricsSettings({
                 <input
                   type="password"
                   autoComplete="new-password"
-                  className="w-80 rounded border bg-background px-2 py-1"
+                  className="w-80 rounded border bg-background px-2 py-1 disabled:opacity-50"
+                  disabled={saving}
                   value={secrets[id] ?? ''}
                   onChange={(e) => {
                     forget()

@@ -362,8 +362,9 @@ func (c *Core) TestMetricsSource(ctx context.Context, clusterID string, src conf
 }
 
 // MetricsSecretTarget is the cluster a secret was typed for, as the user saw
-// it: the kubeconfig file, the context name in it and the origin of its direct
-// URL. A cluster ID alone may name another context by the time it arrives.
+// it: the kubeconfig file, the context name in it and its direct URL, of which
+// only the origin is compared. A cluster ID alone may name another context by
+// the time it arrives.
 type MetricsSecretTarget struct {
 	File    string `json:"file"`
 	Context string `json:"context"`
@@ -372,6 +373,12 @@ type MetricsSecretTarget struct {
 
 func errClusterChanged() error {
 	return apierr.New(apierr.Conflict, "The cluster changed: enter the password or token again")
+}
+
+// errURLChanged: the context still matches, the saved URL does not. The UI
+// tells the two conflicts apart by this message.
+func errURLChanged() error {
+	return apierr.New(apierr.Conflict, "The URL changed: enter the password or token again")
 }
 
 // SetMetricsSecret saves in the Keychain the password or token of the
@@ -413,7 +420,7 @@ func (c *Core) SetMetricsSecret(_ context.Context, clusterID, secret string, exp
 		}
 	}
 	if src.Mode != metrics.ModeURL || metrics.Origin(src.URL) != metrics.Origin(expect.Origin) {
-		return errClusterChanged()
+		return errURLChanged()
 	}
 	if value != "" {
 		value = metrics.Origin(src.URL) + "\n" + value

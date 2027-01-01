@@ -74,7 +74,7 @@ export interface MetricsSource {
   caFile?: string
 }
 
-/** core.MetricsSecretTarget: the cluster a secret was typed for. */
+/** core.MetricsSecretTarget: the cluster a secret was typed for; origin takes the typed URL. */
 export interface MetricsSecretTarget {
   file: string
   context: string
