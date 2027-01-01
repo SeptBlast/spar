@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -73,6 +74,9 @@ type Evidence struct {
 type Block struct {
 	Source, Text string
 	Truncated    bool
+	// Hidden says that Text is of an object with values removed or changed,
+	// beyond what is cut.
+	Hidden bool
 }
 
 // Wrap marks the block as data from a cluster, which the system prompt says is
@@ -371,7 +375,16 @@ func (b *builder) spec(obj *unstructured.Unstructured) {
 	clean := SanitizeObject(obj)
 	source := objectSource("spec", clean)
 	delete(clean.Object, "status") // it has its own block
+	// What a fix does not set, or keeps from the object, is not missed.
+	whole := obj.DeepCopy()
+	delete(whole.Object, "status")
+	unstructured.RemoveNestedField(whole.Object, "metadata", "managedFields")
+	unstructured.RemoveNestedField(whole.Object, "metadata", "annotations", lastAppliedAnnotation)
+	n := len(b.blocks)
 	b.object(source, clean.Object, 1)
+	if len(b.blocks) > n && !reflect.DeepEqual(clean.Object, whole.Object) {
+		b.blocks[n].Hidden = true
+	}
 }
 
 func (b *builder) related(obj *unstructured.Unstructured, shares int) {
@@ -406,15 +419,22 @@ func (b *builder) object(source string, obj map[string]any, shares int) {
 	if p.left <= 0 {
 		b.full = true
 	}
-	b.add(source, Redact(string(text), b.extra), p.cut, false, shares)
+	redacted := Redact(string(text), b.extra)
+	n := len(b.blocks)
+	b.add(source, redacted, p.cut, false, shares)
+	if len(b.blocks) > n {
+		b.blocks[n].Hidden = p.hidden || redacted != string(text)
+	}
 }
 
 // pruner copies a value, redacting its strings, until about left bytes have
 // been kept.
 type pruner struct {
-	left  int
-	cut   bool
-	extra []*regexp.Regexp
+	left int
+	cut  bool
+	// hidden is set once redaction has changed a key or a value.
+	hidden bool
+	extra  []*regexp.Regexp
 }
 
 func (p *pruner) prune(v any) any {
@@ -425,6 +445,8 @@ func (p *pruner) prune(v any) any {
 		if cut {
 			p.cut = true
 			s += " " + truncatedMark
+		} else if s != v {
+			p.hidden = true
 		}
 		return s
 	case map[string]any:
@@ -434,7 +456,12 @@ func (p *pruner) prune(v any) any {
 				p.cut = true
 				break
 			}
-			key, _ := redactHead(k, maxLineBytes, p.extra)
+			key, cut := redactHead(k, maxLineBytes, p.extra)
+			if cut {
+				p.cut = true
+			} else if key != k {
+				p.hidden = true
+			}
 			p.left -= len(key) + 2
 			out[key] = p.prune(v[k])
 		}

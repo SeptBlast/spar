@@ -17,7 +17,18 @@ const ConflictDialog = lazy(() => import('@/features/editor/ConflictDialog').the
  * applied at resourceVersion, that of the object the model was shown, so a
  * change made since is a conflict.
  */
-export function FixDiff({ objRef, patch, resourceVersion }: { objRef: ObjectRef; patch: string; resourceVersion: string }) {
+export function FixDiff({
+  objRef,
+  patch,
+  resourceVersion,
+  onDiscard,
+}: {
+  objRef: ObjectRef
+  patch: string
+  resourceVersion: string
+  /** The user discarded the fix in the conflict view: stop offering it. */
+  onDiscard?(): void
+}) {
   const t = useTransport()
   const { readOnly } = useClusterGuards(objRef.cluster)
   const [live, setLive] = useState<KubeObject | null>(null)
@@ -120,9 +131,9 @@ export function FixDiff({ objRef, patch, resourceVersion }: { objRef: ObjectRef;
               setConflict(false)
               setApplied(true)
             }}
-            onDiscard={(latest) => {
+            onDiscard={() => {
               setConflict(false)
-              setLive(latest)
+              onDiscard?.()
             }}
             onCancel={() => setConflict(false)}
           />

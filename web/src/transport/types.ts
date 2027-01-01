@@ -107,6 +107,8 @@ export interface AIAnswer {
   patch?: string
   /** The patch is for exactly this object and may be offered to Apply. */
   patchApplies?: boolean
+  /** Why the patch cannot be applied. */
+  patchBlocked?: string
   /** Of such a patch: the version of the object the model was shown. */
   resourceVersion?: string
 }

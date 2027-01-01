@@ -61,7 +61,9 @@ func ExplainBlocks(ctx context.Context, path string, field apischema.Field, unkn
 	}
 	text, cut := redactHead(s.String(), b.room("schema", 1), extra)
 	b.add("schema", text, cut, false, 1)
-	if obj != nil && !b.full && (path == "" || path == "status" || strings.HasPrefix(path, "status.")) {
+	// The path was checked by whoever looked its field up.
+	segments, _ := apischema.ParsePath(path)
+	if obj != nil && !b.full && (path == "" || len(segments) > 0 && segments[0].Name == "status") {
 		b.status(obj)
 	}
 	if !b.full {

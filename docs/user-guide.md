@@ -493,9 +493,9 @@ In the **YAML** tab, right-click and choose **Explain this field** (the field th
 
 ### Suggested fixes
 
-When Diagnose suggests a fix for the object you asked about, Spar shows the lines it would change against the live object, as Apply reads the patch (comments and layout are dropped, and `status` and the last-applied annotation stay as they are). **Apply** saves it like the YAML editor does: read-only clusters are refused, and production confirmations and the audit log apply. It is applied against the version of the object the model was shown, so if the object changed since, you get the conflict view. The `kubectl apply -f -` equivalent can be copied; it runs against kubectl's current context.
+When Diagnose suggests a fix for the object you asked about, Spar shows the lines it would change against the live object, as Apply reads the patch (comments and layout are dropped, and `status` and the last-applied annotation stay as they are). **Apply** saves it like the YAML editor does: read-only clusters are refused, and production confirmations and the audit log apply. It is applied against the version of the object the model was shown, so if the object changed since, you get the conflict view; **Discard mine** there drops the suggestion. The `kubectl apply -f -` equivalent can be copied; it runs against kubectl's current context.
 
-A suggestion is shown as text only, without Apply, if it is not exactly this object (kind, name and namespace), if the object is a Secret, if it holds `[REDACTED]` or `[truncated]` values, if the object did not fit the model's context whole, or if the object holds characters that redaction changes (such as Windows line endings or invisible format characters).
+A suggestion is shown as text only, without Apply, if it is not exactly this object (kind, name and namespace), if the object is a Secret, if Spar hid or changed any of its values before sending it (a password in an environment variable, or a match of your redaction patterns), if it holds `[REDACTED]` or `[truncated]` values, if the object did not fit the model's context whole, or if the object holds characters that redaction changes (such as Windows line endings or invisible format characters).
 
 ### Cluster tags
 

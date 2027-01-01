@@ -28,7 +28,7 @@ export function AIThread({
       )}
       {run?.status === 'preparing' && <p role="status">Gathering evidence…</p>}
       {text && <p className="whitespace-pre-wrap">{text}</p>}
-      {run?.answer && <AnswerCard answer={run.answer} objRef={thread.ref} onSelect={onSelect} />}
+      {run?.answer && <AnswerCard answer={run.answer} objRef={thread.ref} onSelect={onSelect} onDiscardFix={thread.dismissFix} />}
       {run?.status === 'streaming' && <p role="status">Waiting for the reply…</p>}
       {run?.status === 'stopped' && <p role="status">Stopped.</p>}
       {run?.status === 'error' && (

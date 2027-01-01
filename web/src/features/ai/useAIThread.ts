@@ -220,8 +220,20 @@ export function useAIThread(ref: ObjectRef, paneId: string) {
   }
 
   // Cancelling the preview and stopping a reply are the same: drop the run.
+  // The conflict view's "Discard mine": the fix was made from an old object.
+  const dismissFix = () =>
+    update((x) =>
+      x.run?.answer
+        ? {
+            ...x,
+            run: { ...x.run, answer: { ...x.run.answer, patchApplies: false, patchBlocked: 'You discarded this fix. Ask again for a new one.' } },
+          }
+        : x,
+    )
+
   return {
     ...thread,
+    dismissFix,
     ref,
     diagnose: () => begin('diagnose'),
     explain: (path: string) => begin('explain', path),

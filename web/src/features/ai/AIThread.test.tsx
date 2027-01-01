@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePanes } from '@/state/panes'
 import { renderWithSpar } from '@/test/spar'
 import { SparError } from '@/transport/transport'
@@ -9,6 +9,8 @@ import type { MemoryHandlers, MemoryTransport } from '@/transport/memory'
 import type { AIEvent, AIRequest, AISettings, ObjectRef, Settings } from '@/transport/types'
 import { AIThread } from './AIThread'
 import { useAIThread, useAIThreads } from './useAIThread'
+
+vi.mock('@/lib/monaco', () => import('@/test/monacoMock'))
 
 const POD: ObjectRef = { cluster: 'c1', gvr: { group: '', version: 'v1', resource: 'pods' }, namespace: 'default', name: 'web' }
 const NODE: ObjectRef = { cluster: 'c1', gvr: { group: '', version: 'v1', resource: 'nodes' }, namespace: '', name: 'n1' }
@@ -168,6 +170,36 @@ describe('AIThread reply', () => {
     await screen.findByRole('button', { name: 'Stop' })
     r.unmount()
     await waitFor(() => expect(called(r.t, 'CloseSession')).toHaveLength(2))
+  })
+})
+
+describe('AIThread suggested fix', () => {
+  it('is dismissed by discarding it in the conflict view', async () => {
+    const { t } = await renderWithSpar(
+      <Harness />,
+      handlers(
+        { preview: 'never' },
+        {
+          Get: async () => ({ ref: POD, yaml: 'a: 1\n', resourceVersion: '5', kind: 'Pod' }),
+          Apply: async () => {
+            throw new SparError('conflict', 'modified')
+          },
+        },
+      ),
+    )
+    await press('Diagnose this object')
+    await screen.findByRole('button', { name: 'Stop' })
+    await send(t, 's1', {
+      kind: 'answer',
+      answer: { likelyCause: 'c', evidence: [], nextSteps: [], patch: 'a: 2\n', patchApplies: true, resourceVersion: '4' },
+    })
+    await end(t, 's1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Apply' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard mine' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Diagnosis' })).toHaveTextContent('a: 2')
+    expect(screen.getByText('You discarded this fix. Ask again for a new one.')).toBeInTheDocument()
   })
 })
 

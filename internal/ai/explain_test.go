@@ -41,6 +41,7 @@ func TestExplainBlocks(t *testing.T) {
 
 	assert.Contains(t, text("", "", 10_000), "phase: Odd")
 	assert.Contains(t, text("status.phase", "", 10_000), "phase: Odd")
+	assert.Contains(t, text(`status["example.com/phase"]`, "", 10_000), "phase: Odd")
 
 	got = text("x", "the schema does not declare this field", 10_000)
 	assert.Contains(t, got, "unknown: the schema does not declare this field")

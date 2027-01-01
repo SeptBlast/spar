@@ -104,6 +104,9 @@ type AIAnswer struct {
 	// PatchApplies says that Patch is one object, the thread's, with nothing
 	// removed from it by redaction: only such a patch is offered to Apply.
 	PatchApplies bool `json:"patchApplies,omitempty"`
+	// PatchBlocked says why a Patch cannot be applied, when there is more to
+	// say than that it is not this object.
+	PatchBlocked string `json:"patchBlocked,omitempty"`
 	// ResourceVersion is the object's when the model's evidence was read: an
 	// Apply of Patch is made against it.
 	ResourceVersion string `json:"resourceVersion,omitempty"`
@@ -127,8 +130,9 @@ type aiThread struct {
 	system      string
 	messages    []ai.Message
 	// live and whole are as in aiPrepared.
-	live  *unstructured.Unstructured
-	whole bool
+	live   *unstructured.Unstructured
+	whole  bool
+	hidden bool
 }
 
 // aiPrepared is a checked request and what it was made for.
@@ -153,7 +157,10 @@ type aiPrepared struct {
 	// against; whole says that the model was shown all of it.
 	live  *unstructured.Unstructured
 	whole bool
-	at    time.Time // when it was previewed
+	// hidden says that values of live were removed or changed in what the
+	// model was shown.
+	hidden bool
+	at     time.Time // when it was previewed
 }
 
 // same reports whether q asks what p was previewed for, and of the same
@@ -241,13 +248,15 @@ func (c *Core) planAI(ctx context.Context, req AIRequest) (*aiPrepared, error) {
 		}
 		// What the user typed is sent as typed.
 		// The history is redacted again: patterns may have been added since.
+		out.live, out.whole, out.hidden = thread.live, thread.whole, thread.hidden
 		history := slices.Clone(thread.messages)
 		for i := range history {
-			history[i].Text = ai.Redact(history[i].Text, out.redact)
+			text := ai.Redact(history[i].Text, out.redact)
+			out.hidden = out.hidden || history[i].Role == ai.RoleUser && text != history[i].Text
+			history[i].Text = text
 		}
 		out.req = ai.ChatRequest{System: thread.system, Messages: append(history, ai.Message{Role: ai.RoleUser, Text: req.Text})}
 		out.built = true
-		out.live, out.whole = thread.live, thread.whole
 		provider, err := c.newAI(p, "") // only for its capabilities
 		if err != nil {
 			return nil, err
@@ -308,7 +317,9 @@ func (c *Core) recheckAI(p *aiPrepared) error {
 			cluster = messages[:len(messages)-1]
 		}
 		for i := range cluster {
-			cluster[i].Text = ai.Redact(cluster[i].Text, redact)
+			text := ai.Redact(cluster[i].Text, redact)
+			p.hidden = p.hidden || cluster[i].Role == ai.RoleUser && text != cluster[i].Text
+			cluster[i].Text = text
 		}
 		p.req.Messages, p.patterns, p.redact = messages, patterns, redact
 	}
@@ -352,7 +363,9 @@ func (c *Core) buildAI(ctx context.Context, p *aiPrepared) error {
 	}
 	p.req, p.built = ai.DiagnoseRequest(target, blocks), true
 	p.live = ev.Spec
-	p.whole = slices.ContainsFunc(blocks, func(b ai.Block) bool { return strings.HasPrefix(b.Source, "spec ") && !b.Truncated })
+	if i := slices.IndexFunc(blocks, func(b ai.Block) bool { return strings.HasPrefix(b.Source, "spec ") }); i >= 0 {
+		p.whole, p.hidden = !blocks[i].Truncated, blocks[i].Hidden
+	}
 	return nil
 }
 
@@ -638,7 +651,7 @@ func (c *Core) keepThread(id string, p *aiPrepared, reply string) {
 	}
 	c.aiThreads[id] = &aiThread{
 		feature: p.feature, scope: p.scope, used: p.used,
-		object: p.ref, live: p.live, whole: p.whole, provider: p.provider.Name, system: p.req.System,
+		object: p.ref, live: p.live, whole: p.whole, hidden: p.hidden, provider: p.provider.Name, system: p.req.System,
 		messages: append(slices.Clip(p.req.Messages), ai.Message{Role: ai.RoleAssistant, Text: reply}),
 	}
 }
@@ -652,7 +665,9 @@ func (c *Core) aiAnswerOf(ctx context.Context, p *aiPrepared, a ai.Answer) *AIAn
 	if err != nil {
 		types = &typeSet{} // no links, no Apply
 	}
-	if fixed, ok := fixPatch(types, p, a.Patch); ok {
+	if p.hidden && a.Patch != "" {
+		out.PatchBlocked = "Spar hid values in this object, so it can't apply a full replacement safely"
+	} else if fixed, ok := fixPatch(types, p, a.Patch); ok {
 		out.Patch, out.PatchApplies, out.ResourceVersion = fixed, true, p.live.GetResourceVersion()
 	}
 	for _, f := range a.Evidence {

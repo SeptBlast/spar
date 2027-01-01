@@ -160,6 +160,14 @@ describe('FixDiff', () => {
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument()
   })
 
+  it('shows a change in an integer too large for a number', async () => {
+    const big = (n: string) => `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  id: ${n}\n`
+    await renderWithSpar(<FixDiff objRef={REF} patch={big('9007199254740992')} resourceVersion="5" />, {
+      Get: async () => obj(big('9007199254740993'), '5'),
+    })
+    await waitFor(() => expect(lines()).toEqual(['-   id: 9007199254740993', '+   id: 9007199254740992']))
+  })
+
   it('opens the conflict view when the object moved on', async () => {
     let rv = '5'
     await show({
@@ -211,6 +219,14 @@ describe('FixDiff', () => {
 })
 
 describe('AnswerCard patch', () => {
+  it('says why a fix cannot be applied', async () => {
+    await renderWithSpar(
+      <AnswerCard answer={{ ...answer, patchBlocked: 'Spar hid values in this object' }} objRef={REF} onSelect={() => {}} />,
+    )
+    expect(screen.getByText('Spar hid values in this object')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Apply/ })).not.toBeInTheDocument()
+  })
+
   const answer: AIAnswer = { likelyCause: 'c', evidence: [], nextSteps: [], patch }
   it('is text only unless it is for this object', async () => {
     const { t } = await renderWithSpar(<AnswerCard answer={answer} objRef={REF} onSelect={() => {}} />)

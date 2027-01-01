@@ -6,11 +6,13 @@ export function AnswerCard({
   answer,
   objRef,
   onSelect,
+  onDiscardFix,
 }: {
   answer: AIAnswer
   /** The object asked about, which a fix is for. */
   objRef: ObjectRef
   onSelect(ref: ObjectRef): void
+  onDiscardFix?(): void
 }) {
   return (
     <section aria-label="Diagnosis" className="space-y-2 rounded border p-3">
@@ -47,12 +49,12 @@ export function AnswerCard({
       )}
       {answer.patch &&
         (answer.patchApplies && answer.resourceVersion ? (
-          <FixDiff key={answer.patch} objRef={objRef} patch={answer.patch} resourceVersion={answer.resourceVersion} />
+          <FixDiff key={answer.patch} objRef={objRef} patch={answer.patch} resourceVersion={answer.resourceVersion} onDiscard={onDiscardFix} />
         ) : (
           <>
             <h3 className="font-semibold">Suggested patch (not applied)</h3>
             <p className="text-muted-foreground">
-              It cannot be applied from here: it is not exactly this object, or it lacks values that were not sent.
+              {answer.patchBlocked ?? 'It cannot be applied from here: it is not exactly this object, or it lacks values that were not sent.'}
             </p>
             <pre tabIndex={0} className="overflow-auto rounded border bg-muted/30 p-2">
               {answer.patch}

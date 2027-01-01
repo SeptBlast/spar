@@ -399,3 +399,56 @@ func TestFix_RejectsWhatDoesNotRoundTrip(t *testing.T) {
 	answer := fixFor(t, f, model, deployRef, meta("  annotations:\n    a: \"true\"\n  labels:\n    x: \"1\"\n"))
 	assert.True(t, answer.PatchApplies)
 }
+
+// A full replacement made from a redacted copy would drop or change what the
+// model never saw.
+func TestFix_ObjectWithHiddenValues(t *testing.T) {
+	const why = "Spar hid values in this object, so it can't apply a full replacement safely"
+	env := func(u *unstructured.Unstructured) {
+		u.Object["spec"] = map[string]any{"replicas": int64(2), "env": []any{map[string]any{"name": "DB_PASSWORD", "value": "hunter2"}}}
+	}
+	label := func(u *unstructured.Unstructured) { u.SetLabels(map[string]string{"team": "acme-internal"}) }
+	key := func(u *unstructured.Unstructured) {
+		u.SetAnnotations(map[string]string{strings.Repeat("k", 5000): "v"})
+	}
+	for name, c := range map[string]struct {
+		change   func(*unstructured.Unstructured)
+		patterns []string
+		why      string
+	}{
+		"env":          {env, nil, why},
+		"user pattern": {label, []string{"acme-[a-z]+"}, why},
+		"long key":     {key, nil, ""},
+	} {
+		f, model := explainFixture(t)
+		s, err := f.core.GetSettings(context.Background())
+		require.NoError(t, err)
+		s.AI.Redact = c.patterns
+		require.NoError(t, f.core.SaveSettings(context.Background(), s))
+		setObject(t, f, deployRef, c.change)
+		answer := fixFor(t, f, model, deployRef, deployPatch("web", "3"))
+		assert.False(t, answer.PatchApplies, name)
+		assert.Equal(t, c.why, answer.PatchBlocked, name)
+	}
+}
+
+// Patterns added between two messages hide from the model what it saw before.
+func TestFix_FollowUpUnderNewPatterns(t *testing.T) {
+	f, model := explainFixture(t)
+	block, err := json.Marshal(map[string]any{"likelyCause": "c", "patch": deployPatch("web", "3")})
+	require.NoError(t, err)
+	model.events = textReply("```json\n" + string(block) + "\n```")
+	first := runAIToEnd(t, f, diagnose(deployRef))
+	s, err := f.core.GetSettings(context.Background())
+	require.NoError(t, err)
+	s.AI.Redact = []string{"replicas"}
+	require.NoError(t, f.core.SaveSettings(context.Background(), s))
+	events := runAIToEnd(t, f, AIRequest{Feature: "diagnose", ThreadID: first[0].ThreadID, Text: "again"})
+	for _, e := range events {
+		if e.Kind == aiAnswer {
+			assert.False(t, e.Answer.PatchApplies)
+			return
+		}
+	}
+	t.Fatal("no answer")
+}
