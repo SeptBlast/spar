@@ -138,7 +138,7 @@ describe('Settings → Metrics', () => {
       })
       await userEvent.click(d.getByRole('radio', { name: 'Direct URL' }))
       // user-event reads [ as the start of a key name.
-      await userEvent.type(d.getByRole('textbox', { name: 'URL' }), url.replace('[', '[['))
+      await userEvent.type(d.getByRole('textbox', { name: 'URL' }), url.replaceAll('[', '[['))
       await userEvent.selectOptions(d.getByRole('combobox', { name: 'Authentication' }), 'bearer')
       await userEvent.type(d.getByLabelText('Token'), 'tok')
       await userEvent.click(d.getByRole('button', { name: 'Save' }))
