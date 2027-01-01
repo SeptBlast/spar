@@ -492,6 +492,11 @@ func (a *App) StartAI(req core.AIRequest) (string, error) {
 	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.StartAI(ctx, req) })
 }
 
+// CancelAIPreview binds core.API.CancelAIPreview.
+func (a *App) CancelAIPreview(token string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.CancelAIPreview(ctx, token) })
+}
+
 // Debug binds core.API.Debug.
 func (a *App) Debug() (core.DebugInfo, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.DebugInfo, error) { return api.Debug(ctx) })

@@ -185,3 +185,73 @@ func TestStartAI_LogErrors(t *testing.T) {
 		})
 	}
 }
+
+// previewPod is the preview of a pod "api" in a fixture holding it.
+func previewPod(t *testing.T, f *fixture) string {
+	t.Helper()
+	saveAI(t, f, config.AI{Providers: []config.AIProvider{{Name: "p", Kind: "openaicompat", BaseURL: "http://localhost:1/v1", Model: "m"}}})
+	p, err := f.core.PreviewAI(context.Background(), diagnose(stream.ObjectRef{Cluster: "dev", GVR: podGVR, Namespace: "default", Name: "api"}))
+	require.NoError(t, err)
+	return p.Body
+}
+
+func TestAIEvidence_EphemeralContainerLogs(t *testing.T) {
+	f := newFixture(t, object("v1", "Pod", "default", "api", map[string]any{
+		"status": map[string]any{"ephemeralContainerStatuses": []any{
+			map[string]any{"name": "debugger-x", "state": map[string]any{"running": map[string]any{}}},
+		}},
+	}))
+	assert.Contains(t, previewPod(t, f), `<cluster-data source="logs debugger-x">`)
+}
+
+// An empty selector selects every pod, labelled or not.
+func TestAIEvidence_UnlabelledPod(t *testing.T) {
+	f := newFixture(t, object("v1", "Pod", "default", "api", nil))
+	dev := f.clusters["dev"]
+	add := func(o *unstructured.Unstructured, resource string) {
+		require.NoError(t, dev.dyn.Tracker().Create(o.GroupVersionKind().GroupVersion().WithResource(resource), o, "default"))
+	}
+	add(object("policy/v1", "PodDisruptionBudget", "default", "all-pdb", map[string]any{"spec": map[string]any{"selector": map[string]any{}}}), "poddisruptionbudgets")
+	add(object("policy/v1", "PodDisruptionBudget", "default", "none-pdb", map[string]any{"spec": map[string]any{}}), "poddisruptionbudgets")
+	add(object("networking.k8s.io/v1", "NetworkPolicy", "default", "all-np", map[string]any{"spec": map[string]any{"podSelector": map[string]any{}}}), "networkpolicies")
+	add(object("autoscaling/v2", "HorizontalPodAutoscaler", "default", "hpa", map[string]any{
+		"spec": map[string]any{"scaleTargetRef": map[string]any{"kind": "Pod", "name": "api"}},
+	}), "horizontalpodautoscalers")
+	add(object("v1", "Service", "default", "no-selector", nil), "services")
+	_, _, related := evidenceSources(t, f, stream.ObjectRef{Cluster: "dev", GVR: podGVR, Namespace: "default", Name: "api"})
+	assert.Equal(t, []string{"HorizontalPodAutoscaler hpa", "PodDisruptionBudget all-pdb", "NetworkPolicy all-np"}, related)
+}
+
+func TestAIEvidence_ListContinues(t *testing.T) {
+	pdb := func(name string, selector map[string]any) unstructured.Unstructured {
+		return *object("policy/v1", "PodDisruptionBudget", "default", name, map[string]any{"spec": map[string]any{"selector": selector}})
+	}
+	for name, endless := range map[string]bool{"second page": false, "endless": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, object("v1", "Pod", "default", "api", nil))
+			pages := 0
+			f.clusters["dev"].dyn.PrependReactor("list", "poddisruptionbudgets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+				pages++
+				list := &unstructured.UnstructuredList{Object: map[string]any{"apiVersion": "policy/v1", "kind": "PodDisruptionBudgetList"}}
+				if a.(k8stesting.ListActionImpl).ListOptions.Continue == "" {
+					list.SetContinue("next")
+					return true, list, nil
+				}
+				list.Items = []unstructured.Unstructured{pdb("later", map[string]any{})}
+				if endless {
+					list.SetContinue("next")
+				}
+				return true, list, nil
+			})
+			body := previewPod(t, f)
+			assert.Contains(t, body, "name: later")
+			if endless {
+				assert.Equal(t, maxListPages, pages)
+				assert.Contains(t, body, "<cluster-data source=\"related\">")
+			} else {
+				assert.Equal(t, 2, pages)
+				assert.NotContains(t, body, "<cluster-data source=\"related\">")
+			}
+		})
+	}
+}

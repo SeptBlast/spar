@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { useTransport } from '@/app/spar'
+import { usePanes } from '@/state/panes'
 import { toSparError } from '@/transport/transport'
 import type { AIAnswer, AIPreview, AIProvider, AIRequest, ObjectRef, SparEvent } from '@/transport/types'
 
@@ -23,14 +24,45 @@ export interface AIThreadState {
 
 const EMPTY: AIThreadState = { run: null, inputTokens: 0, outputTokens: 0, cost: null }
 
+/** The most finished threads kept for objects to come back to. */
+const MAX_FINISHED = 20
+
 /**
- * useAIThreads keeps the threads, by pane and object, and the providers that
- * answered a previewed request, for as long as the app runs.
+ * useAIThreads keeps the threads, by pane and object, least recently used
+ * first, and the providers that answered a previewed request, for as long as
+ * the app runs. A thread is kept while its run is under way or, up to
+ * MAX_FINISHED, once it has ended, until its pane closes.
  */
 export const useAIThreads = create<{ threads: Record<string, AIThreadState>; previewed: string[] }>()(() => ({
   threads: {},
   previewed: [],
 }))
+
+const ended = (x: AIThreadState) => ['done', 'stopped', 'error'].includes(x.run?.status ?? '')
+
+const keyOf = (paneId: string, ref: ObjectRef) => JSON.stringify([paneId, ref])
+
+/** Stores a thread as the most recently used one, and evicts beyond the cap. */
+function keep(threads: Record<string, AIThreadState>, key: string, x: AIThreadState) {
+  const next = { ...threads }
+  delete next[key]
+  next[key] = x
+  const finished = Object.keys(next).filter((k) => ended(next[k]))
+  for (const k of finished.slice(0, Math.max(0, finished.length - MAX_FINISHED))) delete next[k]
+  return next
+}
+
+function drop(dropped: (key: string) => boolean) {
+  useAIThreads.setState((s) => ({ threads: Object.fromEntries(Object.entries(s.threads).filter(([k]) => !dropped(k))) }))
+}
+
+usePanes.subscribe((s, before) => {
+  if (s.panes === before.panes) return
+  const closed = before.panes.filter((p) => !s.panes.some((q) => q.id === p.id))
+  if (closed.length) drop((k) => closed.some((p) => k.startsWith(`[${JSON.stringify(p.id)},`)))
+})
+
+let previews = 0
 
 function costOf(p: AIProvider | undefined, input: number, output: number): number | null {
   if (!p?.priceInPerMTok && !p?.priceOutPerMTok) return null
@@ -44,15 +76,21 @@ function costOf(p: AIProvider | undefined, input: number, output: number): numbe
  */
 export function useAIThread(ref: ObjectRef, paneId: string) {
   const t = useTransport()
-  const key = JSON.stringify([paneId, ref])
+  const key = keyOf(paneId, ref)
   const thread = useAIThreads((s) => s.threads[key]) ?? EMPTY
   // Moves on whenever what is running is no longer wanted.
   const seq = useRef(0)
   const live = useRef<(() => void) | null>(null)
   const pending = useRef<{ req: AIRequest; provider?: AIProvider } | null>(null)
+  // The token of the preview being gathered.
+  const gathering = useRef<string | null>(null)
 
-  const update = (fn: (x: AIThreadState) => AIThreadState) =>
-    useAIThreads.setState((s) => ({ threads: { ...s.threads, [key]: fn(s.threads[key] ?? EMPTY) } }))
+  // Only diagnose makes a thread: nothing else may bring back a dropped one.
+  const update = (fn: (x: AIThreadState) => AIThreadState, create = false) =>
+    useAIThreads.setState((s) => {
+      const x = s.threads[key] ?? (create ? EMPTY : undefined)
+      return x ? { threads: keep(s.threads, key, fn(x)) } : s
+    })
   const patch = (run: Partial<AIRun>) => update((x) => (x.run ? { ...x, run: { ...x.run, ...run } } : x))
 
   const stop = () => {
@@ -60,6 +98,9 @@ export function useAIThread(ref: ObjectRef, paneId: string) {
     live.current?.()
     live.current = null
     pending.current = null
+    // Ends its reads of the cluster.
+    if (gathering.current) t.call('CancelAIPreview', gathering.current).catch(() => {})
+    gathering.current = null
     update((x) => {
       const status = x.run?.status
       // Nothing was sent yet: there is nothing to keep.
@@ -68,7 +109,15 @@ export function useAIThread(ref: ObjectRef, paneId: string) {
     })
   }
 
-  useEffect(() => stop, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(
+    () => () => {
+      stop()
+      // Deselected: only a run that ended is worth coming back to.
+      const x = useAIThreads.getState().threads[key]
+      if (x && !ended(x)) drop((k) => k === key)
+    },
+    [], // eslint-disable-line react-hooks/exhaustive-deps
+  )
 
   const fail = (reason: unknown) => patch({ status: 'error', error: toSparError(reason).message })
 
@@ -136,7 +185,7 @@ export function useAIThread(ref: ObjectRef, paneId: string) {
   const diagnose = async () => {
     stop()
     const mine = ++seq.current
-    update((x) => ({ ...x, run: { status: 'preparing', text: '' } }))
+    update((x) => ({ ...x, run: { status: 'preparing', text: '' } }), true)
     try {
       const ai = (await t.call('GetSettings')).ai
       const name = ai?.default || ai?.providers[0]?.name
@@ -145,7 +194,10 @@ export function useAIThread(ref: ObjectRef, paneId: string) {
       if (seq.current !== mine) return
       const mode = ai?.preview ?? 'first'
       if (name && (mode === 'always' || (mode === 'first' && !useAIThreads.getState().previewed.includes(name)))) {
-        const preview = await t.call('PreviewAI', req)
+        const token = `ai-${Date.now().toString(36)}-${++previews}`
+        gathering.current = token
+        const preview = await t.call('PreviewAI', { ...req, cancelToken: token })
+        if (gathering.current === token) gathering.current = null
         if (seq.current !== mine) return
         // Cancel forgets the id, so what was shown is never sent.
         pending.current = { req: { ...req, previewId: preview.previewId }, provider }

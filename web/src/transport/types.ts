@@ -85,6 +85,8 @@ export interface AIRequest {
   threadId?: string
   /** Send exactly what PreviewAI returned under this id. */
   previewId?: string
+  /** Names a PreviewAI call for CancelAIPreview. */
+  cancelToken?: string
 }
 
 /** core.AIPreview: what StartAI would send, and where. */
@@ -1151,6 +1153,8 @@ export interface ApiMethods {
   PreviewAI(req: AIRequest): Promise<AIPreview>
   /** Sends it; the reply arrives as session-data events. */
   StartAI(req: AIRequest): Promise<string>
+  /** Stops a running PreviewAI and its reads. */
+  CancelAIPreview(token: string): Promise<void>
   OpenExec(req: ExecRequest): Promise<string>
   SessionInput(id: string, data: string): Promise<void>
   SessionResize(id: string, cols: number, rows: number): Promise<void>
@@ -1309,6 +1313,7 @@ export const API_METHODS = [
   'TestAIProvider',
   'PreviewAI',
   'StartAI',
+  'CancelAIPreview',
   'QueryMetrics',
   'GPUMetrics',
   'Debug',

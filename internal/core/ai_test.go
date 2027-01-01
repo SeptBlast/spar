@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -30,17 +31,27 @@ type scriptedAI struct {
 	// hang keeps the stream open until it is cancelled; cancelled closes then.
 	hang      bool
 	cancelled chan struct{}
+	// window is the context window, 100k when zero; during runs in Stream.
+	window int
+	during func()
 }
 
 func (s *scriptedAI) Name() string { return "p" }
 func (s *scriptedAI) Capabilities() ai.Caps {
-	return ai.Caps{ContextWindow: 100_000, Local: s.local}
+	window := s.window
+	if window == 0 {
+		window = 100_000
+	}
+	return ai.Caps{ContextWindow: window, Local: s.local}
 }
 
 func (s *scriptedAI) Stream(ctx context.Context, req ai.ChatRequest) (<-chan ai.Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reqs = append(s.reqs, req)
+	if s.during != nil {
+		s.during()
+	}
 	ch := make(chan ai.Event, len(s.events))
 	for _, ev := range s.events {
 		ch <- ev
@@ -502,7 +513,7 @@ func (k *blockingKeys) Get(account string) (string, error) {
 }
 
 // startAtKey starts a diagnosis and holds it in the read of the API key.
-func startAtKey(t *testing.T, f *fixture) (id string, release func()) {
+func startAtKey(t *testing.T, f *fixture, request func() AIRequest) (id string, release func()) {
 	t.Helper()
 	keys := &blockingKeys{fakeSecrets: &fakeSecrets{values: map[string]string{}}, entered: make(chan struct{}, 1), release: make(chan struct{})}
 	release = sync.OnceFunc(func() { close(keys.release) })
@@ -510,8 +521,9 @@ func startAtKey(t *testing.T, f *fixture) (id string, release func()) {
 	f.core.aiKeys = keys.fakeSecrets
 	require.NoError(t, f.core.SetAIKey(context.Background(), "p", "k", "http://localhost:1"))
 	f.audit.reset()
+	req := request() // with the key saved, as StartAI will find it
 	f.core.aiKeys = keys
-	id, err := f.core.StartAI(context.Background(), diagnose(aiRef))
+	id, err := f.core.StartAI(context.Background(), req)
 	require.NoError(t, err)
 	<-keys.entered
 	return id, release
@@ -519,7 +531,7 @@ func startAtKey(t *testing.T, f *fixture) (id string, release func()) {
 
 func TestStartAI_StopWhileReadingKey(t *testing.T) {
 	f, model := diagnoseFixture(t, false)
-	id, release := startAtKey(t, f)
+	id, release := startAtKey(t, f, func() AIRequest { return diagnose(aiRef) })
 	require.NoError(t, f.core.CloseSession(context.Background(), id))
 	release()
 	waitClosed(t, f, id)
@@ -529,7 +541,7 @@ func TestStartAI_StopWhileReadingKey(t *testing.T) {
 
 func TestStartAI_PolicyChangeWhileReadingKey(t *testing.T) {
 	f, model := diagnoseFixture(t, false)
-	id, release := startAtKey(t, f)
+	id, release := startAtKey(t, f, func() AIRequest { return diagnose(aiRef) })
 	setPolicy(t, f, "dev", config.AIPolicyOff)
 	release()
 	waitClosed(t, f, id)
@@ -696,4 +708,134 @@ func TestStartAI_FollowUpRedactsHistory(t *testing.T) {
 	assert.NotContains(t, sent, "cm1")
 	assert.Contains(t, sent, "</cluster-data>")
 	assert.Contains(t, sent, "and now?")
+}
+
+func sessionError(t *testing.T, f *fixture, id string) *apierr.Error {
+	t.Helper()
+	ev, ok := f.events.find(func(e event.Event) bool {
+		a, is := e.AI.(AIEvent)
+		return e.SessionID == id && is && a.Error != nil
+	})
+	require.True(t, ok, "no error event")
+	return ev.AI.(AIEvent).Error
+}
+
+// The provider is read again right before the send.
+func TestStartAI_LocalTurnedOffWhileReadingKey(t *testing.T) {
+	f, model := diagnoseFixture(t, true)
+	setPolicy(t, f, "dev", config.AIPolicyLocalOnly)
+	id, release := startAtKey(t, f, func() AIRequest { return diagnose(aiRef) })
+	s := savedAI(t, f)
+	s.Providers[0].Local = false
+	saveAI(t, f, s)
+	release()
+	waitClosed(t, f, id)
+	assert.Empty(t, model.requests())
+	assert.Equal(t, apierr.Forbidden, sessionError(t, f, id).Code)
+}
+
+func TestStartAI_ModelChangedWhileReadingKey(t *testing.T) {
+	f, model := diagnoseFixture(t, false)
+	id, release := startAtKey(t, f, func() AIRequest { return diagnose(aiRef) })
+	s := savedAI(t, f)
+	s.Providers[0].Model = "other"
+	saveAI(t, f, s)
+	release()
+	waitClosed(t, f, id)
+	assert.Empty(t, model.requests())
+	assert.Equal(t, apierr.Conflict, sessionError(t, f, id).Code)
+}
+
+func TestStartAI_PatternAddedWhileReadingKey(t *testing.T) {
+	addPattern := func(t *testing.T, f *fixture) {
+		s := savedAI(t, f)
+		s.Redact = []string{"cm1"}
+		saveAI(t, f, s)
+	}
+	t.Run("built at send", func(t *testing.T) {
+		f, model := diagnoseFixture(t, false)
+		id, release := startAtKey(t, f, func() AIRequest { return diagnose(aiRef) })
+		addPattern(t, f)
+		release()
+		waitClosed(t, f, id)
+		require.Len(t, model.requests(), 1)
+		assert.NotContains(t, ai.RequestBody(model.requests()[0]), "cm1")
+	})
+	t.Run("previewed", func(t *testing.T) {
+		f, model := diagnoseFixture(t, false)
+		id, release := startAtKey(t, f, func() AIRequest { return previewAs(t, f, diagnose(aiRef)) })
+		addPattern(t, f)
+		release()
+		waitClosed(t, f, id)
+		assert.Empty(t, model.requests(), "what was shown is no longer what would be sent")
+		assert.Equal(t, apierr.Conflict, sessionError(t, f, id).Code)
+	})
+}
+
+func TestStartAI_FollowUpOverBudget(t *testing.T) {
+	ctx := context.Background()
+	f, model := diagnoseFixture(t, false)
+	model.window = 8_000
+	thread := runAIToEnd(t, f, diagnose(aiRef))[0].ThreadID
+	runAIToEnd(t, f, AIRequest{Feature: "diagnose", ThreadID: thread, Text: "short"})
+	long := AIRequest{Feature: "diagnose", ThreadID: thread, Text: strings.Repeat("word ", 4_000)}
+	for _, call := range []func() error{
+		func() error { _, err := f.core.StartAI(ctx, long); return err },
+		func() error { _, err := f.core.PreviewAI(ctx, long); return err },
+	} {
+		err := call()
+		require.Error(t, err)
+		assert.Equal(t, apierr.Invalid, codeOf(t, err))
+		assert.Contains(t, msgOf(t, err), "context window")
+	}
+	assert.Len(t, model.requests(), 2)
+}
+
+// The content log uses the patterns there are when it is written.
+func TestStartAI_ContentLogUsesCurrentPatterns(t *testing.T) {
+	f, model := diagnoseFixture(t, false)
+	s := savedAI(t, f)
+	s.LogContent = true
+	saveAI(t, f, s)
+	s = savedAI(t, f)
+	s.Redact = []string{"zebra-[0-9]+"}
+	model.events = textReply("the reply names zebra-7")
+	model.during = func() { saveAI(t, f, s) }
+	runAIToEnd(t, f, diagnose(aiRef))
+	content, err := os.ReadFile(filepath.Join(f.dir, "ai-content.log"))
+	require.NoError(t, err)
+	assert.Contains(t, string(content), "the reply names")
+	assert.NotContains(t, string(content), "zebra-")
+}
+
+func TestPreviewAI_Cancel(t *testing.T) {
+	for name, cancel := range map[string]func(*fixture) error{
+		"cancel": func(f *fixture) error { return f.core.CancelAIPreview(context.Background(), "tok") },
+		"reload": func(f *fixture) error { return f.core.FrontendReady(context.Background()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := diagnoseFixture(t, false)
+			f.clusters["dev"].kube.ClearActions()
+			entered, release := blockGet(f)
+			t.Cleanup(release)
+			req := diagnose(aiRef)
+			req.CancelToken = "tok"
+			result := make(chan error, 1)
+			go func() {
+				_, err := f.core.PreviewAI(context.Background(), req)
+				result <- err
+			}()
+			<-entered
+			require.NoError(t, cancel(f))
+			release()
+			assert.Error(t, <-result)
+			for _, a := range f.clusters["dev"].kube.Actions() {
+				assert.NotEqual(t, "events", a.GetResource().Resource, "read after cancel")
+			}
+			assert.Empty(t, f.core.aiPreviews)
+			assert.Empty(t, f.core.aiCancels)
+		})
+	}
+	f, _ := diagnoseFixture(t, false)
+	require.NoError(t, f.core.CancelAIPreview(context.Background(), "unknown"))
 }

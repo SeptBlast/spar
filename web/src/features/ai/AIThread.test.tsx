@@ -2,10 +2,11 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { usePanes } from '@/state/panes'
 import { renderWithSpar } from '@/test/spar'
 import { SparError } from '@/transport/transport'
 import type { MemoryHandlers, MemoryTransport } from '@/transport/memory'
-import type { AIEvent, AISettings, ObjectRef, Settings } from '@/transport/types'
+import type { AIEvent, AIRequest, AISettings, ObjectRef, Settings } from '@/transport/types'
 import { AIThread } from './AIThread'
 import { useAIThread, useAIThreads } from './useAIThread'
 
@@ -27,6 +28,7 @@ function handlers(ai: Partial<AISettings> = {}, over: MemoryHandlers = {}): Memo
     PreviewAI: async () => ({ provider: 'claude', local: false, body: '[system]\nthe exact body', tokens: 7, previewId: `v${++previews}` }),
     StartAI: async () => `s${++seq}`,
     CloseSession: async () => {},
+    CancelAIPreview: async () => {},
     ...over,
   }
 }
@@ -308,5 +310,83 @@ describe('AIThread in two panes on one object', () => {
     expect(await screen.findAllByRole('dialog')).toHaveLength(1)
     await press('Send')
     await waitFor(() => expect(called(t, 'StartAI')).toHaveLength(1))
+  })
+})
+
+describe('AIThread preview cancellation', () => {
+  const tokens = (t: MemoryTransport) => called(t, 'PreviewAI').map((c) => (c[1] as AIRequest).cancelToken)
+
+  it.each(['Stop', 'unmount'] as const)('cancels a preview still gathering on %s', async (how) => {
+    const r = await renderWithSpar(<Harness />, handlers({}, { PreviewAI: () => new Promise<never>(() => {}) }))
+    await press('Diagnose this object')
+    await waitFor(() => expect(called(r.t, 'PreviewAI')).toHaveLength(1))
+    expect(called(r.t, 'CancelAIPreview')).toHaveLength(0)
+    if (how === 'Stop') await press('Stop')
+    else r.unmount()
+    const [token] = tokens(r.t)
+    expect(token).toBeTruthy()
+    await waitFor(() => expect(called(r.t, 'CancelAIPreview')).toEqual([['CancelAIPreview', token]]))
+  })
+
+  it('cancels nothing once the preview has arrived', async () => {
+    const { t } = await renderWithSpar(<Harness />, handlers())
+    await press('Diagnose this object')
+    await press('Cancel')
+    expect(called(t, 'CancelAIPreview')).toHaveLength(0)
+  })
+})
+
+describe('AIThread retention', () => {
+  const keys = () => Object.keys(useAIThreads.getState().threads)
+  const done = { run: { status: 'done' as const, text: 'old' }, inputTokens: 0, outputTokens: 0, cost: null }
+
+  it('keeps nothing of an object that was never diagnosed, or whose preview was cancelled', async () => {
+    const first = await renderWithSpar(<Harness />, handlers())
+    first.unmount()
+    expect(keys()).toEqual([])
+    const second = await renderWithSpar(<Harness />, handlers())
+    await press('Diagnose this object')
+    await press('Cancel')
+    second.unmount()
+    expect(keys()).toEqual([])
+  })
+
+  it('keeps a finished reply when deselected, and drops it with its pane', async () => {
+    const r = await renderWithSpar(<Harness />, handlers({ preview: 'never' }))
+    await press('Diagnose this object')
+    await send(r.t, await waitFor(() => 's1'), { kind: 'text', text: 'kept' })
+    await end(r.t, 's1')
+    r.unmount()
+    expect(keys()).toHaveLength(1)
+    act(() => {
+      usePanes.getState().split('pane-1', 'h')
+      usePanes.getState().closePane('pane-1')
+    })
+    expect(keys()).toEqual([])
+  })
+
+  it('drops a running reply with its pane for good', async () => {
+    const r = await renderWithSpar(<Harness />, handlers({ preview: 'never' }))
+    await press('Diagnose this object')
+    await screen.findByRole('button', { name: 'Stop' })
+    act(() => {
+      usePanes.getState().split('pane-1', 'h')
+      usePanes.getState().closePane('pane-1')
+    })
+    r.unmount()
+    expect(keys()).toEqual([])
+    await waitFor(() => expect(called(r.t, 'CloseSession')).toHaveLength(1))
+  })
+
+  it('keeps at most 20 finished threads, dropping the least recently used', async () => {
+    useAIThreads.setState({ threads: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`old-${i}`, done])) })
+    const r = await renderWithSpar(<Harness />, handlers({ preview: 'never' }))
+    await press('Diagnose this object')
+    await screen.findByRole('button', { name: 'Stop' })
+    await end(r.t, 's1')
+    expect(keys()).toHaveLength(20)
+    expect(keys()).not.toContain('old-0')
+    expect(keys()).toContain('old-1')
+    expect(screen.getByRole('button', { name: 'Diagnose again' })).toBeInTheDocument()
   })
 })

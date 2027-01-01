@@ -29,6 +29,8 @@ const (
 	maxOwners  = 5
 	maxRelated = 20
 	maxListed  = 500
+	// maxListPages bounds the pages of maxListed read of one list.
+	maxListPages = 5
 )
 
 var (
@@ -212,7 +214,7 @@ func (g *gatherer) podLogs(obj *unstructured.Unstructured) {
 		g.logs = append(g.logs, l)
 		g.ev.Logs = append(g.ev.Logs, ai.ContainerLogs{Container: container, Previous: previous, Log: l})
 	}
-	for _, s := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
+	for _, s := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses) {
 		if s.State.Running == nil && s.State.Terminated == nil && s.RestartCount == 0 {
 			continue // it never started: there is no log
 		}
@@ -224,8 +226,12 @@ func (g *gatherer) podLogs(obj *unstructured.Unstructured) {
 }
 
 func (g *gatherer) add(obj *unstructured.Unstructured) {
-	if obj != nil && len(g.ev.Related) < maxRelated {
+	switch {
+	case obj == nil:
+	case len(g.ev.Related) < maxRelated:
 		g.ev.Related = append(g.ev.Related, obj)
+	default:
+		g.ev.RelatedTruncated = true
 	}
 }
 
@@ -241,16 +247,27 @@ func (g *gatherer) get(gvr resources.GVR, namespace, name string) *unstructured.
 	return obj
 }
 
+// list reads up to maxListPages pages of a list, and says so when there are
+// more.
 func (g *gatherer) list(gvr resources.GVR, selector string) []unstructured.Unstructured {
-	if g.stopped() {
-		return nil
+	var out []unstructured.Unstructured
+	opts := metav1.ListOptions{LabelSelector: selector, Limit: maxListed}
+	for page := 1; !g.stopped(); page++ {
+		list, err := g.conn.Dynamic.Resource(gvr.ToSchema()).Namespace(g.ref.Namespace).List(g.ctx, opts)
+		if g.skipped(err) {
+			g.ev.RelatedTruncated = g.ev.RelatedTruncated || page > 1
+			break
+		}
+		out = append(out, list.Items...)
+		if opts.Continue = list.GetContinue(); opts.Continue == "" {
+			break
+		}
+		if page == maxListPages {
+			g.ev.RelatedTruncated = true
+			break
+		}
 	}
-	list, err := g.conn.Dynamic.Resource(gvr.ToSchema()).Namespace(g.ref.Namespace).
-		List(g.ctx, metav1.ListOptions{LabelSelector: selector, Limit: maxListed})
-	if g.skipped(err) {
-		return nil
-	}
-	return list.Items
+	return out
 }
 
 // matches reports whether the label selector at path of obj matches set.
@@ -267,14 +284,17 @@ func matches(obj map[string]any, set labels.Set, path ...string) bool {
 	return err == nil && sel.Matches(set)
 }
 
-// podLabelsOf is the labels of obj's pods: its own for a pod, else those of
-// its pod template.
-func podLabelsOf(ref stream.ObjectRef, obj *unstructured.Unstructured) labels.Set {
+// podLabelsOf is the labels of obj's pods, which may be none: its own for a
+// pod, else those of its pod template. ok is false when obj has no pods.
+func podLabelsOf(ref stream.ObjectRef, obj *unstructured.Unstructured) (set labels.Set, ok bool) {
 	if ref.GVR.Group == "" && ref.GVR.Resource == "pods" {
-		return obj.GetLabels()
+		return obj.GetLabels(), true
+	}
+	if _, ok, _ := unstructured.NestedMap(obj.Object, "spec", "template", "spec"); !ok {
+		return nil, false
 	}
 	m, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "template", "metadata", "labels")
-	return m
+	return m, true
 }
 
 // claimsOf is the names of the PVCs obj's pod, or pod template, mounts.
@@ -331,17 +351,19 @@ func (g *gatherer) related(obj *unstructured.Unstructured, owners []metav1.Owner
 		g.add(claim)
 		volume(claim)
 	}
-	set := podLabelsOf(g.ref, obj)
-	if set == nil {
-		return
+	set, hasPods := podLabelsOf(g.ref, obj)
+	var services []unstructured.Unstructured
+	if hasPods {
+		services = g.list(servicesGVR, "")
 	}
-	for _, s := range g.list(servicesGVR, "") {
+	for _, s := range services {
 		selector, _, _ := unstructured.NestedStringMap(s.Object, "spec", "selector")
 		if len(selector) > 0 && labels.SelectorFromSet(selector).Matches(set) {
 			g.add(&s)
 			slicesOf(s.GetName())
 		}
 	}
+	// An autoscaler names its target, which needs no labels.
 	targets := append([]metav1.OwnerReference{{Kind: obj.GetKind(), Name: obj.GetName()}}, owners...)
 	for _, h := range g.list(hpasGVR, "") {
 		kind, name := field(&h, "spec", "scaleTargetRef", "kind"), field(&h, "spec", "scaleTargetRef", "name")
@@ -349,6 +371,10 @@ func (g *gatherer) related(obj *unstructured.Unstructured, owners []metav1.Owner
 			g.add(&h)
 		}
 	}
+	if !hasPods {
+		return
+	}
+	// An empty selector selects every pod of the namespace.
 	for _, p := range g.list(pdbsGVR, "") {
 		if matches(p.Object, set, "spec", "selector") {
 			g.add(&p)

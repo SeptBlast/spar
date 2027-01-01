@@ -72,6 +72,8 @@ type API interface {
 	// session. Both read the cluster only, allowed on read-only clusters.
 	PreviewAI(ctx context.Context, req AIRequest) (AIPreview, error)
 	StartAI(ctx context.Context, req AIRequest) (string, error)
+	// CancelAIPreview stops a running PreviewAI by its CancelToken.
+	CancelAIPreview(ctx context.Context, token string) error
 	// QueryMetrics reads one chart; a read, allowed on read-only clusters.
 	QueryMetrics(ctx context.Context, q MetricsQuery) (MetricsSeries, error)
 

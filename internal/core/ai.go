@@ -40,6 +40,7 @@ const (
 	aiPreviewTTL  = 10 * time.Minute
 	// aiGatherTimeout bounds reading the evidence of a request.
 	aiGatherTimeout = 30 * time.Second
+	maxAITokenLen   = 128
 
 	aiContentLog = "ai-content.log"
 )
@@ -62,6 +63,8 @@ type AIRequest struct {
 	ThreadID string            `json:"threadId,omitempty"` // continue a thread
 	// PreviewID sends exactly what PreviewAI returned under this id.
 	PreviewID string `json:"previewId,omitempty"`
+	// CancelToken names a PreviewAI call for CancelAIPreview.
+	CancelToken string `json:"cancelToken,omitempty"`
 }
 
 // AIPreview is what StartAI would send, and where.
@@ -121,7 +124,9 @@ type aiPrepared struct {
 	redact   []*regexp.Regexp // patterns, compiled
 	threadID string
 	text     string
-	at       time.Time // when it was previewed
+	// previewed requests are sent as shown, or not at all.
+	previewed bool
+	at        time.Time // when it was previewed
 }
 
 // same reports whether q asks what p was previewed for, and of the same
@@ -188,13 +193,8 @@ func (c *Core) planAI(ctx context.Context, req AIRequest) (*aiPrepared, error) {
 		return nil, err
 	}
 	out := &aiPrepared{ref: ref, conn: conn, provider: p, patterns: c.clusters.Config().AI.Redact, threadID: req.ThreadID, text: req.Text}
-	for i, pattern := range out.patterns {
-		re, err := ai.CompilePattern(pattern)
-		// Sending without a pattern the user asked for would leak what it hides.
-		if err != nil {
-			return nil, apierr.New(apierr.Invalid, "redaction pattern %d is not usable; fix it in Settings", i+1)
-		}
-		out.redact = append(out.redact, re)
+	if out.redact, err = compileRedaction(out.patterns); err != nil {
+		return nil, err
 	}
 	if thread != nil && req.Text != "" {
 		if len(thread.messages) >= maxThreadMessages {
@@ -208,8 +208,72 @@ func (c *Core) planAI(ctx context.Context, req AIRequest) (*aiPrepared, error) {
 		}
 		out.req = ai.ChatRequest{System: thread.system, Messages: append(history, ai.Message{Role: ai.RoleUser, Text: req.Text})}
 		out.built = true
+		provider, err := c.newAI(p, "") // only for its capabilities
+		if err != nil {
+			return nil, err
+		}
+		if ai.EstimateTokens(ai.RequestBody(out.req)) > inputBudget(provider) {
+			return nil, apierr.New(apierr.Invalid, "This follow-up and the thread so far do not fit the model's context window; diagnose again to start a new thread")
+		}
 	}
 	return out, nil
+}
+
+// inputBudget is the tokens a request to provider may have; the rest of the
+// context window is for the reply (ADR 0011).
+func inputBudget(provider ai.Provider) int {
+	return int(float64(min(provider.Capabilities().ContextWindow, maxContextWindow)) * contextShare)
+}
+
+func compileRedaction(patterns []string) ([]*regexp.Regexp, error) {
+	var out []*regexp.Regexp
+	for i, pattern := range patterns {
+		re, err := ai.CompilePattern(pattern)
+		// Sending without a pattern the user asked for would leak what it hides.
+		if err != nil {
+			return nil, apierr.New(apierr.Invalid, "redaction pattern %d is not usable; fix it in Settings", i+1)
+		}
+		out = append(out, re)
+	}
+	return out, nil
+}
+
+// recheckAI reads the provider and the redaction patterns again right before
+// p is sent, since gathering and the Keychain can take long, and applies the
+// policy to what they are now.
+func (c *Core) recheckAI(p *aiPrepared) error {
+	now, err := c.aiConfig(p.provider.Name)
+	if err != nil {
+		return err
+	}
+	if err := c.aiAllowed(p.ref.Cluster, now); err != nil {
+		return err
+	}
+	patterns := c.clusters.Config().AI.Redact
+	changed := !slices.Equal(patterns, p.patterns)
+	switch {
+	case p.previewed && (changed || now != p.provider):
+		return errPreviewExpired
+	case !sameAIModel(now, p.provider):
+		return apierr.New(apierr.Conflict, "The AI provider changed: try again")
+	case changed:
+		redact, err := compileRedaction(patterns)
+		if err != nil {
+			return err
+		}
+		messages := slices.Clone(p.req.Messages)
+		cluster := messages
+		// What the user typed is sent as typed.
+		if p.threadID != "" && p.text != "" {
+			cluster = messages[:len(messages)-1]
+		}
+		for i := range cluster {
+			cluster[i].Text = ai.Redact(cluster[i].Text, redact)
+		}
+		p.req.Messages, p.patterns, p.redact = messages, patterns, redact
+	}
+	p.provider = now
+	return nil
 }
 
 // buildAI gathers the evidence about p's object and fits it to the provider.
@@ -233,8 +297,7 @@ func (c *Core) buildAI(ctx context.Context, p *aiPrepared) error {
 		name = p.ref.Namespace + "/" + name
 	}
 	target := ai.Redact(kind+" "+name, p.redact)
-	budget := int(float64(min(provider.Capabilities().ContextWindow, maxContextWindow))*contextShare) -
-		ai.EstimateTokens(ai.RequestBody(ai.DiagnoseRequest(target, nil)))
+	budget := inputBudget(provider) - ai.EstimateTokens(ai.RequestBody(ai.DiagnoseRequest(target, nil)))
 	blocks, err := ai.BuildContext(ctx, ev, budget, p.redact)
 	// A rejected credential met while reading a log comes first: it also
 	// ends the session.
@@ -250,9 +313,17 @@ func (c *Core) buildAI(ctx context.Context, p *aiPrepared) error {
 
 // PreviewAI builds what StartAI would send for req and sends nothing.
 func (c *Core) PreviewAI(ctx context.Context, req AIRequest) (AIPreview, error) {
+	ctx, done, err := c.cancellablePreview(ctx, req.CancelToken)
+	if err != nil {
+		return AIPreview{}, err
+	}
+	defer done()
 	p, err := c.planAI(ctx, req)
 	if err == nil {
 		err = c.buildAI(ctx, p)
+	}
+	if err == nil {
+		err = ctx.Err() // cancelled: keep nothing
 	}
 	if err != nil {
 		return AIPreview{}, wrap(err)
@@ -262,6 +333,50 @@ func (c *Core) PreviewAI(ctx context.Context, req AIRequest) (AIPreview, error) 
 		Provider: p.provider.Name, Local: p.provider.Local, Body: body, Tokens: ai.EstimateTokens(body),
 		PreviewID: c.keepPreview(p),
 	}, nil
+}
+
+// cancellablePreview is ctx, cancelled by CancelAIPreview(token) and by a
+// reload of the page; done forgets the token. "" cannot be cancelled by name.
+func (c *Core) cancellablePreview(ctx context.Context, token string) (context.Context, func(), error) {
+	if token == "" {
+		return ctx, func() {}, nil
+	}
+	if len(token) > maxAITokenLen {
+		return nil, nil, apierr.New(apierr.Invalid, "the cancel token is too long")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	c.aiMu.Lock()
+	defer c.aiMu.Unlock()
+	if _, busy := c.aiCancels[token]; busy {
+		cancel()
+		return nil, nil, apierr.New(apierr.Conflict, "the cancel token is already in use")
+	}
+	c.aiCancels[token] = cancel
+	return ctx, func() {
+		cancel()
+		c.aiMu.Lock()
+		delete(c.aiCancels, token)
+		c.aiMu.Unlock()
+	}, nil
+}
+
+// CancelAIPreview stops a running PreviewAI and its reads. An unknown or
+// finished token is not an error.
+func (c *Core) CancelAIPreview(_ context.Context, token string) error {
+	c.aiMu.Lock()
+	defer c.aiMu.Unlock()
+	if cancel := c.aiCancels[token]; cancel != nil {
+		cancel()
+	}
+	return nil
+}
+
+func (c *Core) stopAIPreviews() {
+	c.aiMu.Lock()
+	defer c.aiMu.Unlock()
+	for _, cancel := range c.aiCancels {
+		cancel()
+	}
 }
 
 // keepPreview holds p until StartAI takes it, dropping the expired ones and,
@@ -321,6 +436,7 @@ func (c *Core) StartAI(ctx context.Context, req AIRequest) (string, error) {
 			return "", errPreviewExpired
 		}
 		p = shown
+		p.previewed = true
 	}
 	id, err := c.startSession(page, p.ref.Cluster, aiSession, func(sctx context.Context, s *ops.Session) error {
 		return c.runAI(sctx, s.ID, p)
@@ -362,9 +478,9 @@ func (c *Core) runAI(ctx context.Context, sessionID string, p *aiPrepared) error
 	if err != nil {
 		return fail(err)
 	}
-	// Last, after the Keychain, which can wait for the user: the policy may
-	// have changed, or the session been stopped.
-	if err := c.aiAllowed(p.ref.Cluster, p.provider); err != nil {
+	// Last, after the Keychain, which can wait for the user: the settings or
+	// the policy may have changed, or the session been stopped.
+	if err := c.recheckAI(p); err != nil {
 		return fail(err)
 	}
 	if ctx.Err() != nil {
@@ -498,9 +614,13 @@ type aiContent struct {
 }
 
 // logAIContent appends to the content log, which is 0600 and rotates like the
-// audit log. Both texts are redacted again: the user's words and the model's
-// were not.
+// audit log. Both texts are redacted with the patterns there are now: the
+// user's words and the model's were not redacted at all.
 func (c *Core) logAIContent(p *aiPrepared, request, reply string) error {
+	redact, err := compileRedaction(c.clusters.Config().AI.Redact)
+	if err != nil {
+		return err // rather no entry than one with what a pattern should hide
+	}
 	c.aiLogMu.Lock()
 	defer c.aiLogMu.Unlock()
 	l, err := audit.NewFileLogger(filepath.Join(c.dir, aiContentLog))
@@ -510,7 +630,7 @@ func (c *Core) logAIContent(p *aiPrepared, request, reply string) error {
 	defer func() { _ = l.Close() }() // the write's error is what matters
 	return l.Append(aiContent{
 		TS: time.Now().UTC(), Provider: p.provider.Name, Model: p.provider.Model, Object: p.ref,
-		Request: ai.Redact(request, p.redact), Reply: ai.Redact(reply, p.redact),
+		Request: ai.Redact(request, redact), Reply: ai.Redact(reply, redact),
 	})
 }
 
