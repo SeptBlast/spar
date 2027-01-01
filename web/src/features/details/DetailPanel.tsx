@@ -3,6 +3,8 @@ import { createElement, lazy, Suspense, useEffect, useState, type ReactNode } fr
 import { useDockStore } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { AIThread } from '@/features/ai/AIThread'
+import { useAIThread } from '@/features/ai/useAIThread'
 import { ConfirmDeleteDialog } from '@/features/actions/ConfirmDeleteDialog'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { podTarget } from '@/features/dock/podTarget'
@@ -41,7 +43,9 @@ export function DetailPanel({ paneId }: { paneId: string }) {
       </>
     )
   }
-  return <ObjectDetails key={JSON.stringify(selection)} paneId={paneId} objRef={selection} />
+  // Keyed by pane too: two panes on one object must not share a running AI
+  // request or its preview.
+  return <ObjectDetails key={JSON.stringify([paneId, selection])} paneId={paneId} objRef={selection} />
 }
 
 function ObjectDetails({ paneId, objRef: given }: { paneId: string; objRef: ObjectRef }) {
@@ -67,6 +71,14 @@ function ObjectDetails({ paneId, objRef: given }: { paneId: string; objRef: Obje
   const pod = objRef.gvr.group === '' && objRef.gvr.resource === 'pods'
   const openLogs = () => void dock.getState().openLogs(podTarget(objRef, object))
   const openShell = () => void dock.getState().openExec(podTarget(objRef, object))
+  // Held here, not in the tab: switching tabs must not cancel a running reply.
+  const ai = useAIThread(objRef, paneId)
+  // Nothing is sent while the user keeps unsaved edits.
+  const diagnose = () =>
+    confirmLeave(() => {
+      setTabState('ai')
+      void ai.diagnose()
+    })
 
   // Keymap and palette actions (state/intents). Guards match the buttons:
   // no shell or delete on a read-only cluster or a deleted object.
@@ -76,6 +88,7 @@ function ObjectDetails({ paneId, objRef: given }: { paneId: string; objRef: Obje
     useIntents.getState().clear()
     if (intent.action === 'edit') setTab('yaml')
     else if (intent.action === 'logs' && pod) openLogs()
+    else if (intent.action === 'diagnose' && !deleted) diagnose()
     else if (intent.action === 'shell' && pod && !readOnly && !deleted) openShell()
     else if (intent.action === 'delete' && !readOnly && !deleted) setDeleting(true)
     // Handlers read the latest render; only a new intent re-runs this.
@@ -101,6 +114,9 @@ function ObjectDetails({ paneId, objRef: given }: { paneId: string; objRef: Obje
         subtitle={objRef.namespace ? `${kind} · ${objRef.namespace}` : kind}
         icon={accelerator ? <AcceleratorIcon accelerator={accelerator} size={14} /> : undefined}
       >
+        <Button variant="outline" size="xs" disabled={deleted} onClick={diagnose}>
+          Diagnose
+        </Button>
         <Button variant="ghost" size="icon-xs" aria-label="Close details" onClick={() => select(null)}>
           <X />
         </Button>
@@ -137,6 +153,9 @@ function ObjectDetails({ paneId, objRef: given }: { paneId: string; objRef: Obje
           <TabsTrigger value="events" className="flex-none text-xs">
             Events
           </TabsTrigger>
+          <TabsTrigger value="ai" className="flex-none text-xs">
+            AI
+          </TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="min-h-0 overflow-auto">
           {node && <NodeResourcesSection cluster={objRef.cluster} node={objRef.name} resources={nodeResources} />}
@@ -156,6 +175,9 @@ function ObjectDetails({ paneId, objRef: given }: { paneId: string; objRef: Obje
         )}
         <TabsContent value="events" className="min-h-0 overflow-auto">
           <EventsTab objRef={objRef} />
+        </TabsContent>
+        <TabsContent value="ai" className="min-h-0 overflow-auto">
+          <AIThread thread={ai} onDiagnose={diagnose} onSelect={select} />
         </TabsContent>
       </Tabs>
 

@@ -74,6 +74,49 @@ export interface AIProviderStatus {
   problem?: string
 }
 
+/** core.AIRequest */
+export interface AIRequest {
+  feature: 'diagnose' | 'explain' | 'ask'
+  /** Unset means the default provider. */
+  provider?: string
+  object?: ObjectRef
+  clusters?: string[]
+  text?: string
+  threadId?: string
+  /** Send exactly what PreviewAI returned under this id. */
+  previewId?: string
+}
+
+/** core.AIPreview: what StartAI would send, and where. */
+export interface AIPreview {
+  provider: string
+  local: boolean
+  body: string
+  tokens: number
+  /** Works once. */
+  previewId: string
+}
+
+/** core.AIAnswer */
+export interface AIAnswer {
+  likelyCause: string
+  evidence: { text: string; object: string; ref?: ObjectRef }[]
+  nextSteps: string[]
+  patch?: string
+}
+
+/** core.AIEvent, the `ai` field of an AI session's data. */
+export interface AIEvent {
+  kind: 'text' | 'usage' | 'answer' | 'error'
+  threadId?: string
+  /** Of an answer: the reply without its JSON block. */
+  text?: string
+  inputTokens?: number
+  outputTokens?: number
+  answer?: AIAnswer
+  error?: ApiError
+}
+
 /** config.ClusterTags */
 export interface ClusterTags {
   /** Unset means off on a production cluster and any otherwise. */
@@ -1104,6 +1147,10 @@ export interface ApiMethods {
   /** Production clusters need confirm "delete <count>". */
   DeleteMany(refs: ObjectRef[], opts: DeleteOptions): Promise<DeleteResult[] | null>
   OpenLogs(req: LogsRequest): Promise<string>
+  /** Builds an AI request and sends nothing. */
+  PreviewAI(req: AIRequest): Promise<AIPreview>
+  /** Sends it; the reply arrives as session-data events. */
+  StartAI(req: AIRequest): Promise<string>
   OpenExec(req: ExecRequest): Promise<string>
   SessionInput(id: string, data: string): Promise<void>
   SessionResize(id: string, cols: number, rows: number): Promise<void>
@@ -1260,6 +1307,8 @@ export const API_METHODS = [
   'SetMetricsSecret',
   'SetAIKey',
   'TestAIProvider',
+  'PreviewAI',
+  'StartAI',
   'QueryMetrics',
   'GPUMetrics',
   'Debug',
@@ -1378,6 +1427,8 @@ export interface SessionDataEvent {
   source?: string
   sourceState?: LogSourceState
   error?: ApiError
+  /** AI sessions. */
+  ai?: AIEvent
 }
 
 export interface SessionClosedEvent {

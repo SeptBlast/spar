@@ -1,0 +1,170 @@
+import { useEffect, useRef } from 'react'
+import { create } from 'zustand'
+import { useTransport } from '@/app/spar'
+import { toSparError } from '@/transport/transport'
+import type { AIAnswer, AIPreview, AIProvider, AIRequest, ObjectRef, SparEvent } from '@/transport/types'
+
+export interface AIRun {
+  status: 'preparing' | 'preview' | 'streaming' | 'done' | 'stopped' | 'error'
+  text: string
+  answer?: AIAnswer
+  error?: string
+  preview?: AIPreview
+}
+
+export interface AIThreadState {
+  run: AIRun | null
+  /** Totals of every request of this thread. */
+  inputTokens: number
+  outputTokens: number
+  /** In dollars; null when the provider has no prices. */
+  cost: number | null
+}
+
+const EMPTY: AIThreadState = { run: null, inputTokens: 0, outputTokens: 0, cost: null }
+
+/**
+ * useAIThreads keeps the threads, by pane and object, and the providers that
+ * answered a previewed request, for as long as the app runs.
+ */
+export const useAIThreads = create<{ threads: Record<string, AIThreadState>; previewed: string[] }>()(() => ({
+  threads: {},
+  previewed: [],
+}))
+
+function costOf(p: AIProvider | undefined, input: number, output: number): number | null {
+  if (!p?.priceInPerMTok && !p?.priceOutPerMTok) return null
+  return (input * (p.priceInPerMTok ?? 0) + output * (p.priceOutPerMTok ?? 0)) / 1e6
+}
+
+/**
+ * useAIThread is the AI thread of one object in one pane. Nothing is sent until
+ * diagnose is called, and with a preview not until confirm. Unmounting stops a
+ * running reply.
+ */
+export function useAIThread(ref: ObjectRef, paneId: string) {
+  const t = useTransport()
+  const key = JSON.stringify([paneId, ref])
+  const thread = useAIThreads((s) => s.threads[key]) ?? EMPTY
+  // Moves on whenever what is running is no longer wanted.
+  const seq = useRef(0)
+  const live = useRef<(() => void) | null>(null)
+  const pending = useRef<{ req: AIRequest; provider?: AIProvider } | null>(null)
+
+  const update = (fn: (x: AIThreadState) => AIThreadState) =>
+    useAIThreads.setState((s) => ({ threads: { ...s.threads, [key]: fn(s.threads[key] ?? EMPTY) } }))
+  const patch = (run: Partial<AIRun>) => update((x) => (x.run ? { ...x, run: { ...x.run, ...run } } : x))
+
+  const stop = () => {
+    seq.current++
+    live.current?.()
+    live.current = null
+    pending.current = null
+    update((x) => {
+      const status = x.run?.status
+      // Nothing was sent yet: there is nothing to keep.
+      if (status === 'preview' || (status === 'preparing' && !x.run?.text)) return { ...x, run: null }
+      return status === 'streaming' ? { ...x, run: { ...x.run!, status: 'stopped' } } : x
+    })
+  }
+
+  useEffect(() => stop, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const fail = (reason: unknown) => patch({ status: 'error', error: toSparError(reason).message })
+
+  const start = async (req: AIRequest, provider: AIProvider | undefined) => {
+    const mine = ++seq.current
+    patch({ status: 'streaming', preview: undefined })
+    let id: string | null = null
+    // Events may come before StartAI answers with the session's id.
+    const early: SparEvent[] = []
+    const handle = (ev: SparEvent) => {
+      if ((ev.type !== 'session-data' && ev.type !== 'session-closed') || ev.sessionId !== id) return
+      if (ev.type === 'session-closed') {
+        off()
+        live.current = null
+        if (ev.error) fail(new Error(ev.error.message))
+        else update((x) => (x.run?.status === 'streaming' ? { ...x, run: { ...x.run, status: 'done' } } : x))
+        return
+      }
+      const ai = ev.ai
+      if (!ai) return
+      // A reply is proof the request was sent: key and provider errors arrive
+      // in the session too, and then the next one is previewed again.
+      const name = req.provider
+      if (req.previewId && name && (ai.kind === 'usage' || (ai.kind === 'text' && ai.text))) {
+        useAIThreads.setState((s) => (s.previewed.includes(name) ? s : { previewed: [...s.previewed, name] }))
+      }
+      if (ai.kind === 'text' && ai.text) {
+        update((x) => (x.run ? { ...x, run: { ...x.run, text: x.run.text + ai.text } } : x))
+      } else if (ai.kind === 'usage') {
+        const input = ai.inputTokens ?? 0
+        const output = ai.outputTokens ?? 0
+        const cost = costOf(provider, input, output)
+        update((x) => ({
+          ...x,
+          inputTokens: x.inputTokens + input,
+          outputTokens: x.outputTokens + output,
+          cost: cost === null ? x.cost : (x.cost ?? 0) + cost,
+        }))
+      } else if (ai.kind === 'answer') {
+        patch({ text: ai.text ?? '', answer: ai.answer })
+      } else if (ai.kind === 'error') {
+        patch({ status: 'error', error: ai.error?.message })
+      }
+    }
+    const off = t.onEvent((ev) => {
+      if (id === null) early.push(ev)
+      else handle(ev)
+    })
+    const close = (session: string) => {
+      off()
+      t.call('CloseSession', session).catch(() => {}) // already gone is fine
+    }
+    try {
+      const session = await t.call('StartAI', req)
+      if (seq.current !== mine) return close(session)
+      id = session
+      live.current = () => close(session)
+      early.splice(0).forEach(handle)
+    } catch (e) {
+      off()
+      if (seq.current === mine) fail(e)
+    }
+  }
+
+  const diagnose = async () => {
+    stop()
+    const mine = ++seq.current
+    update((x) => ({ ...x, run: { status: 'preparing', text: '' } }))
+    try {
+      const ai = (await t.call('GetSettings')).ai
+      const name = ai?.default || ai?.providers[0]?.name
+      const provider = ai?.providers.find((p) => p.name === name)
+      const req: AIRequest = { feature: 'diagnose', object: ref, provider: name }
+      if (seq.current !== mine) return
+      const mode = ai?.preview ?? 'first'
+      if (name && (mode === 'always' || (mode === 'first' && !useAIThreads.getState().previewed.includes(name)))) {
+        const preview = await t.call('PreviewAI', req)
+        if (seq.current !== mine) return
+        // Cancel forgets the id, so what was shown is never sent.
+        pending.current = { req: { ...req, previewId: preview.previewId }, provider }
+        patch({ status: 'preview', preview })
+        return
+      }
+      await start(req, provider)
+    } catch (e) {
+      if (seq.current === mine) fail(e)
+    }
+  }
+
+  const confirm = async () => {
+    const next = pending.current
+    if (!next) return
+    pending.current = null
+    await start(next.req, next.provider)
+  }
+
+  // Cancelling the preview and stopping a reply are the same: drop the run.
+  return { ...thread, diagnose, confirm, cancel: stop, stop }
+}

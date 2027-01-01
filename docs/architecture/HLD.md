@@ -168,9 +168,9 @@ flowchart TB
 | `internal/buildinfo` | `Version`, set with `-ldflags` at release ("dev" otherwise). Shown in About and the Debug panel, stamped on audit entries. | BUILT |
 | WS adapter (`internal/transport/ws`, `cmd/spar-server`) | JSON-RPC over WebSocket, HTTP for OIDC callbacks, static assets and `/pf/{id}/`. | PLANNED (Phase 5) |
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
-| Backend packages | See §4. | BUILT (Phase 1 set, helm, metrics, ai providers); PLANNED (ai context, redaction, tools) |
+| Backend packages | See §4. | BUILT (Phase 1 set, helm, metrics, ai providers, context, redaction, diagnose); PLANNED (ai tools) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 95 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 97 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -269,6 +269,8 @@ flowchart TB
 | 93 | `GPUMetrics` | `(cluster, node) → GPUMetricsResult` | only if connected | The DCGM exporter's GPUs of a node, or of the cluster with no node, joined from instant queries of fixed templates (both the pre-4.9.0 and 4.9.0 field names); DCGM presence is asked once per connection (an absence for 5 min); `not_found` with the source's problem when there is none; read-only allowed | M4 |
 | 94 | `SetAIKey` | `(provider, key, origin) → error` | no | Keychain only (service `dev.spar.ai`), bound to the saved provider URL's origin, `conflict` when it is not `origin`; `""` deletes; audited as `set-ai-key` without the value; read-only allowed | A1 |
 | 95 | `TestAIProvider` | `(provider) → AIProviderStatus` | no (asks the provider) | One small request with one tool; a failure is `problem`; records `toolUse` in `config.yaml`; audited as `test-ai-provider`; read-only allowed | A1 |
+| 96 | `PreviewAI` | `(AIRequest) → AIPreview` | only if connected | The exact redacted request and its provider; sends nothing; `forbidden` by the cluster's `aiPolicy`; read-only allowed | A3 |
+| 97 | `StartAI` | `(AIRequest) → sessionID` | only if connected | Sends it as an `ai` session streamed as `session-data`; `forbidden` by `aiPolicy`, `invalid` with no provider; one `ai` audit entry per model request; read-only allowed | A3 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -376,7 +378,7 @@ Notes:
 | `audit` | JSONL audit log (`~/.spar/audit.jsonl`, `0600`), rotated at 10 MiB with 5 rotated files. | `Entry`, `Logger`, `FileLogger`, `CurrentUser` |
 | `core` | Implements `API`. Bootstrap wiring, guards (`readOnly`, `production`, native confirmation), audit recording, Secret masking, no-dial `conn`, per-cluster type cache invalidated by a CRD informer (with an epoch guard) and a discovery disk cache, cross-cluster column check, resource summaries, `PodMetrics`, settings and kubeconfig editing, disconnect hook `dropCluster`. | `Bootstrap`, `New`, `Core`, `Options`, `Deps`, `Shutdown` |
 | `metrics` | Prometheus query client, through the API server's service proxy or a direct URL (15 s, 8 MiB, 50 series, instant GPU joins uncapped in series, no redirects); detection of the Prometheus Service; the fixed chart templates; Keychain store of direct URL credentials (ADR 0010). | `Client`, `NewService`, `NewURL`, `Detect`, `PromQL`, `Validate`, `SecretStore`, `NewKeychain` |
-| `ai` | Model providers: one `Provider` interface over `anthropic-sdk-go` (Claude) and `openai-go` Chat Completions (OpenAI-compatible, Ollama); streams text, tool calls and usage; no retries, no redirects, nothing from the environment; Keychain store of API keys. Nothing is sent unless `Stream` is called. Context building, redaction and tools are later Phase 4 tasks. | `Provider`, `New`, `Validate`, `KeyStore`, `NewKeychain` |
+| `ai` | Model providers: one `Provider` interface over `anthropic-sdk-go` (Claude) and `openai-go` Chat Completions (OpenAI-compatible, Ollama); streams text, tool calls and usage; no retries, no redirects, nothing from the environment; Keychain store of API keys. Nothing is sent unless `Stream` is called. It also builds and redacts the Diagnose context; tools are a later Phase 4 task. | `Provider`, `New`, `Validate`, `KeyStore`, `NewKeychain` |
 | `schema` | Checks a manifest against an OpenAPI v3 document and reports problems by line: unknown fields, wrong types, missing required fields. No cluster access; core fetches the document. | `ParseDocument`, `ParseManifest`, `Validate`, `Marker` |
 | `buildinfo` | Release version set at link time. | `Version` |
 | `transport/wails` | Wails binding `App`; `CoreBootstrap`; native confirm and save dialogs; 30 s call timeout; panic recovery; JSON error contract; event emit. | `App`, `CoreBootstrap` |
@@ -1016,10 +1018,13 @@ For `Apply`, `Delete` and `OpenExec` the code checks the `readOnly` tag and vali
 | No listening ports, bundled assets only, CSP | Wails adapter, `vite.config.ts` | BUILT (CSP vs Wails IPC on the packaged app: unverified) |
 | Panic recovery at the UI boundary | `transport/wails` | BUILT |
 | AI providers off until set up, keys in the Keychain, `aiPolicy` setting; loosening it, a new non-loopback endpoint (or one newly marked local) and `preview: never` need the native confirmation | `ai`, `core` | BUILT (A1) |
-| AI redaction, read-only tools, `aiPolicy` enforcement | `ai`, `core` | PLANNED (Phase 4) |
+| AI redaction and `aiPolicy` enforcement before context is read and before it is sent | `ai`, `core` | BUILT (A2, A3) |
+| AI read-only tools | `ai`, `core` | PLANNED (Phase 4) |
 | Impersonation + SubjectAccessReview per user | server mode | PLANNED (Phase 5) |
 
-**AI redaction and context builder (BUILT, Phase 4, A2; ADR 0011).** `internal/ai`: `SanitizeObject` (structure: Secret values, credential-named fields, `managedFields`, last-applied), `Redact` (patterns plus the user's own) and `BuildContext`, which returns `<cluster-data>` blocks in priority order within a token budget, keeping at most the newest 1 MiB of a container's log (32 MiB read) and stopping when its context is done. Nothing calls it yet.
+**AI redaction and context builder (BUILT, Phase 4, A2; ADR 0011).** `internal/ai`: `SanitizeObject` (structure: Secret values, credential-named fields, `managedFields`, last-applied), `Redact` (patterns plus the user's own) and `BuildContext`, which returns `<cluster-data>` blocks in priority order within a token budget, keeping at most the newest 1 MiB of a container's log (32 MiB read) and stopping when its context is done.
+
+**Diagnose (BUILT, Phase 4, A3).** `core.PreviewAI` and `core.StartAI` check the cluster's `aiPolicy`, then read evidence through the existing object, event and log paths (`ai_evidence.go`; optional reads refused by RBAC are left out). A preview is kept under a `previewId` (16 at most, 10 minutes) and sent unchanged, once, by the `StartAI` that names it; anything else is `conflict`. Without one, the evidence is gathered inside the session, so stopping it sends nothing. The reply streams as `session-data` events of an `ai` session (`ai` field: text, usage, answer, error), is cancelled with the session, and is audited per model request (`verb: ai`). Threads are held in memory only.
 
 ### 11.1 Phase 0 security model (as built)
 
@@ -1219,6 +1224,7 @@ All Phase 1 tasks are merged. Still open before v1: the final whole-codebase rev
 | Prometheus/Mimir sources, charts, Cost | `internal/metrics`, `internal/core`; `web/src/features/metrics`, `features/cost` | 3 (M1-M3, M5) | BUILT |
 | DCGM GPU metrics | `internal/metrics`, `internal/core` | 3 (M4) | PLANNED |
 | AI providers | `internal/ai`, `internal/core`; Settings → AI | 4 (A1) | BUILT |
-| AI context builder, redaction, Diagnose, Ask, Explain | `internal/ai` | 4 | PLANNED |
+| AI context builder, redaction, Diagnose | `internal/ai`, `internal/core` | 4 (A2, A3) | BUILT |
+| AI Ask and Explain | `internal/ai` | 4 | PLANNED |
 | WS transport, OIDC, impersonation, Vault | `internal/transport/ws`, `cmd/spar-server` | 5 | PLANNED |
 | Extension API, saved views, auto-update | n/a | 6 | PLANNED |

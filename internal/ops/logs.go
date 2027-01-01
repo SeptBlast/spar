@@ -62,7 +62,9 @@ type logItem struct {
 	err     error
 }
 
-func openLogs(ctx context.Context, kube kubernetes.Interface, req LogsRequest) (io.ReadCloser, error) {
+// OpenLogReader opens the log stream req names, for a caller that reads it
+// itself.
+func OpenLogReader(ctx context.Context, kube kubernetes.Interface, req LogsRequest) (io.ReadCloser, error) {
 	var since *metav1.Time
 	if !req.sinceTime.IsZero() {
 		since = &metav1.Time{Time: req.sinceTime}
@@ -95,7 +97,7 @@ func StreamLogs(ctx context.Context, kube kubernetes.Interface, req LogsRequest,
 	}
 	open := opts.open
 	if open == nil {
-		open = func(ctx context.Context) (io.ReadCloser, error) { return openLogs(ctx, kube, req) }
+		open = func(ctx context.Context) (io.ReadCloser, error) { return OpenLogReader(ctx, kube, req) }
 	}
 	stream, err := open(ctx)
 	if err != nil {

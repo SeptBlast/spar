@@ -187,13 +187,18 @@ func newFakeCluster(t *testing.T, id string, objs ...runtime.Object) *fakeCluste
 	t.Helper()
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{
-			cmGVR.ToSchema():     "ConfigMapList",
-			secretGVR.ToSchema(): "SecretList",
-			podGVR.ToSchema():    "PodList",
-			crdGVR.ToSchema():    "CustomResourceDefinitionList",
-			widgetGVR.ToSchema(): "WidgetList",
-			podMetricsGVR:        "PodMetricsList",
-			nodeMetricsGVR:       "NodeMetricsList",
+			cmGVR.ToSchema():             "ConfigMapList",
+			secretGVR.ToSchema():         "SecretList",
+			podGVR.ToSchema():            "PodList",
+			crdGVR.ToSchema():            "CustomResourceDefinitionList",
+			widgetGVR.ToSchema():         "WidgetList",
+			podMetricsGVR:                "PodMetricsList",
+			nodeMetricsGVR:               "NodeMetricsList",
+			servicesGVR.ToSchema():       "ServiceList",
+			endpointSlicesGVR.ToSchema(): "EndpointSliceList",
+			hpasGVR.ToSchema():           "HorizontalPodAutoscalerList",
+			pdbsGVR.ToSchema():           "PodDisruptionBudgetList",
+			netpolsGVR.ToSchema():        "NetworkPolicyList",
 		}, objs...)
 	kube := kubefake.NewClientset()
 	kube.PrependReactor("create", "selfsubjectaccessreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {

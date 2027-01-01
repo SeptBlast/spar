@@ -155,7 +155,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
   const sel = ctx.selection
   if (sel) {
     const ro = ctx.readOnly ? READ_ONLY : undefined
-    const action = (a: IntentAction, title: string, disabled?: string): Command => ({
+    const action = (a: Exclude<IntentAction, 'diagnose'>, title: string, disabled?: string): Command => ({
       id: `action:${a}`,
       title,
       group: 'Actions',
@@ -173,6 +173,14 @@ export function buildCommands(ctx: CommandContext): Command[] {
         shortcut: undefined,
       })
     out.push(action('delete', 'Delete…', ro))
+    // A read: offered on read-only clusters too.
+    out.push({
+      id: 'action:diagnose',
+      title: `Diagnose ${sel.name}`,
+      group: 'Actions',
+      keywords: [sel.name, 'ai', 'explain'],
+      run: () => run.action('diagnose'),
+    })
     const extra = (id: string, title: string, fn: (() => void) | undefined, disabled?: string) => {
       if (fn) out.push({ id: `action:${id}`, title, group: 'Actions', keywords: [sel.name], disabled, run: fn })
     }

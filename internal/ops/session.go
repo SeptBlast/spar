@@ -27,7 +27,7 @@ func interactive(kind string) bool {
 	return kind == KindExec || kind == KindDebug || kind == KindNodeShell
 }
 
-// Session is a single long-running operation. Kind is "logs", "drain", "helm" or one
+// Session is a single long-running operation. Kind is "logs", "drain", "helm", "ai" or one
 // of the terminal kinds "exec", "debug" and "nodeshell".
 type Session struct {
 	ID      string

@@ -482,6 +482,16 @@ func (a *App) TestAIProvider(provider string) (core.AIProviderStatus, error) {
 	})
 }
 
+// PreviewAI binds core.API.PreviewAI.
+func (a *App) PreviewAI(req core.AIRequest) (core.AIPreview, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.AIPreview, error) { return api.PreviewAI(ctx, req) })
+}
+
+// StartAI binds core.API.StartAI.
+func (a *App) StartAI(req core.AIRequest) (string, error) {
+	return call1(a, func(ctx context.Context, api core.API) (string, error) { return api.StartAI(ctx, req) })
+}
+
 // Debug binds core.API.Debug.
 func (a *App) Debug() (core.DebugInfo, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.DebugInfo, error) { return api.Debug(ctx) })

@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { useAIThreads } from '@/features/ai/useAIThread'
 import { PROD_SECRET_TOOLTIP, READ_ONLY_TOOLTIP } from '@/features/actions/useClusterGuards'
 import { useIntents } from '@/state/intents'
-import { usePanes } from '@/state/panes'
+import { newPane, usePanes } from '@/state/panes'
 import { clusterInfo, renderWithSpar } from '@/test/spar'
 import { SparError } from '@/transport/transport'
 import type { MemoryHandlers, MemoryTransport } from '@/transport/memory'
@@ -540,3 +541,121 @@ describe('DetailPanel secrets', () => {
   })
 })
 
+
+describe('DetailPanel Diagnose', () => {
+  it('asks the provider only once Diagnose is pressed, by button or palette intent', async () => {
+    const over: MemoryHandlers = {
+      GetSettings: async () => ({ ai: { providers: [{ name: 'p', kind: 'openaicompat', model: 'm' }], preview: 'never' } }) as never,
+      StartAI: async () => 's1',
+      CloseSession: async () => {},
+    }
+    let transport: MemoryTransport
+    const { t } = await renderWithSpar(<DetailPanel paneId="pane-1" />, objectHandlers(() => transport, over))
+    transport = t
+    act(() => usePanes.getState().update('pane-1', { selection: POD }))
+    const button = await screen.findByRole('button', { name: 'Diagnose' })
+    expect(t.calls.some((c) => c[0] === 'StartAI')).toBe(false)
+
+    await userEvent.click(button)
+    await waitFor(() => expect(t.calls).toContainEqual(['StartAI', { feature: 'diagnose', object: POD, provider: 'p' }]))
+    expect(screen.getByRole('tab', { name: 'AI' })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(screen.getByRole('tab', { name: 'Events' }))
+    expect(t.calls.some((c) => c[0] === 'CloseSession')).toBe(false)
+
+    act(() => useIntents.getState().send('pane-1', 'diagnose'))
+    await waitFor(() => expect(t.calls.filter((c) => c[0] === 'StartAI')).toHaveLength(2))
+  })
+
+  it('asks before leaving unsaved edits, and sends nothing on Keep editing', async () => {
+    const { t } = await open((t) =>
+      objectHandlers(t, {
+        GetSettings: async () => ({ ai: { providers: [{ name: 'p', kind: 'openaicompat', model: 'm' }], preview: 'never' } }) as never,
+        StartAI: async () => 's1',
+        CloseSession: async () => {},
+      }),
+    )
+    const editor = await yamlTab()
+    await waitFor(() => expect(editor).toHaveValue(podYaml('5')))
+    fireEvent.change(editor, { target: { value: podYaml('5', 'x: 1\n') } })
+    const asked = () => t.calls.filter((c) => c[0] === 'GetSettings' || c[0] === 'StartAI').map((c) => c[0])
+    const before = asked()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Diagnose' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+    expect(asked()).toEqual(before)
+    expect(screen.getByRole('tab', { name: 'YAML' })).toHaveAttribute('aria-selected', 'true')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Diagnose' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+    await waitFor(() => expect(asked()).toContain('StartAI'))
+  })
+})
+
+describe('DetailPanel with two panes on one object', () => {
+  function Focused() {
+    return <DetailPanel paneId={usePanes((s) => s.focused)} />
+  }
+
+  async function twoPanes(preview: 'always' | 'never') {
+    let transport: MemoryTransport
+    let previews = 0
+    let sessions = 0
+    const r = await renderWithSpar(
+      <Focused />,
+      objectHandlers(() => transport, {
+        GetSettings: async () => ({ ai: { providers: [{ name: 'p', kind: 'openaicompat', model: 'm' }], preview } }) as never,
+        PreviewAI: async () => {
+          previews++
+          return { provider: 'p', local: false, body: `BODY ${previews}`, tokens: 1, previewId: `v${previews}` }
+        },
+        StartAI: async () => `s${++sessions}`,
+        CloseSession: async () => {},
+      }),
+    )
+    transport = r.t
+    useAIThreads.setState({ threads: {}, previewed: [] })
+    act(() =>
+      usePanes.setState({
+        panes: ['pane-1', 'pane-2'].map((id) => ({ ...newPane(id), gvr: PODS, selection: POD })),
+        focused: 'pane-1',
+      }),
+    )
+    const focus = (id: string) => act(() => usePanes.getState().focus(id))
+    const diagnose = async () => userEvent.click(await screen.findByRole('button', { name: 'Diagnose' }))
+    return { t: r.t, focus, diagnose }
+  }
+
+  it('sends the preview that is on screen after a change of focus', async () => {
+    const { t, focus, diagnose } = await twoPanes('always')
+    await diagnose()
+    await screen.findByRole('dialog')
+    focus('pane-2')
+    await diagnose()
+    await screen.findByRole('dialog')
+    focus('pane-1')
+    if (!screen.queryByRole('dialog')) await diagnose()
+    const shown = (await screen.findByLabelText('Request body')).textContent!.replace('BODY ', '')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(t.calls.some((c) => c[0] === 'StartAI')).toBe(true))
+    expect(t.calls.find((c) => c[0] === 'StartAI')?.[1]).toMatchObject({ previewId: `v${shown}` })
+  })
+
+  it('leaves no run streaming behind a change of focus', async () => {
+    const { t, focus, diagnose } = await twoPanes('never')
+    await diagnose()
+    await screen.findByRole('button', { name: 'Stop' })
+    focus('pane-2')
+    await diagnose()
+    await screen.findByRole('button', { name: 'Stop' })
+    focus('pane-1')
+    await userEvent.click(await screen.findByRole('tab', { name: 'AI' }))
+    expect(screen.getByText('Stopped.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(t.calls.filter((c) => c[0] === 'CloseSession')).toEqual([
+        ['CloseSession', 's1'],
+        ['CloseSession', 's2'],
+      ]),
+    )
+  })
+})

@@ -64,6 +64,15 @@ describe('buildCommands', () => {
     expect(byId(cmds, 'action:edit')?.disabled).toBeUndefined()
   })
 
+  it('offers Diagnose for the selection, on read-only clusters too', () => {
+    const c = ctx({ readOnly: true })
+    const diagnose = byId(buildCommands(c), 'action:diagnose')!
+    expect(diagnose.title).toBe(`Diagnose ${POD.name}`)
+    expect(diagnose.disabled).toBeUndefined()
+    diagnose.run()
+    expect(c.run.action).toHaveBeenCalledWith('diagnose')
+  })
+
   it('buildCommands includes object jump entries', () => {
     const c = ctx()
     const cmds = buildCommands(c)
