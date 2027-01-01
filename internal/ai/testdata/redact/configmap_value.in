@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+data:
+  app.properties: |
+    db.user=app
+    db.password=hunter2
+  blob: SGVsbG8sIHdvcmxkIQ==

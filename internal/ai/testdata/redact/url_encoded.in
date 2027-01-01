@@ -1,0 +1,4 @@
+POST body=user%3Dbob%26password%3Dhunter2
+q=%22password%22%3A%22hunter2%22
+dsn=postgres%3A%2F%2Fadmin%3Ahunter2%40db.local%2Fapp
+double password%253Dhunter2

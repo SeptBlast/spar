@@ -1,0 +1,29 @@
+password: correct horse zzLEAK1
+password: | # note
+  zzLEAK2
+password: !!str zzLEAK3
+password: &a zzLEAK4
+password:
+  zzLEAK5
+passwords: [aa, zzLEAK6]
+tokens:
+- aa
+- zzLEAK7
+{"password":{"value":"zzLEAK8"}}
+{"value":"zzLEAK9","name":"DB_PASSWORD"}
+"Authorization":["Basic zzLEAK10"]
+map[Accept:[*/*] Authorization:[Basic zzLEAK11]]
+<add key="DbPassword" value="zzLEAK12"/>
+secret: >-
+  folded zzLEAK13
+  more zzLEAK14
+password = correct horse zzLEAK15
+{
+  "password": {
+    "value": "zzLEAK16"
+  }
+}
+password: first
+  continued zzLEAK17
+- name: ADMIN_PASSWORD
+  value: two words zzLEAK18

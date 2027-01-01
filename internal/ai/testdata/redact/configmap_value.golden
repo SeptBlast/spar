@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+data:
+  app.properties: |
+    db.user=app
+    db.password=[REDACTED]
+  blob: SGVsbG8sIHdvcmxkIQ==

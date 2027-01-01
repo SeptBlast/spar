@@ -1,0 +1,2 @@
+{"msg":"bad config {\"password\":\"hunter two\",\"host\":\"db\"}"}
+{"msg":"{\"token\": \"ab\\\"cd\"}"}

@@ -1019,6 +1019,8 @@ For `Apply`, `Delete` and `OpenExec` the code checks the `readOnly` tag and vali
 | AI redaction, read-only tools, `aiPolicy` enforcement | `ai`, `core` | PLANNED (Phase 4) |
 | Impersonation + SubjectAccessReview per user | server mode | PLANNED (Phase 5) |
 
+**AI redaction and context builder (BUILT, Phase 4, A2; ADR 0011).** `internal/ai`: `SanitizeObject` (structure: Secret values, credential-named fields, `managedFields`, last-applied), `Redact` (patterns plus the user's own) and `BuildContext`, which returns `<cluster-data>` blocks in priority order within a token budget, keeping at most the newest 1 MiB of a container's log (32 MiB read) and stopping when its context is done. Nothing calls it yet.
+
 ### 11.1 Phase 0 security model (as built)
 
 The webview is treated as untrusted for actions that widen access or remove protection.

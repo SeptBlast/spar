@@ -1,0 +1,31 @@
+password: "aa
+  zzLEAK1
+  more zzLEAK2"
+password: {}
+  zzLEAK3
+password: {a: 1} zzLEAK4
+secret: [] zzLEAK5
+<password><![CDATA[zzLEAK6]]></password>
+<password>
+  zzLEAK7
+</password>
+<token>
+<![CDATA[
+zzLEAK8
+]]>
+</token>
+CREATE USER a IDENTIFIED BY 'zzLEAK9';
+ALTER ROLE a WITH PASSWORD 'zz''LEAK10';
+SET PASSWORD 'zzLEAK11'
+  loaded token: Bearer zzLEAK12 ok
+  using token: Basic zzLEAK13 ok
+passphrase: zzLEAK14
+privateKey: zzLEAK15
+AccountKey: zzLEAK16
+tls_key: zzLEAK17
+X-Amz-Signature: zzLEAK18
+got ASIAZZLEAKZZLEAKZZ19 AIzazzLEAKzzLEAKzzLEAKzzLEAKzzLEAKzz200 hf_zzLEAKzzLEAKzzLEAKzzLEAKzzLEAKzz21
+got github_pat_zzLEAKzzLEAKzzLEAKzz22
+secret:
+  name: db
+  # password: zzLEAK23

@@ -1,0 +1,19 @@
+RABBITMQ_DEFAULT_PASS=zzLEAK1
+DB_PASS=zzLEAK2 SMTP_PASS=zzLEAK3
+ENCRYPTION_KEY: zzLEAK4
+SIGNING_KEY=zzLEAK5
+JWT_KEY=zzLEAK6
+MASTER_KEY=zzLEAK7
+APP_KEY=zzLEAK8
+SSH_KEY=zzLEAK9
+REDIS_AUTH=zzLEAK10
+PASSCODE: zzLEAK11
+API_TOKENS=zzLEAK12
+AUTH_TOKENS: zzLEAK13
+masterauth: zzLEAK14
+//registry/:_auth=zzLEAK15
+dbPass: zzLEAK16
+redis-server --requirepass zzLEAK17
+["redis-cli","-a","zzLEAK18"]
+mysqladmin ping -uroot -pzzLEAK19
+bypass=on compass: north max_tokens: 5

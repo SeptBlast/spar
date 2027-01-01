@@ -1,0 +1,25 @@
+{
+  "object": {
+    "apiVersion": "v1", "kind": "Pod",
+    "metadata": {"name": "api-0", "namespace": "shop", "managedFields": [{"manager": "x"}],
+      "annotations": {"kubectl.kubernetes.io/last-applied-configuration": "{\"p\":\"hunter2\"}", "example.com/dsn": "postgres://app:hunter2@db/shop"}},
+    "spec": {"nodeName": "node-1", "containers": [{"name": "api", "image": "shop/api:2",
+      "env": [{"name": "DB_PASSWORD", "value": "hunter2"},
+              {"name": "API_TOKEN", "valueFrom": {"secretKeyRef": {"name": "api", "key": "token"}}}]}]},
+    "status": {"phase": "Running",
+      "conditions": [{"type": "Ready", "status": "False", "reason": "ContainersNotReady"}],
+      "containerStatuses": [{"name": "api", "restartCount": 7, "state": {"waiting": {"reason": "CrashLoopBackOff"}}}]}
+  },
+  "events": [
+    {"object": "Pod shop/api-0", "type": "Warning", "reason": "BackOff", "message": "Back-off restarting failed container api", "count": 31, "lastSeen": "2027-01-01T10:00:00Z"},
+    {"object": "ReplicaSet shop/api", "type": "Normal", "reason": "SuccessfulCreate", "message": "Created pod: api-0", "count": 1, "lastSeen": "2027-01-01T09:00:00Z"}
+  ],
+  "logs": [
+    {"container": "api", "previous": true, "text": "connecting to postgres://app:hunter2@db/shop\npanic: password authentication failed\n"},
+    {"container": "api", "text": "starting\n"}
+  ],
+  "related": [
+    {"apiVersion": "v1", "kind": "Node", "metadata": {"name": "node-1"}, "status": {"conditions": [{"type": "MemoryPressure", "status": "False"}], "images": [{"names": ["big/image"]}]}},
+    {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "api", "namespace": "shop"}, "spec": {"selector": {"app": "api"}}}
+  ]
+}

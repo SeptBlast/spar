@@ -267,6 +267,7 @@ footer{color:var(--muted);font-size:13px;margin-top:40px;text-align:center}
   <h2>Data safety and guards</h2>
   <p class="sub">Enforced in <code>core</code>, and mirrored in the UI with guarded buttons and confirm dialogs.</p>
   <div class="grid">
+    <div class="mini"><h3>AI redaction <span class="pill built">A2</span></h3><p><code>internal/ai</code> removes Secret values and credentials and fits what is left into a token budget, as <code>&lt;cluster-data&gt;</code> blocks; nothing calls it yet (ADR 0011).</p></div>
     <div class="mini"><h3>Metrics credentials <span class="pill built">M2</span></h3><p>Direct Prometheus passwords and tokens live only in the macOS Keychain, bound to the URL's origin; https only except localhost, no redirects. A refusal is <code>forbidden</code>, never <code>auth_expired</code>, and a proxied 401 never re-runs the exec plugin (ADR 0010).</p></div>
     <div class="mini"><h3>readOnly <span class="pill built">Built</span></h3><p>Refuses <code>Apply</code>, <code>Delete</code>, <code>OpenExec</code>, <code>OpenDebug</code>, <code>OpenNodeShell</code> and port-forwards with <code>forbidden</code>. A shell counts as mutating; tagging read-only closes open shells, debug terminals, node shells and port-forwards.</p></div>
     <div class="mini"><h3>production <span class="pill built">Built</span></h3><p><code>Delete</code> needs <code>Confirm</code> equal to the object name, else <code>invalid</code>. Scale-to-zero needs a native confirmation. The UI shows a production ring and a type-the-name dialog.</p></div>

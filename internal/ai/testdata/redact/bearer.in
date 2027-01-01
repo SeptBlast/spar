@@ -1,0 +1,6 @@
+Authorization: Bearer abc123DEF456ghi789
+curl -H "Authorization: Basic dXNlcjpodW50ZXIy" https://api
+retrying with bearer sk_live_0123456789abcdef
+{"authorization":"Bearer opaque-value-123"}
+next=%2Fx&h=Bearer%20abcdef123456
+Cookie: session=s3cr3tvalue; theme=dark

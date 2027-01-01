@@ -1,0 +1,7 @@
+postgres://[REDACTED]@db.local:5432/app
+mongodb+srv://[REDACTED]@cluster0.example.net/db
+redis://[REDACTED]@redis:6379
+https://[REDACTED]@git.example.com/repo.git
+{"url":"amqp:\/\/[REDACTED]@mq"}
+root:[REDACTED]@tcp(mysql:3306)/app
+Server=db;User Id=sa;Password=[REDACTED]

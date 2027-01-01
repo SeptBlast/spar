@@ -1,0 +1,5 @@
+Failed to pull image "r.example/a:1": failed to fetch anonymous token: unexpected status from GET request: 429 Too Many Requests
+failed to refresh token: Post "https://sts.example.com/": dial tcp: lookup sts.example.com: no such host
+failed to list *v1.Secret: secrets is forbidden: User "system:sa" cannot list resource "secrets"
+invalid credentials: Connection refused
+could not read secret: open /etc/tls: permission denied

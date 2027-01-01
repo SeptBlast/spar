@@ -1,0 +1,6 @@
+Authorization: [REDACTED]
+curl -H "Authorization: [REDACTED]" https://api
+retrying with bearer [REDACTED]
+{"authorization":"[REDACTED]"}
+next=%2Fx&h=Bearer%20[REDACTED]
+Cookie: [REDACTED]

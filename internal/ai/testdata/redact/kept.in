@@ -1,0 +1,39 @@
+env:
+- name: DB_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      key: password
+      name: db
+volumes:
+- name: tls
+  secret:
+    secretName: web-tls
+automountServiceAccountToken: false
+tokenExpirationSeconds: 3600
+imagePullSecrets: [{name: regcred}]
+max_tokens: 4096
+--token-file /var/run/token --authorization-mode=Node,RBAC
+MountVolume.SetUp failed for volume "tls" : secret "web-tls" not found
+https://registry.example:5000/v2/x@sha256:abc
+https://example.com/users?email=a@example.com
+image: nginx@sha256:0123
+password: ""
+com.app.TokenRefreshException: upstream 503
+	at com.app.Auth.refresh(Auth.java:42)
+	at com.app.Main.main(Main.java:7)
+	... 12 more
+org.springframework.security.authentication.BadCredentialsException: Bad credentials
+io.jsonwebtoken.ExpiredJwtException: JWT expired at 2027-01-01T00:00:00Z
+TokenError: invalid_grant
+    at Object.refresh (/app/auth.js:10:3)
+SECRET_NAMESPACE: kube-system
+secretProviderClass: azure-kv
+TOKENIZERS_PARALLELISM=false
+num_tokens: 128 in request
+pass: 12 fail: 3
+spec.tokens: Required value
+data.password: Required value
+usage: login <password> [options]
+Error: connection refused to db:5432
+caused by: x509: certificate has expired
+last state: <nil>

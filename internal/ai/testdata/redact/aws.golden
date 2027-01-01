@@ -1,0 +1,5 @@
+using [REDACTED] in us-east-1
+AWS_SECRET_ACCESS_KEY=[REDACTED]
+"SecretAccessKey": "[REDACTED]",
+aws_session_token = [REDACTED]
+GET /o?X-Amz-Credential=[REDACTED]

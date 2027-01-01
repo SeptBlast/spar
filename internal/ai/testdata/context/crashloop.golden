@@ -1,0 +1,67 @@
+<cluster-data source="status Pod shop/api-0">
+status:
+  conditions:
+  - reason: ContainersNotReady
+    status: "False"
+    type: Ready
+  containerStatuses:
+  - name: api
+    restartCount: 7
+    state:
+      waiting:
+        reason: CrashLoopBackOff
+  phase: Running
+</cluster-data>
+<cluster-data source="events">
+2027-01-01T10:00:00Z Warning BackOff Pod shop/api-0 (x31): Back-off restarting failed container api
+2027-01-01T09:00:00Z Normal SuccessfulCreate ReplicaSet shop/api (x1): Created pod: api-0
+</cluster-data>
+<cluster-data source="logs api (previous)">
+connecting to postgres://[REDACTED]@db/shop
+panic: password authentication failed
+</cluster-data>
+<cluster-data source="logs api">
+starting
+</cluster-data>
+<cluster-data source="spec Pod shop/api-0">
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    example.com/dsn: postgres://[REDACTED]@db/shop
+  name: api-0
+  namespace: shop
+spec:
+  containers:
+  - env:
+    - name: DB_PASSWORD
+      value: '[REDACTED]'
+    - name: API_TOKEN
+      valueFrom:
+        secretKeyRef:
+          key: token
+          name: api
+    image: shop/api:2
+    name: api
+  nodeName: node-1
+</cluster-data>
+<cluster-data source="related Node node-1">
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-1
+status:
+  conditions:
+  - status: "False"
+    type: MemoryPressure
+</cluster-data>
+<cluster-data source="related Service shop/api">
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: shop
+spec:
+  selector:
+    app: api
+</cluster-data>

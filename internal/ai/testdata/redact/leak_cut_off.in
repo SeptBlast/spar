@@ -1,0 +1,16 @@
+["redis-server","--requirepass","zzLEAK1"]
+["app", "--password", "zzLEAK2"]
+- --api-token
+- zzLEAK3
+requirepass zzLEAK4
+masterauth zzLEAK5
+password=[REDACTED] zzLEAK6
+token: [REDACTED]
+  zzLEAK7
+secret: [REDACTED]]zzLEAK8
+password: {
+  a: zzLEAK9
+---
+- redis-cli
+- -a
+- zzLEAK10

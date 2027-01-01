@@ -14,3 +14,4 @@ Short records of decisions that shape Spar. Each one states the context, the dec
 | [0008](0008-no-implicit-cluster-contact.md) | Spar never contacts a cluster or runs its credential plugin without a user action | Accepted |
 | [0009](0009-helm-v4.md) | Helm v4 SDK; Kubernetes libraries held at v0.37 until Helm supports v0.38 | Accepted |
 | [0010](0010-metrics-sources.md) | Metrics sources: fixed PromQL, Keychain credentials, https-only direct URLs, detection rules, request-based cost | Accepted |
+| [0011](0011-ai-context-redaction-tools.md) | AI context and redaction limits: policy and preview defaults, token budget, redaction as the boundary, five read tools, loop caps | Accepted |
