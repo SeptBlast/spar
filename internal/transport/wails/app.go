@@ -456,6 +456,13 @@ func (a *App) QueryMetrics(q core.MetricsQuery) (core.MetricsSeries, error) {
 	})
 }
 
+// GPUMetrics binds core.API.GPUMetrics.
+func (a *App) GPUMetrics(clusterID, node string) (core.GPUMetricsResult, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.GPUMetricsResult, error) {
+		return api.GPUMetrics(ctx, clusterID, node)
+	})
+}
+
 // SetMetricsSecret binds core.API.SetMetricsSecret.
 func (a *App) SetMetricsSecret(clusterID, secret string, expect core.MetricsSecretTarget) error {
 	return call0(a, func(ctx context.Context, api core.API) error {

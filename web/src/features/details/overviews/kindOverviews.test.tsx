@@ -340,4 +340,17 @@ describe('config, storage and cluster overviews', () => {
       ['cpu', 'memory', 'network', 'filesystem'].map((panel) => ({ ...node, panel })),
     )
   })
+
+  it.each([
+    ['an NVIDIA GPU', { 'nvidia.com/gpu': '1' }, 1],
+    ['a time-sliced NVIDIA GPU', { 'nvidia.com/gpu.shared': '4' }, 1],
+    ['no NVIDIA GPU', { cpu: '8', 'amd.com/gpu': '1' }, 0],
+  ])('a Node with %s reads GPU metrics only for NVIDIA', async (_, allocatable, reads) => {
+    const { t } = await show(ref('', 'nodes', 'n1', ''), { kind: 'Node', metadata: { name: 'n1' }, status: { allocatable } }, [], {
+      GPUMetrics: async () => ({ gpus: [], podMapping: false, dcgm: true }),
+      QueryMetrics: async () => ({ unit: 'cores', truncated: false, series: [] }),
+    })
+    await screen.findByRole('group', { name: 'CPU chart' })
+    expect(t.calls.filter((c) => c[0] === 'GPUMetrics')).toHaveLength(reads)
+  })
 })

@@ -10,6 +10,8 @@ import { LinkCell } from '@/features/resources/cells/LinkCell'
 import { kindTarget, openNamespace, openObject } from '@/features/resources/links'
 import { ContainerCharts, PodCharts } from '@/features/metrics/MetricsCharts'
 import { PodSeriesProvider } from '@/features/metrics/PodSeries'
+import { PodGpus } from '@/features/gpu/GpuPanel'
+import { asksForNvidiaGpu } from '@/features/gpu/nvidia'
 import { useContainerMetrics, useNamespaceMetrics, type Metrics } from '@/features/resources/usePodMetrics'
 import { sameObject, useWarnings, warningText } from '@/features/warnings/useWarnings'
 import { useNow } from '@/lib/age'
@@ -71,11 +73,16 @@ function MetricsSlot({
   namespace,
   name,
   metrics: { usage, error },
+  gpu,
+  running,
 }: {
   cluster: string
   namespace: string
   name: string
   metrics: Metrics
+  /** The pod asks for an NVIDIA GPU. */
+  gpu: boolean
+  running: boolean
 }) {
   const pod = `${namespace}/${name}`
   const usable = useClusterUsable(cluster)
@@ -97,6 +104,7 @@ function MetricsSlot({
       {body}
       <p className="text-[11px] text-muted-foreground">Current usage from metrics-server.</p>
       <PodCharts cluster={cluster} namespace={namespace} name={name} />
+      {gpu && <PodGpus cluster={cluster} namespace={namespace} name={name} running={running} />}
     </section>
   )
 }
@@ -165,7 +173,7 @@ export function PodOverview({ paneId, objRef, object }: OverviewProps) {
     <PodSeriesProvider cluster={objRef.cluster} namespace={namespace} name={podName}>
       <div className="grid gap-4 p-3 text-xs">
         <PodWarning cluster={objRef.cluster} namespace={objRef.namespace} name={objRef.name} uid={str(meta.uid)} mirrorUid={str(record(meta.annotations)['kubernetes.io/config.mirror'])} />
-        <MetricsSlot cluster={objRef.cluster} namespace={namespace} name={podName} metrics={podMetrics} />
+        <MetricsSlot cluster={objRef.cluster} namespace={namespace} name={podName} metrics={podMetrics} gpu={asksForNvidiaGpu(spec)} running={phase === 'Running'} />
 
         <Section title="Resources">
           <PodResourcesSection objRef={objRef} resourceVersion={str(meta.resourceVersion)} usage={podMetrics.usage?.[podKey]} />

@@ -135,6 +135,8 @@ With a [metrics source](#metrics-sources), details also chart usage over time:
 | Each container of a pod | CPU, memory |
 | Node | CPU, memory, network, filesystem |
 
+GPU nodes and pods have [GPU charts](#gpu-metrics) too.
+
 Pick **1h** (the default), **6h**, **24h** or **7d**. A range ends at its last whole step, so the newest point can be up to 15 s old at 1h, 90 s at 6h, 6 min at 24h and 42 min at 7d: a very young pod can show *No data* on the long ranges. Pods (with their containers) and nodes each keep their own choice until you quit Spar. The last hour refreshes every *Metrics poll* seconds while the window is visible; longer ranges are read when shown, when you change the range and when you press **Refresh charts**. CPU is in cores (millicores below one) and sizes in binary units (Mi, Gi). A single sample with none around it is drawn as a point. A break in a line means there was no sample, for example before the pod started; it is not zero. A chart says *No data* when the source has no series for it, shows the source's problem when there is none, and notes when more than 50 series were cut off.
 
 The charts use cAdvisor metrics (`container_*`) as the kubelet exposes them. Node charts read the node's own cgroup (`id="/"`). Where Prometheus does not keep it (kube-prometheus-stack drops series that belong to no pod), Spar adds up the node's containers instead and says so under the chart: that leaves out what the system uses outside containers. There is no node network chart then: pods on the host network each report the node's traffic, so a sum would be several times too high, and the chart is replaced by a line saying the node's own series are needed. A node's series are found by the `node` label, or, if Prometheus adds none, by `instance` being the node's name (Prometheus's own node discovery, as in the `prometheus` chart) or its internal address on port 10250. Node network leaves out virtual and cloud CNI interfaces (`lo`, `veth*`, `cali*`, `eni*`, `gke*`, `azv*` and the like); a bond is counted along with its member interfaces, so bonded nodes read about double. Some container runtimes report no filesystem usage per container.
@@ -386,6 +388,32 @@ Shell is refused on read-only clusters, and marking a cluster read-only closes i
 - Hotbar tooltips show GPU totals from the last time you viewed that cluster's Overview or summary.
 
 Spar recognises the NVIDIA (including MIG), AMD, Intel, Habana Gaudi, Google TPU and AWS Neuron resource names. Family and product come from node labels, such as those set by GPU Feature Discovery.
+
+### GPU metrics
+
+Where the cluster's [metrics source](#metrics-sources) holds the series of NVIDIA's [DCGM exporter](https://github.com/NVIDIA/dcgm-exporter), Spar shows what the GPUs are doing. It never scrapes the exporter itself: without Prometheus or Mimir the panels say that GPU metrics need it.
+
+| Where | What |
+|---|---|
+| Nodes table | **GPU Util**: the mean utilisation of the node's GPUs, `—` for a node without. The column is hidden on clusters without DCGM, and Prometheus is not asked for it where no node has an NVIDIA GPU |
+| Node details (nodes with an NVIDIA GPU) | A row per GPU or MIG instance: utilisation, framebuffer, temperature, power, last XID error, XID changes over 24 hours and the pod using it. A GPU with a XID error is red. Charts of utilisation, framebuffer, temperature and power |
+| Pod details (pods asking for an NVIDIA GPU) | The pod's GPUs, with utilisation and framebuffer charts (drawn for a finished pod too) |
+
+The table and the column refresh every *Metrics poll* seconds while shown. `—` means the exporter does not report that value; dcgm-exporter reports no utilisation for MIG instances. Field names from before and since dcgm-exporter 4.9.0 are both read.
+
+**XIDs 24h** is an estimate: it counts the last code being replaced by another, and a code appearing on a GPU that had had no error series for an hour. The same code raised again is not counted, and a gap in scraping longer than an hour can count an old error again. The count is read on node details only; pod details show `—`. In a GPU shared by pods (time-slicing), a pod's row shows the framebuffer it uses without a total.
+
+**One Prometheus or Mimir for several clusters** (a shared tenant) is not told apart: nodes and pods of the same name in another cluster match too, in these panels and in the [charts](#charts). Use a tenant or a source per cluster.
+
+**Which node a GPU is on** is taken, in this order, from the series' `node` label, `kubernetes_node`, `Hostname` or `hostname` (the exporter's own; it is the node's name when the exporter has `NODE_NAME` set, as the Helm chart and GPU Operator do, and otherwise its pod's name), and last `instance`, when its host is the node's name or internal address. A value that names no node of the cluster is not used. If you may not list Nodes, the labels are believed as they are, except an `instance` that is only an IP address. If none names a node, its GPUs are not shown on any node: add a `node` label when scraping, for example this ServiceMonitor relabelling:
+
+```yaml
+relabelings:
+  - sourceLabels: [__meta_kubernetes_pod_node_name]
+    targetLabel: node
+```
+
+**Which pod uses a GPU** comes from `namespace` and `pod`, or `exported_namespace` and `exported_pod` when Prometheus renames the exporter's labels (the default without `honorLabels`). Where the renamed pair exists it wins, since `pod` is then the exporter's own pod. Nor is `pod` taken for a workload where another series of the same `job` has `exported_pod`, where its `container` is the exporter's (`exporter` in the Helm chart, `nvidia-dcgm-exporter` in the GPU Operator, so a workload container with one of those names is not shown), or where it names the exporter (`…dcgm-exporter…`, or the same as `Hostname`). The exporter must run with Kubernetes mapping on (`--kubernetes`); without it a running pod's panel says so. GPUs claimed through Dynamic Resource Allocation are not recognised: the panels appear for `nvidia.com/gpu`, `nvidia.com/gpu.shared` and `nvidia.com/mig-*` resources, and the column for nodes with those or with GPU Feature Discovery's `nvidia.com/gpu.present` label. The legacy `pod_name`/`pod_namespace` labels (`--use-old-namespace`) are not read.
 
 ## Settings
 

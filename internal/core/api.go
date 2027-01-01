@@ -66,6 +66,10 @@ type API interface {
 	SetMetricsSecret(ctx context.Context, clusterID, secret string, expect MetricsSecretTarget) error
 	// QueryMetrics reads one chart; a read, allowed on read-only clusters.
 	QueryMetrics(ctx context.Context, q MetricsQuery) (MetricsSeries, error)
+
+	// GPUMetrics reads the DCGM exporter's GPUs of a node, or with no node of
+	// the cluster; a read, allowed on read-only clusters.
+	GPUMetrics(ctx context.Context, clusterID, node string) (GPUMetricsResult, error)
 	Debug(ctx context.Context) (DebugInfo, error)
 	GetSettings(ctx context.Context) (Settings, error)
 	SaveSettings(ctx context.Context, s Settings) error

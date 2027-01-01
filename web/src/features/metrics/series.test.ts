@@ -46,6 +46,16 @@ describe('formatValue', () => {
   })
 })
 
+describe('GPU values', () => {
+  it('formats percent, celsius and watts, and names a MIG instance', () => {
+    expect(formatValue('percent', 75.4)).toBe('75%')
+    expect(formatValue('celsius', 61)).toBe('61 °C')
+    expect(formatValue('watts', 301.4)).toBe('301 W')
+    expect(seriesName({ gpu: '1' }, 'GPU')).toBe('1')
+    expect(seriesName({ gpu: '1', GPU_I_ID: '3' }, 'GPU')).toBe('1/3')
+  })
+})
+
 describe('seriesName', () => {
   it('names a series by its container or direction label', () => {
     expect(seriesName({ container: 'app' }, 'CPU')).toBe('app')

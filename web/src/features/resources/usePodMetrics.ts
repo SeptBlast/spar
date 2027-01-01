@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useMemo, useRef } from 'react'
 import { useStore } from 'zustand'
 import { useClusterStore, useTransport } from '@/app/spar'
 import { isUsable } from '@/features/clusters/clusterStore'
@@ -37,6 +37,46 @@ export function isPodsGVR(gvr: GVR | null | undefined): boolean {
 
 type Failure = { cluster: string; error: SparError }
 
+/** The clusters a pane's table shows that can be asked now. */
+export function useTableClusters(paneId: string): string[] {
+  const pane = usePane(paneId)
+  const cluster = usePaneCluster(paneId)
+  const compare = pane?.compareClusters
+  const wanted = compare && compare.length > 1 ? compare : cluster ? [cluster] : []
+  const usable = useStore(useClusterStore(), (s) => JSON.stringify(wanted.filter((id) => isUsable(s, id))))
+  return useMemo(() => JSON.parse(usable) as string[], [usable])
+}
+
+/**
+ * useEachCluster returns a poll of several clusters as one call of
+ * usePolledCall. A cluster whose error haltsPolling is not asked again while
+ * the key stays; with none left to ask the call fails, which stops the timer.
+ */
+export function useEachCluster() {
+  const halted = useRef<{ key: string; errors: Map<string, SparError> }>({ key: '', errors: new Map() })
+  return useCallback(async (key: string, ids: string[], one: (id: string) => Promise<void>) => {
+    if (halted.current.key !== key) halted.current = { key, errors: new Map() }
+    const { errors } = halted.current
+    let failure: Failure | undefined
+    await Promise.all(
+      ids.map(async (id) => {
+        let error = errors.get(id)
+        if (!error) {
+          try {
+            return await one(id)
+          } catch (e) {
+            error = toSparError(e)
+            if (haltsPolling(error)) errors.set(id, error)
+          }
+        }
+        failure ??= { cluster: id, error }
+      }),
+    )
+    if (failure && errors.size === ids.length) throw failure.error
+    return failure
+  }, [])
+}
+
 /**
  * useTableMetrics polls PodMetrics every 30s for a pane's Pods table, scoped
  * to the pane's namespaces (empty: all), or NodeMetrics for its Nodes table,
@@ -48,50 +88,30 @@ type Failure = { cluster: string; error: SparError }
 export function useTableMetrics(paneId: string): Metrics {
   const transport = useTransport()
   const pane = usePane(paneId)
-  const cluster = usePaneCluster(paneId)
+  const ids = useTableClusters(paneId)
   const shows = pane?.view === 'resources' ? pane.gvr : null
   const method = isPodsGVR(shows) ? 'PodMetrics' : shows && isNodes(shows) ? 'NodeMetrics' : null
-  const compare = pane?.compareClusters
-  const wanted = compare && compare.length > 1 ? compare : cluster ? [cluster] : []
-  const usable = useStore(useClusterStore(), (s) => JSON.stringify(wanted.filter((id) => isUsable(s, id))))
   // Nodes are cluster-scoped: the pane's namespaces do not change their usage.
   const namespaces = method === 'PodMetrics' ? (pane?.namespaces ?? []) : []
-  const key = method && usable !== '[]' ? JSON.stringify([method, JSON.parse(usable), namespaces]) : null
+  const key = method && ids.length > 0 ? JSON.stringify([method, ids, namespaces]) : null
 
-  const halted = useRef<{ key: string; errors: Map<string, SparError> }>({ key: '', errors: new Map() })
+  const eachCluster = useEachCluster()
   const fetch = useCallback(
     async (key: string) => {
       const [method, ids, namespaces] = JSON.parse(key) as ['PodMetrics' | 'NodeMetrics', string[], string[]]
-      if (halted.current.key !== key) halted.current = { key, errors: new Map() }
-      const { errors } = halted.current
       const usage: Record<string, Usage> = {}
-      let failure: Failure | undefined
-      await Promise.all(
-        ids.map(async (id) => {
-          let error = errors.get(id)
-          if (!error) {
-            try {
-              if (method === 'PodMetrics') {
-                const pods = (await transport.call(method, id, namespaces)) ?? {}
-                for (const [k, u] of Object.entries(pods)) usage[`${id}/${k}`] = u
-              } else {
-                const nodes = (await transport.call(method, id)) ?? {}
-                for (const [name, u] of Object.entries(nodes)) usage[metricsKey(id, '', name)] = u
-              }
-              return
-            } catch (e) {
-              error = toSparError(e)
-              if (haltsPolling(error)) errors.set(id, error)
-            }
-          }
-          failure ??= { cluster: id, error }
-        }),
-      )
-      // Nothing left to ask: fail the call, which stops the timer.
-      if (failure && errors.size === ids.length) throw failure.error
+      const failure = await eachCluster(key, ids, async (id) => {
+        if (method === 'PodMetrics') {
+          const pods = (await transport.call(method, id, namespaces)) ?? {}
+          for (const [k, u] of Object.entries(pods)) usage[`${id}/${k}`] = u
+        } else {
+          const nodes = (await transport.call(method, id)) ?? {}
+          for (const [name, u] of Object.entries(nodes)) usage[metricsKey(id, '', name)] = u
+        }
+      })
       return { usage, failure }
     },
-    [transport],
+    [transport, eachCluster],
   )
   const pollMs = useAppSettings((s) => s.metricsPollSeconds) * 1000
   const { data, error } = usePolledCall(key, fetch, pollMs)

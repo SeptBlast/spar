@@ -101,7 +101,7 @@ export interface MetricsQuery {
   /** The pod's or the node's name. */
   name: string
   container?: string
-  panel: 'cpu' | 'memory' | 'network' | 'filesystem'
+  panel: 'cpu' | 'memory' | 'network' | 'filesystem' | 'gpu-util' | 'gpu-fb' | 'gpu-temp' | 'gpu-power'
   range: '1h' | '6h' | '24h' | '7d'
 }
 
@@ -113,7 +113,7 @@ export interface MetricsLine {
 
 /** core.MetricsSeries */
 export interface MetricsSeries {
-  /** cores, bytes or bytes/s. */
+  /** cores, bytes, bytes/s, percent, celsius or watts. */
   unit: string
   series: MetricsLine[] | null
   truncated: boolean
@@ -121,6 +121,33 @@ export interface MetricsSeries {
   basis?: 'node' | 'containers'
   /** Why there is no chart; shown in its place. */
   note?: string
+}
+
+/** core.GPUStat: one GPU or MIG instance; null is not reported. */
+export interface GPUStat {
+  /** '' when the series do not say which node. */
+  node: string
+  index: string
+  /** The MIG GPU instance. */
+  instance?: string
+  uuid: string
+  model: string
+  util: number | null
+  fbUsedMiB: number | null
+  fbFreeMiB: number | null
+  tempC: number | null
+  powerW: number | null
+  lastXid: number | null
+  xids24h: number | null
+  namespace?: string
+  pod?: string
+}
+
+/** core.GPUMetricsResult */
+export interface GPUMetricsResult {
+  gpus: GPUStat[] | null
+  podMapping: boolean
+  dcgm: boolean
 }
 
 /** cluster.DetectProvider result. */
@@ -1063,6 +1090,8 @@ export interface ApiMethods {
   SetMetricsSecret(clusterID: string, secret: string, expect: MetricsSecretTarget): Promise<void>
   /** One chart from the metrics source, up to now; not_found with the source's problem when there is none. */
   QueryMetrics(q: MetricsQuery): Promise<MetricsSeries>
+  /** The DCGM GPUs of a node, or with node '' of the cluster; not_found without a source. */
+  GPUMetrics(clusterID: string, node: string): Promise<GPUMetricsResult>
   Debug(): Promise<DebugInfo>
   GetSettings(): Promise<Settings>
   /** Validates (invalid), writes config.yaml and applies it live. */
@@ -1188,6 +1217,7 @@ export const API_METHODS = [
   'TestMetricsSource',
   'SetMetricsSecret',
   'QueryMetrics',
+  'GPUMetrics',
   'Debug',
   'GetSettings',
   'SaveSettings',

@@ -8,13 +8,14 @@ import { usePodSeries } from './podSeriesContext'
 import { RangePicker } from './RangePicker'
 import type { Chart } from './useChart'
 
-const TITLES: Record<MetricsQuery['panel'], string> = {
+type UsagePanel = 'cpu' | 'memory' | 'network' | 'filesystem'
+const TITLES: Record<UsagePanel, string> = {
   cpu: 'CPU',
   memory: 'Memory',
   network: 'Network',
   filesystem: 'Filesystem',
 }
-const ALL: MetricsQuery['panel'][] = ['cpu', 'memory', 'network', 'filesystem']
+const ALL: UsagePanel[] = ['cpu', 'memory', 'network', 'filesystem']
 
 function Panels({
   kind,
@@ -22,7 +23,7 @@ function Panels({
   query,
 }: {
   kind: ChartKind
-  panels: MetricsQuery['panel'][]
+  panels: UsagePanel[]
   query: Omit<MetricsQuery, 'range' | 'panel'>
 }) {
   return panels.map((panel) => <MetricsPanel key={panel} kind={kind} title={TITLES[panel]} query={{ ...query, panel }} />)

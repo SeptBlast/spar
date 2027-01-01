@@ -50,7 +50,7 @@ type MetricsSourceStatus struct {
 	Endpoint  string `json:"endpoint"`
 	Tenant    bool   `json:"tenant"`
 	SecretSet bool   `json:"secretSet"`
-	// DCGM reports a DCGM exporter in the source (filled by GPU metrics).
+	// DCGM reports a DCGM exporter's series in the source.
 	DCGM       bool     `json:"dcgm"`
 	Candidates []string `json:"candidates,omitempty"`
 	Problem    string   `json:"problem,omitempty"`
@@ -72,21 +72,24 @@ type metricsSource struct {
 	client metrics.Client
 	status MetricsSourceStatus
 
+	// dcgm says the source holds DCGM series; addresses names the cluster's
+	// nodes by their names and internal addresses, which GPU series are
+	// matched against.
+	dcgm      flight[bool]
+	addresses flight[map[string]string]
+	// gpuLabels are the labels of the GPU series of a chart's range, one read
+	// for the panels of a node, guarded by nodesMu.
+	gpuLabels map[time.Duration]*flight[[]metrics.Series]
+
 	// nodes is what node charts have learnt, by node name.
 	nodesMu sync.Mutex
 	nodes   map[string]*nodeSeries
 }
 
-// metricsClient returns the client of a connected cluster's metrics source,
-// resolving it on the connection's first use. The client is nil when there is
-// no source; the status's Problem says why.
-func (c *Core) metricsClient(ctx context.Context, clusterID string) (metrics.Client, MetricsSourceStatus, error) {
-	client, st, _, err := c.resolvedMetrics(ctx, clusterID)
-	return client, st, err
-}
-
-// resolvedMetrics is metricsClient with the source the client belongs to,
-// where what is learnt through it is kept.
+// resolvedMetrics returns the client of a connected cluster's metrics source,
+// resolving it on the connection's first use, and the source, where what is
+// learnt through it is kept. The client is nil when there is no source; the
+// status's Problem says why.
 func (c *Core) resolvedMetrics(ctx context.Context, clusterID string) (metrics.Client, MetricsSourceStatus, *metricsSource, error) {
 	conn, err := c.conn(ctx, clusterID)
 	if err != nil {
@@ -275,6 +278,11 @@ func (p proxiedMetrics) QueryRange(ctx context.Context, promql string, start, en
 	return r, p.check(ctx, err)
 }
 
+func (p proxiedMetrics) Instant(ctx context.Context, promql string) (metrics.Result, error) {
+	r, err := p.client.Instant(ctx, promql)
+	return r, p.check(ctx, err)
+}
+
 func (p proxiedMetrics) check(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
@@ -286,8 +294,9 @@ func (p proxiedMetrics) check(ctx context.Context, err error) error {
 }
 
 // probeMetrics asks the source for a constant and records in st why it does
-// not answer. Only an expired cluster credential is an error.
-func probeMetrics(ctx context.Context, client metrics.Client, st MetricsSourceStatus) (MetricsSourceStatus, error) {
+// not answer, or else whether it holds DCGM series. Only an expired cluster
+// credential is an error.
+func probeMetrics(ctx context.Context, client metrics.Client, st MetricsSourceStatus, dcgm *flight[bool]) (MetricsSourceStatus, error) {
 	if client == nil {
 		return st, nil
 	}
@@ -297,7 +306,14 @@ func probeMetrics(ctx context.Context, client metrics.Client, st MetricsSourceSt
 			return MetricsSourceStatus{}, ae
 		}
 		st.Problem = ae.Message
+		return st, nil
 	}
+	// A source that answers but refuses this is still a source.
+	found, err := detectDCGM(ctx, client, dcgm)
+	if ae := apierr.As(err); err != nil && ae.Code == apierr.AuthExpired {
+		return MetricsSourceStatus{}, ae
+	}
+	st.DCGM = found
 	return st, nil
 }
 
@@ -313,11 +329,11 @@ func (c *Core) MetricsSource(ctx context.Context, clusterID string) (MetricsSour
 		_, st, err := c.resolveMetrics(ctx, clusterID, nil, src, "")
 		return st, err
 	}
-	client, st, err := c.metricsClient(ctx, clusterID)
+	client, st, source, err := c.resolvedMetrics(ctx, clusterID)
 	if err != nil {
 		return MetricsSourceStatus{}, err
 	}
-	return probeMetrics(ctx, client, st)
+	return probeMetrics(ctx, client, st, &source.dcgm)
 }
 
 // TestMetricsSource resolves and probes unsaved settings. secret, when not
@@ -341,7 +357,8 @@ func (c *Core) TestMetricsSource(ctx context.Context, clusterID string, src conf
 	if err != nil {
 		return MetricsSourceStatus{}, err
 	}
-	return probeMetrics(ctx, client, st)
+	// Unsaved settings: nothing is remembered about them.
+	return probeMetrics(ctx, client, st, &flight[bool]{})
 }
 
 // MetricsSecretTarget is the cluster a secret was typed for, as the user saw

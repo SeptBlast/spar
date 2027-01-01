@@ -1,4 +1,5 @@
-# One Prometheus scraping the kubelets' cAdvisor through the API server, for
+# One Prometheus scraping the kubelets' cAdvisor through the API server and a
+# fake DCGM exporter, for
 # TestE2EMetricsCharts (which applies this file). The Service's label is one
 # Spar detects.
 apiVersion: v1
@@ -72,6 +73,12 @@ data:
           - source_labels: [id, pod]
             regex: '.+;'
             action: drop
+      # The fake DCGM exporter TestE2EMetricsCharts serves (busybox httpd,
+      # which names no content type).
+      - job_name: dcgm-exporter
+        fallback_scrape_protocol: PrometheusText0.0.4
+        static_configs:
+          - targets: [fake-dcgm:9400]
 ---
 apiVersion: apps/v1
 kind: Deployment
