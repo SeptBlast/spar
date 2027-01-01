@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-// Entry is a single audit record. Result is "ok" or "error".
+// Entry is a single audit record. Result is "ok", "error" or, for an AI
+// request that was stopped, "cancelled".
 type Entry struct {
 	TS        time.Time `json:"ts"`
 	User      string    `json:"user"`
@@ -29,8 +30,14 @@ type Entry struct {
 	Command   []string `json:"command,omitempty"`
 	// Detail describes what a configuration change changed.
 	Detail string `json:"detail,omitempty"`
-	Result string `json:"result"`
-	Error  string `json:"error,omitempty"`
+	// Provider, Model, Feature and the token counts describe an AI request.
+	Provider     string `json:"provider,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Feature      string `json:"feature,omitempty"`
+	InputTokens  int    `json:"inputTokens,omitempty"`
+	OutputTokens int    `json:"outputTokens,omitempty"`
+	Result       string `json:"result"`
+	Error        string `json:"error,omitempty"`
 	// AppVersion is the Spar version that wrote the entry.
 	AppVersion string `json:"appVersion,omitempty"`
 }
@@ -91,7 +98,12 @@ func (l *FileLogger) Record(e Entry) error {
 	if e.TS.IsZero() {
 		e.TS = time.Now().UTC()
 	}
-	b, err := json.Marshal(e)
+	return l.Append(e)
+}
+
+// Append writes v as one JSON line, rotating like Record.
+func (l *FileLogger) Append(v any) error {
+	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}

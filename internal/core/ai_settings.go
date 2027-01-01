@@ -104,9 +104,9 @@ func (c *Core) aiKey(p config.AIProvider) (string, error) {
 	return key, nil
 }
 
-// aiProvider is the configured provider named name, ready to use; "" means
-// the default, else the first.
-func (c *Core) aiProvider(name string) (config.AIProvider, ai.Provider, error) {
+// aiConfig is the settings of the provider named name; "" means the default,
+// else the first.
+func (c *Core) aiConfig(name string) (config.AIProvider, error) {
 	settings := c.clusters.Config().AI
 	if name == "" {
 		name = settings.Default
@@ -117,15 +117,24 @@ func (c *Core) aiProvider(name string) (config.AIProvider, ai.Provider, error) {
 	p, ok := settings.Provider(name)
 	switch {
 	case len(settings.Providers) == 0:
-		return p, nil, apierr.New(apierr.Invalid, "Set up an AI provider in Settings")
+		return p, apierr.New(apierr.Invalid, "Set up an AI provider in Settings")
 	case !ok:
-		return p, nil, errNoAIProvider
+		return p, errNoAIProvider
+	}
+	return p, nil
+}
+
+// aiProvider is the provider aiConfig names, ready to use.
+func (c *Core) aiProvider(name string) (config.AIProvider, ai.Provider, error) {
+	p, err := c.aiConfig(name)
+	if err != nil {
+		return p, nil, err
 	}
 	key, err := c.aiKey(p)
 	if err != nil {
 		return p, nil, err
 	}
-	provider, err := ai.New(p, key)
+	provider, err := c.newAI(p, key)
 	return p, provider, err
 }
 

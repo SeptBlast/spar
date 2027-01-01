@@ -65,6 +65,8 @@ type Evidence struct {
 	Logs    []ContainerLogs
 	Spec    *unstructured.Unstructured
 	Related []*unstructured.Unstructured
+	// RelatedTruncated says that there are more related objects than these.
+	RelatedTruncated bool
 }
 
 // Block is one redacted part of the context. Send it as Wrap returns it.
@@ -112,6 +114,9 @@ func BuildContext(ctx context.Context, ev Evidence, budgetTokens int, extra []*r
 				if ctx.Err() == nil {
 					b.related(r, len(ev.Related)-i)
 				}
+			}
+			if ev.RelatedTruncated {
+				b.add("related", "there are more related objects than these", true, false, 1)
 			}
 		},
 	}

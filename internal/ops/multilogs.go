@@ -572,7 +572,9 @@ func (m *multiStream) launch(key sourceKey, pod string, run *sourceRun, reopen b
 	opts := m.opts.Log
 	open := m.opts.open
 	if open == nil {
-		open = func(ctx context.Context, req LogsRequest) (io.ReadCloser, error) { return openLogs(ctx, m.kube, req) }
+		open = func(ctx context.Context, req LogsRequest) (io.ReadCloser, error) {
+			return OpenLogReader(ctx, m.kube, req)
+		}
 	}
 	stale := false
 	opts.open = func(ctx context.Context) (io.ReadCloser, error) {

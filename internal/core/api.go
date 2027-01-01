@@ -68,6 +68,12 @@ type API interface {
 	// TestAIProvider sends one tiny request to it.
 	SetAIKey(ctx context.Context, provider, key, origin string) error
 	TestAIProvider(ctx context.Context, provider string) (AIProviderStatus, error)
+	// PreviewAI builds an AI request and sends nothing. StartAI sends it in a
+	// session. Both read the cluster only, allowed on read-only clusters.
+	PreviewAI(ctx context.Context, req AIRequest) (AIPreview, error)
+	StartAI(ctx context.Context, req AIRequest) (string, error)
+	// CancelAIPreview stops a running PreviewAI by its CancelToken.
+	CancelAIPreview(ctx context.Context, token string) error
 	// QueryMetrics reads one chart; a read, allowed on read-only clusters.
 	QueryMetrics(ctx context.Context, q MetricsQuery) (MetricsSeries, error)
 

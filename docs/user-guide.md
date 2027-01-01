@@ -453,7 +453,7 @@ A detected source is kept until you reconnect, or change the source or its secre
 
 ### AI providers
 
-AI is off until you add a provider in **Settings > AI**. Diagnose, Explain and Ask are not available yet: this is where you set providers up. Spar sends nothing to a provider until you ask it to; today that is only **Test**.
+AI is off until you add a provider in **Settings > AI**. Spar sends nothing to a provider until you ask it to: **Diagnose** or **Test**. Explain and Ask are not available yet.
 
 | Preset | What it fills in |
 |---|---|
@@ -470,6 +470,14 @@ The API key is kept in the macOS Keychain (service `dev.spar.ai`), not in `confi
 **Test** saves the AI settings and any typed key, then sends one small request with one tool. It reports the problem, or that the provider answers and whether it accepts tools (needed for Ask).
 
 Each cluster has an **AI policy** on the Clusters tab: *off*, *local only* (only providers marked Local) or *any provider*. Unset, it is off for clusters tagged Production and any otherwise; choosing *any* on a cluster that is not Production leaves it unset, so tagging it Production later turns AI off. Allowing more than before asks for confirmation in a macOS dialog.
+
+### Diagnose
+
+Press **Diagnose** in an object's detail panel, or choose **Diagnose <name>** in ⌘K. Spar reads, from the connected cluster: the object, the events of it and its owners, for a pod the last 200 log lines of each container (and of the previous one after a restart), and related objects (node, volume claim and volume, Services and their endpoints, autoscaler, disruption budget, network policies). Secret values are removed and the text is [redacted](#ai-providers) and cut to fit the model's context window; a list of related objects too long to read in full is marked `[truncated]`. The provider and your redaction patterns are read again right before sending. Logs are read for pods only: diagnose the pod, not its Deployment, to include them.
+
+With the preview setting **first** (the default) or **always**, a window shows the exact request and the provider; **Send** sends exactly that, and **Cancel** sends nothing. With **first**, previews stop once the provider has replied to a previewed request. A preview expires after 10 minutes, or when the provider or redaction patterns change. The reply streams into the **AI** tab and ends with the likely cause, the evidence (names link to the objects) and next steps, with the tokens used and, if the provider has prices, the cost. A suggested patch is shown as text; Spar applies nothing. **Stop**, closing the detail panel, selecting another object or focusing another pane ends a running request; stopped while the evidence is still being read, nothing is sent. A log that cannot be read is sent as `[logs unavailable: …]`.
+
+The cluster's AI policy is checked for every request. Diagnose works on read-only clusters. Each request is written to the [audit log](#audit-log) with the provider, model, object and token counts, never the content; with content logging on, the redacted request and the reply also go to `~/.spar/ai-content.log` (`0600`, rotated like the audit log). Providers report token usage at the end of a reply, so a stopped (`result: cancelled`) or failed (`result: error`) request may be recorded with no token counts and the detail `token usage unknown`: the usage is unknown, not zero.
 
 ### Cluster tags
 

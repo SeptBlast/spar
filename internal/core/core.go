@@ -168,8 +168,20 @@ type Core struct {
 	metricsReviews map[string]metricsReview
 	// secrets keeps the credentials of direct metrics URLs.
 	secrets metrics.SecretStore
-	// aiKeys keeps the API keys of AI providers.
+	// aiKeys keeps the API keys of AI providers, and newAI builds them; tests
+	// replace it.
 	aiKeys ai.KeyStore
+	newAI  func(config.AIProvider, string) (ai.Provider, error)
+	// aiMu (a leaf) guards the AI threads, their ids oldest first, the requests
+	// previewed and not yet sent, the running previews by cancel token, and the tokens
+	// cancelled before their preview registered. aiLogMu serialises the content log.
+	aiMu        sync.Mutex
+	aiThreads   map[string]*aiThread
+	aiThreadIDs []string
+	aiPreviews  map[string]*aiPrepared
+	aiCancels   map[string]context.CancelFunc
+	aiCancelled map[string]time.Time
+	aiLogMu     sync.Mutex
 
 	shutdownOnce sync.Once
 	// stopping is set once Shutdown begins: nothing new is written.
@@ -235,6 +247,11 @@ func New(deps Deps) *Core {
 		cloudFound:        map[string]cloud.Cluster{},
 		secrets:           deps.Secrets,
 		aiKeys:            deps.AIKeys,
+		newAI:             ai.New,
+		aiThreads:         map[string]*aiThread{},
+		aiPreviews:        map[string]*aiPrepared{},
+		aiCancels:         map[string]context.CancelFunc{},
+		aiCancelled:       map[string]time.Time{},
 	}
 	if c.aiKeys == nil {
 		c.aiKeys = ai.NewKeychain()
@@ -489,9 +506,10 @@ func (c *Core) FrontendReady(_ context.Context) error {
 	c.pageMu.Lock()
 	defer c.pageMu.Unlock()
 	c.page++
-	c.sessions.CloseKinds("logs", ops.KindExec, ops.KindDebug, ops.KindNodeShell, helmSession)
+	c.sessions.CloseKinds("logs", ops.KindExec, ops.KindDebug, ops.KindNodeShell, helmSession, aiSession)
 	c.stopRecoveries()
 	c.stopCloudRuns()
+	c.stopAIPreviews()
 	return nil
 }
 
@@ -633,9 +651,14 @@ func (c *Core) recordEntry(e audit.Entry, err error) {
 	if c.audit == nil {
 		return
 	}
-	e.TS, e.User, e.Result, e.AppVersion = time.Now().UTC(), c.user, "ok", buildinfo.Version
+	e.TS, e.User, e.AppVersion = time.Now().UTC(), c.user, buildinfo.Version
+	outcome := "ok"
 	if err != nil {
-		e.Result, e.Error = "error", auditError(err)
+		outcome, e.Error = "error", auditError(err)
+	}
+	// A caller may name the outcome, as for a cancelled AI request.
+	if e.Result == "" {
+		e.Result = outcome
 	}
 	if aerr := c.audit.Record(e); aerr != nil {
 		slog.Error("core: audit write failed", "verb", e.Verb, "cluster", e.Cluster, "name", e.Name, "err", aerr)

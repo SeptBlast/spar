@@ -24,6 +24,8 @@ type Event struct {
 	Source      string        `json:"source,omitempty"`
 	SourceState string        `json:"sourceState,omitempty"`
 	Error       *apierr.Error `json:"error,omitempty"`
+	// AI is the payload of the session-data events of an AI session.
+	AI any `json:"ai,omitempty"`
 }
 
 // Emitter delivers an Event to the UI.

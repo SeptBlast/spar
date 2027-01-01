@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 
 /** An action on a pane's selected object, asked for from the keyboard or palette. */
-export type IntentAction = 'edit' | 'logs' | 'shell' | 'delete'
+export type IntentAction = 'edit' | 'logs' | 'shell' | 'delete' | 'diagnose'
 
 export interface Intent {
   paneId: string
