@@ -361,9 +361,9 @@ export function SettingsDialog({
         try {
           await t.call('SetMetricsSecret', id, value, expected)
         } catch (e) {
-          if (toSparError(e).code !== 'conflict') throw e
-          // Go tells apart some spellings a browser does not (:0443).
-          const reason = expected.origin === next.clusters[id]?.metrics?.url ? 'contexts' : 'url'
+          const { code, message } = toSparError(e)
+          if (code !== 'conflict') throw e
+          const reason = message.startsWith('The URL changed') ? 'url' : 'contexts'
           lost.push({ file, context, reason })
         }
       }

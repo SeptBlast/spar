@@ -152,7 +152,7 @@ describe('Settings → Metrics', () => {
     const d = await openMetrics({
       SaveSettings: async () => {},
       SetMetricsSecret: async (_, value, expected) => {
-        if (refuse) throw new SparError('conflict', 'The cluster changed: enter the password or token again')
+        if (refuse) throw new SparError('conflict', 'The URL changed: enter the password or token again')
         sent.push([value, expected])
       },
     })
@@ -170,6 +170,7 @@ describe('Settings → Metrics', () => {
 
   it.each([
     ['the host changed', 'https://a.example', false],
+    ['the host changed from one only Go parses', 'https://host.1', false],
     // The same origin to a browser, not to Go.
     ['the backend refuses the spelling', 'https://b.example:0443', true],
   ])('says the URL changed when %s after typing', async (_, first, refuse) => {
@@ -331,8 +332,11 @@ describe('Settings → Metrics when cluster IDs move', () => {
       SetMetricsSecret: async (id, secret, expected) => {
         const c = list().find((x) => x.id === id)
         const origin = new URL(clusters()[id].metrics!.url!).origin
-        if (c?.file !== expected.file || c.name !== expected.context || origin !== new URL(expected.origin).origin) {
+        if (c?.file !== expected.file || c.name !== expected.context) {
           throw new SparError('conflict', 'The cluster changed: enter the password or token again')
+        }
+        if (origin !== new URL(expected.origin).origin) {
+          throw new SparError('conflict', 'The URL changed: enter the password or token again')
         }
         calls.push(['SetMetricsSecret', id, secret])
       },
@@ -411,18 +415,28 @@ describe('Settings → Metrics when cluster IDs move', () => {
   })
 
   it.each([
-    ['the kubeconfig was edited outside Spar', (w: { moved: boolean }) => (w.moved = true)],
+    ['the kubeconfig was edited outside Spar', moved, (w: { moved: boolean }) => (w.moved = true)],
     [
       'the saved URL has another origin',
+      urlChanged,
       (w: { savedURL: string }) => (w.savedURL = 'https://elsewhere.example'),
     ],
-  ])('does not store a secret when %s', async (_, change) => {
+  ])('does not store a secret when %s', async (_, reason, change) => {
     const { dialog, save, stored, world, closed } = await open(true)
     change(world)
     await save()
-    expect(await alerted(dialog)).toContain('Settings saved. ' + moved)
+    expect(await alerted(dialog)).toContain('Settings saved. ' + reason)
     expect(stored()).toEqual([])
     expect(closed()).toBe(false)
+  })
+
+  it('says contexts changed when the ID moved after only the path was edited', async () => {
+    const { dialog, save, stored, world } = await open(true)
+    await userEvent.type(dialog.getByRole('textbox', { name: 'URL' }), '/b')
+    world.moved = true
+    await save()
+    expect(await alerted(dialog)).toContain('Settings saved. ' + moved)
+    expect(stored()).toEqual([])
   })
 
   it('says it is the URL when only that changed after typing', async () => {

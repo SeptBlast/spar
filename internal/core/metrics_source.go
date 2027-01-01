@@ -375,6 +375,12 @@ func errClusterChanged() error {
 	return apierr.New(apierr.Conflict, "The cluster changed: enter the password or token again")
 }
 
+// errURLChanged: the context still matches, the saved URL does not. The UI
+// tells the two conflicts apart by this message.
+func errURLChanged() error {
+	return apierr.New(apierr.Conflict, "The URL changed: enter the password or token again")
+}
+
 // SetMetricsSecret saves in the Keychain the password or token of the
 // cluster's direct URL, or deletes it when secret is empty, if the cluster is
 // still the one expect describes (else Conflict). It changes only local state,
@@ -414,7 +420,7 @@ func (c *Core) SetMetricsSecret(_ context.Context, clusterID, secret string, exp
 		}
 	}
 	if src.Mode != metrics.ModeURL || metrics.Origin(src.URL) != metrics.Origin(expect.Origin) {
-		return errClusterChanged()
+		return errURLChanged()
 	}
 	if value != "" {
 		value = metrics.Origin(src.URL) + "\n" + value

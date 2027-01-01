@@ -57,6 +57,10 @@ export const originOf = (url: string | undefined) => {
   }
 }
 
+// A URL still being typed has no host yet. Not new URL: it rejects some URLs
+// Go accepts (https://host.1), and those are complete.
+const hasHost = (url: string) => /^https?:\/\/(\[[^\]]+\]|[^[/?#:]+)/i.test(url)
+
 /**
  * A typed password or token, with what it was typed for: the context (file and
  * name) that held the cluster ID then, and the URL, sent as origin: the backend
@@ -79,9 +83,8 @@ export const typedSecret = (
   value,
   file: prev?.value ? prev.file : cluster.file,
   context: prev?.value ? prev.context : cluster.name,
-  // Until the typed URL has an origin, later keystrokes bind to the newer one.
-  // A URL only Go accepts (https://host.1) has none here: the backend still checks it.
-  origin: (prev?.value && originOf(prev.origin) && prev.origin) || (src?.url ?? ''),
+  // Until the typed URL has a host, later keystrokes bind to the newer one.
+  origin: prev?.value && hasHost(prev.origin) ? prev.origin : (src?.url ?? ''),
 })
 
 /** Why a typed secret was not stored. */

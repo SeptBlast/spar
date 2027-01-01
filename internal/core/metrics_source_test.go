@@ -672,14 +672,20 @@ func TestSetMetricsSecret_RefusesAChangedCluster(t *testing.T) {
 			f.audit.reset()
 			err := f.core.SetMetricsSecret(ctx, "dev", secret, expect)
 			assert.Equal(t, apierr.Conflict, codeOf(t, err), "%s %q", name, secret)
-			assert.Equal(t, "The cluster changed: enter the password or token again", msgOf(t, err))
+			want := "The cluster changed: enter the password or token again"
+			if name == "origin" {
+				want = "The URL changed: enter the password or token again"
+			}
+			assert.Equal(t, want, msgOf(t, err), "%s %q", name, secret)
 			assert.Equal(t, stored, secrets.values, "%s %q", name, secret)
 			assert.Equal(t, "error", f.audit.all()[0].Result)
 		}
 	}
 	// Without a saved direct URL there is nothing the origin can match.
 	setSource(t, f, "dev", config.MetricsSource{Mode: "off"})
-	assert.Equal(t, apierr.Conflict, codeOf(t, f.core.SetMetricsSecret(ctx, "dev", "", seen)))
+	err := f.core.SetMetricsSecret(ctx, "dev", "", seen)
+	assert.Equal(t, apierr.Conflict, codeOf(t, err))
+	assert.Equal(t, "The URL changed: enter the password or token again", msgOf(t, err))
 	assert.Equal(t, stored, secrets.values)
 	// Another context's cluster is reported as changed, whatever its source.
 	other := seen
