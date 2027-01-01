@@ -80,6 +80,13 @@ function ObjectDetails({ paneId, objRef: given }: { paneId: string; objRef: Obje
       void ai.diagnose()
     })
 
+  // Explain answers beside the editor, so unsaved edits stay where they are.
+  const [explaining, setExplaining] = useState(false)
+  const explain = (path: string) => {
+    setExplaining(true)
+    void ai.explain(path)
+  }
+
   // Keymap and palette actions (state/intents). Guards match the buttons:
   // no shell or delete on a read-only cluster or a deleted object.
   const intent = useIntents((s) => (s.intent?.paneId === paneId ? s.intent : null))
@@ -169,8 +176,30 @@ function ObjectDetails({ paneId, objRef: given }: { paneId: string; objRef: Obje
         {yamlOpened && (
           <TabsContent value="yaml" forceMount hidden={tab !== 'yaml'} className="flex min-h-0 flex-col">
             <Suspense fallback={<p className="p-3 text-xs text-muted-foreground">Loading editor…</p>}>
-              <YamlEditor objRef={objRef} serverRV={resourceVersionOf(object)} deleted={deleted} readOnly={readOnly} />
+              <YamlEditor
+                objRef={objRef}
+                serverRV={resourceVersionOf(object)}
+                deleted={deleted}
+                readOnly={readOnly}
+                onExplain={deleted ? undefined : explain}
+              />
             </Suspense>
+            {/* One AI pane at a time: the AI tab unmounts when it is not shown. */}
+            {tab === 'yaml' && explaining && ai.run?.path !== undefined && (
+              <section aria-label="Explanation" className="max-h-1/2 shrink-0 overflow-auto border-t">
+                <div className="flex justify-end">
+                  <Button variant="ghost" size="icon-xs" aria-label="Close explanation"
+                    onClick={() => {
+                      ai.stop()
+                      setExplaining(false)
+                    }}
+                  >
+                    <X />
+                  </Button>
+                </div>
+                <AIThread thread={ai} onDiagnose={diagnose} onSelect={select} />
+              </section>
+            )}
           </TabsContent>
         )}
         <TabsContent value="events" className="min-h-0 overflow-auto">

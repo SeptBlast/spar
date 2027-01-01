@@ -156,6 +156,10 @@ func Redact(text string, extra []*regexp.Regexp) string {
 	return text
 }
 
+// Altered reports whether Redact changes characters of text without marking
+// it: a copy of text made from what Redact returns would differ.
+func Altered(text string) bool { return clean(text) != text }
+
 // clean drops what could hide a name from the patterns, or a tag from the
 // reader: terminal escapes and control and format characters. All line breaks
 // become "\n".

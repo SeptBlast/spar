@@ -71,18 +71,19 @@ func ParseDocument(b []byte) (*Document, error) {
 }
 
 type node struct {
-	Ref        string           `json:"$ref"`
-	Type       string           `json:"type"`
-	Format     string           `json:"format"`
-	Properties map[string]*node `json:"properties"`
-	Additional *additional      `json:"additionalProperties"`
-	Items      *node            `json:"items"`
-	Required   []string         `json:"required"`
-	AllOf      []*node          `json:"allOf"`
-	OneOf      []*node          `json:"oneOf"`
-	AnyOf      []*node          `json:"anyOf"`
-	Default    json.RawMessage  `json:"default"`
-	Nullable   bool             `json:"nullable"`
+	Ref         string           `json:"$ref"`
+	Type        string           `json:"type"`
+	Format      string           `json:"format"`
+	Properties  map[string]*node `json:"properties"`
+	Additional  *additional      `json:"additionalProperties"`
+	Items       *node            `json:"items"`
+	Required    []string         `json:"required"`
+	AllOf       []*node          `json:"allOf"`
+	OneOf       []*node          `json:"oneOf"`
+	AnyOf       []*node          `json:"anyOf"`
+	Default     json.RawMessage  `json:"default"`
+	Nullable    bool             `json:"nullable"`
+	Description string           `json:"description"`
 
 	IntOrString bool  `json:"x-kubernetes-int-or-string"`
 	Preserve    bool  `json:"x-kubernetes-preserve-unknown-fields"`
@@ -257,13 +258,13 @@ func mark(at *yaml.Node, severity, msg string) Marker {
 
 // resolve follows $ref and the single-entry allOf the API server wraps
 // references in. It returns nil for a reference that leads nowhere.
-func (c *checker) resolve(s *node) *node {
+func (d *Document) resolve(s *node) *node {
 	for range maxDepth {
 		switch {
 		case s == nil:
 			return nil
 		case s.Ref != "":
-			s = c.doc.Components.Schemas[strings.TrimPrefix(s.Ref, "#/components/schemas/")]
+			s = d.Components.Schemas[strings.TrimPrefix(s.Ref, "#/components/schemas/")]
 		case len(s.AllOf) == 1 && s.Type == "" && s.Properties == nil:
 			s = s.AllOf[0]
 		default:
@@ -343,7 +344,7 @@ func (c *checker) value(n *yaml.Node, s *node, path string, depth int) {
 	for n.Kind == yaml.AliasNode && depth < maxDepth {
 		n, depth = n.Alias, depth+1
 	}
-	if s = c.resolve(s); s == nil || depth >= maxDepth {
+	if s = c.doc.resolve(s); s == nil || depth >= maxDepth {
 		return
 	}
 	got := typeOf(n)
@@ -364,7 +365,7 @@ func (c *checker) value(n *yaml.Node, s *node, path string, depth int) {
 	case want == "" && (len(s.OneOf) > 0 || len(s.AnyOf) > 0):
 		var allowed []string
 		for _, branch := range append(slices.Clone(s.OneOf), s.AnyOf...) {
-			b := c.resolve(branch)
+			b := c.doc.resolve(branch)
 			if b == nil || b.Type == "" || accepts(b.Type, got) {
 				return
 			}
@@ -429,7 +430,7 @@ func (c *checker) object(n *yaml.Node, s *node, path string, depth int, root boo
 		}
 		switch prop, ok := s.Properties[name]; {
 		case ok:
-			if p := c.resolve(prop); p != nil && p.Nullable {
+			if p := c.doc.resolve(prop); p != nil && p.Nullable {
 				present[name] = true
 			}
 			c.value(v, prop, join(path, name), depth+1)

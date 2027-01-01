@@ -9,6 +9,8 @@ vi.mock('@monaco-editor/react', () => ({
 vi.mock('monaco-editor/editor/editor.api', () => ({ editor: {}, languages: {} }))
 vi.mock('monaco-editor/languages/definitions/yaml/register', () => ({}))
 vi.mock('monaco-editor/languages/features/json/register', () => ({}))
+vi.mock('monaco-editor/editor/contrib/clipboard/browser/clipboard', () => ({}))
+vi.mock('monaco-editor/editor/contrib/contextmenu/browser/contextmenu', () => ({}))
 vi.mock('monaco-editor/editor/editor.worker?worker', () => ({ default: class {} }))
 vi.mock('monaco-editor/language/json/json.worker?worker', () => ({ default: class {} }))
 

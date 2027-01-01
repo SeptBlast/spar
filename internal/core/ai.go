@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/SeptBlast/spar/internal/ai"
@@ -100,6 +101,12 @@ type AIAnswer struct {
 	Evidence    []AIEvidence `json:"evidence"`
 	NextSteps   []string     `json:"nextSteps"`
 	Patch       string       `json:"patch,omitempty"`
+	// PatchApplies says that Patch is one object, the thread's, with nothing
+	// removed from it by redaction: only such a patch is offered to Apply.
+	PatchApplies bool `json:"patchApplies,omitempty"`
+	// ResourceVersion is the object's when the model's evidence was read: an
+	// Apply of Patch is made against it.
+	ResourceVersion string `json:"resourceVersion,omitempty"`
 }
 
 // AIEvidence is one finding. Ref is set when Object names a type the cluster
@@ -119,6 +126,9 @@ type aiThread struct {
 	provider    string
 	system      string
 	messages    []ai.Message
+	// live and whole are as in aiPrepared.
+	live  *unstructured.Unstructured
+	whole bool
 }
 
 // aiPrepared is a checked request and what it was made for.
@@ -139,7 +149,11 @@ type aiPrepared struct {
 	text     string
 	// previewed requests are sent as shown, or not at all.
 	previewed bool
-	at        time.Time // when it was previewed
+	// live is the object as the evidence was read, which a fix is made
+	// against; whole says that the model was shown all of it.
+	live  *unstructured.Unstructured
+	whole bool
+	at    time.Time // when it was previewed
 }
 
 // same reports whether q asks what p was previewed for, and of the same
@@ -172,7 +186,7 @@ func (c *Core) planAI(ctx context.Context, req AIRequest) (*aiPrepared, error) {
 	if req.Feature == featureAsk {
 		return c.planAsk(req)
 	}
-	if req.Feature != featureDiagnose {
+	if req.Feature != featureDiagnose && req.Feature != featureExplain {
 		return nil, apierr.New(apierr.Invalid, "the AI feature %q is not supported", req.Feature)
 	}
 	var thread *aiThread
@@ -180,8 +194,11 @@ func (c *Core) planAI(ctx context.Context, req AIRequest) (*aiPrepared, error) {
 		c.aiMu.Lock()
 		thread = c.aiThreads[req.ThreadID]
 		c.aiMu.Unlock()
-		if thread == nil || thread.feature != featureDiagnose {
+		if thread == nil || (thread.feature != featureDiagnose && thread.feature != featureExplain) {
 			return nil, apierr.New(apierr.NotFound, "this AI thread is gone; start again")
+		}
+		if req.Feature != thread.feature {
+			return nil, apierr.New(apierr.Invalid, "the AI thread is of another feature")
 		}
 		if req.Object != nil && *req.Object != thread.object {
 			return nil, apierr.New(apierr.Invalid, "the AI thread is about another object")
@@ -209,7 +226,12 @@ func (c *Core) planAI(ctx context.Context, req AIRequest) (*aiPrepared, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &aiPrepared{feature: featureDiagnose, ref: ref, conn: conn, provider: p, patterns: c.clusters.Config().AI.Redact, threadID: req.ThreadID, text: req.Text}
+	out := &aiPrepared{feature: req.Feature, ref: ref, conn: conn, provider: p, patterns: c.clusters.Config().AI.Redact, threadID: req.ThreadID, text: req.Text}
+	if req.Feature == featureExplain && thread == nil {
+		if _, err := fieldPath(req.Text); err != nil {
+			return nil, err
+		}
+	}
 	if out.redact, err = compileRedaction(out.patterns); err != nil {
 		return nil, err
 	}
@@ -225,6 +247,7 @@ func (c *Core) planAI(ctx context.Context, req AIRequest) (*aiPrepared, error) {
 		}
 		out.req = ai.ChatRequest{System: thread.system, Messages: append(history, ai.Message{Role: ai.RoleUser, Text: req.Text})}
 		out.built = true
+		out.live, out.whole = thread.live, thread.whole
 		provider, err := c.newAI(p, "") // only for its capabilities
 		if err != nil {
 			return nil, err
@@ -304,6 +327,9 @@ func (c *Core) buildAI(ctx context.Context, p *aiPrepared) error {
 	if err != nil {
 		return err
 	}
+	if p.feature == featureExplain {
+		return c.buildExplain(ctx, p, provider)
+	}
 	ev, kind, done, err := c.aiEvidence(ctx, p.conn, p.ref)
 	defer func() { _ = done() }() // returned below once the logs are read
 	if err != nil {
@@ -325,6 +351,8 @@ func (c *Core) buildAI(ctx context.Context, p *aiPrepared) error {
 		return apierr.As(err)
 	}
 	p.req, p.built = ai.DiagnoseRequest(target, blocks), true
+	p.live = ev.Spec
+	p.whole = slices.ContainsFunc(blocks, func(b ai.Block) bool { return strings.HasPrefix(b.Source, "spec ") && !b.Truncated })
 	return nil
 }
 
@@ -553,8 +581,11 @@ func (c *Core) runAI(ctx context.Context, sessionID string, p *aiPrepared) error
 		return fail(err)
 	}
 	c.keepThread(threadID, p, reply)
+	if p.feature != featureDiagnose {
+		return nil // only a diagnosis has an answer card and a fix
+	}
 	if answer, text, ok := ai.ParseAnswer(reply); ok {
-		emit(AIEvent{Kind: aiAnswer, Text: text, Answer: c.aiAnswerOf(ctx, p.ref, answer)})
+		emit(AIEvent{Kind: aiAnswer, Text: text, Answer: c.aiAnswerOf(ctx, p, answer)})
 	}
 	return nil
 }
@@ -607,17 +638,22 @@ func (c *Core) keepThread(id string, p *aiPrepared, reply string) {
 	}
 	c.aiThreads[id] = &aiThread{
 		feature: p.feature, scope: p.scope, used: p.used,
-		object: p.ref, provider: p.provider.Name, system: p.req.System,
+		object: p.ref, live: p.live, whole: p.whole, provider: p.provider.Name, system: p.req.System,
 		messages: append(slices.Clip(p.req.Messages), ai.Message{Role: ai.RoleAssistant, Text: reply}),
 	}
 }
 
-// aiAnswerOf links the findings of a to the objects of ref's cluster.
-func (c *Core) aiAnswerOf(ctx context.Context, ref stream.ObjectRef, a ai.Answer) *AIAnswer {
+// aiAnswerOf links the findings of a to the objects of p's cluster, and
+// offers its patch to Apply when it can be.
+func (c *Core) aiAnswerOf(ctx context.Context, p *aiPrepared, a ai.Answer) *AIAnswer {
+	ref := p.ref
 	out := &AIAnswer{LikelyCause: a.LikelyCause, Evidence: []AIEvidence{}, NextSteps: nonNil(a.NextSteps), Patch: a.Patch}
 	types, err := c.typesFor(ctx, ref.Cluster)
 	if err != nil {
-		types = &typeSet{} // no links
+		types = &typeSet{} // no links, no Apply
+	}
+	if fixed, ok := fixPatch(types, p, a.Patch); ok {
+		out.Patch, out.PatchApplies, out.ResourceVersion = fixed, true, p.live.GetResourceVersion()
 	}
 	for _, f := range a.Evidence {
 		e := AIEvidence{Text: f.Text, Object: strings.TrimSpace(f.Kind + " " + f.Name)}

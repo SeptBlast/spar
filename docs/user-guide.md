@@ -453,7 +453,7 @@ A detected source is kept until you reconnect, or change the source or its secre
 
 ### AI providers
 
-AI is off until you add a provider in **Settings > AI**. Spar sends nothing to a provider until you ask it to: **Diagnose**, **Ask** or **Test**. Explain is not available yet.
+AI is off until you add a provider in **Settings > AI**. Spar sends nothing to a provider until you ask it to: **Diagnose**, **Explain**, **Ask** or **Test**.
 
 | Preset | What it fills in |
 |---|---|
@@ -475,7 +475,7 @@ Each cluster has an **AI policy** on the Clusters tab: *off*, *local only* (only
 
 Press **Diagnose** in an object's detail panel, or choose **Diagnose <name>** in ⌘K. Spar reads, from the connected cluster: the object, the events of it and its owners, for a pod the last 200 log lines of each container (and of the previous one after a restart), and related objects (node, volume claim and volume, Services and their endpoints, autoscaler, disruption budget, network policies). Secret values are removed and the text is [redacted](#ai-providers) and cut to fit the model's context window; a list of related objects too long to read in full is marked `[truncated]`. The provider and your redaction patterns are read again right before sending. Logs are read for pods only: diagnose the pod, not its Deployment, to include them.
 
-With the preview setting **first** (the default) or **always**, a window shows the exact request and the provider; **Send** sends exactly that, and **Cancel** sends nothing. With **first**, previews stop once the provider has replied to a previewed request. A preview expires after 10 minutes, or when the provider or redaction patterns change. The reply streams into the **AI** tab and ends with the likely cause, the evidence (names link to the objects) and next steps, with the tokens used and, if the provider has prices, the cost. A suggested patch is shown as text; Spar applies nothing. **Stop**, closing the detail panel, selecting another object or focusing another pane ends a running request; stopped while the evidence is still being read, nothing is sent. A log that cannot be read is sent as `[logs unavailable: …]`.
+With the preview setting **first** (the default) or **always**, a window shows the exact request and the provider; **Send** sends exactly that, and **Cancel** sends nothing. With **first**, previews stop once the provider has replied to a previewed request. A preview expires after 10 minutes, or when the provider or redaction patterns change. The reply streams into the **AI** tab and ends with the likely cause, the evidence (names link to the objects) and next steps, with the tokens used and, if the provider has prices, the cost. A suggested patch can be reviewed and applied; see [Suggested fixes](#suggested-fixes). **Stop**, closing the detail panel, selecting another object or focusing another pane ends a running request; stopped while the evidence is still being read, nothing is sent. A log that cannot be read is sent as `[logs unavailable: …]`.
 
 The cluster's AI policy is checked for every request. Diagnose works on read-only clusters. Each request is written to the [audit log](#audit-log) with the provider, model, object and token counts, never the content; with content logging on, the redacted request and the reply also go to `~/.spar/ai-content.log` (`0600`, rotated like the audit log). Providers report token usage at the end of a reply, so a stopped (`result: cancelled`) or failed (`result: error`) request may be recorded with no token counts and the detail `token usage unknown`: the usage is unknown, not zero.
 
@@ -486,6 +486,16 @@ Choose **Ask…** in ⌘K and type a question. The checkboxes set its scope, by 
 The model can only read: list objects (without spec and annotations), get one object, read events, read up to 500 lines of a pod's log, and run PromQL on the cluster's metrics source (now, or over 1h, 6h, 24h or 7d; at most 50 series). A Secret shows only its type and key names, whatever you may reveal yourself. Results are redacted like Diagnose's and cut at 32 KiB with `[truncated]`. Each call is listed with its result, collapsed. A question gets at most 12 tool calls in 6 model turns, then one last request for the answer. Listing and getting use Spar's cache of a table you have open, else a live read; your RBAC applies, and a refused read is told to the model. Only resource types the cluster's discovery lists can be read. A live list is read 100 objects at a time, at most 1,000; events at most 2,500, shown newest first among those read, and marked `[truncated]` when there are more.
 
 The preview settings apply to the first request of a question: it shows your question and the tool definitions. **Later requests of the same question send tool results without another preview**; the list of calls shows what they were. The AI policy is checked at every tool call and model request, so a cluster turned *off* (or *local only* for a provider not marked Local) is not read, and a conversation that already holds its data is not sent again. Each model request is audited with the clusters read so far (before any read, the first in scope). **Stop** or closing the dialog cancels the request and any running read; closing also ends the conversation.
+
+### Explain
+
+In the **YAML** tab, right-click and choose **Explain this field** (the field the cursor or selection starts on) or **Explain this document**. The answer appears below the editor (also in the **AI** tab) and your unsaved edits stay. Spar sends what the cluster's schema says about the field (type, description and its fields; **unknown** if the schema does not declare it) and the object as it is on the server, not your editor text, with Secret values removed and the rest [redacted](#ai-providers). The preview setting, cluster policy and audit apply as for Diagnose.
+
+### Suggested fixes
+
+When Diagnose suggests a fix for the object you asked about, Spar shows the lines it would change against the live object, as Apply reads the patch (comments and layout are dropped, and `status` and the last-applied annotation stay as they are). **Apply** saves it like the YAML editor does: read-only clusters are refused, and production confirmations and the audit log apply. It is applied against the version of the object the model was shown, so if the object changed since, you get the conflict view. The `kubectl apply -f -` equivalent can be copied; it runs against kubectl's current context.
+
+A suggestion is shown as text only, without Apply, if it is not exactly this object (kind, name and namespace), if the object is a Secret, if it holds `[REDACTED]` or `[truncated]` values, if the object did not fit the model's context whole, or if the object holds characters that redaction changes (such as Windows line endings or invisible format characters).
 
 ### Cluster tags
 

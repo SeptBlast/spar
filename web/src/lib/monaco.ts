@@ -10,6 +10,9 @@ import { DiffEditor, Editor, loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor/editor/editor.api'
 import 'monaco-editor/languages/definitions/yaml/register'
 import 'monaco-editor/languages/features/json/register'
+// The context menu (Explain). It replaces the native one, so copy and paste come too.
+import 'monaco-editor/editor/contrib/clipboard/browser/clipboard'
+import 'monaco-editor/editor/contrib/contextmenu/browser/contextmenu'
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker'
 import JsonWorker from 'monaco-editor/language/json/json.worker?worker'
 

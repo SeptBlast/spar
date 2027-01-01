@@ -15,9 +15,10 @@ export function AIThread({
   onSelect(ref: ObjectRef): void
 }) {
   const { run, inputTokens, outputTokens, cost } = thread
+  const explained = run?.path
   const busy = run?.status === 'preparing' || run?.status === 'streaming'
   // The JSON block becomes the answer card; do not show it half written.
-  const text = run?.status === 'streaming' ? run.text.split('```json')[0] : run?.text
+  const text = run?.status === 'streaming' && explained === undefined ? run.text.split('```json')[0] : run?.text
   return (
     <div className="space-y-2 p-3 text-xs">
       {!run && (
@@ -27,13 +28,13 @@ export function AIThread({
       )}
       {run?.status === 'preparing' && <p role="status">Gathering evidence…</p>}
       {text && <p className="whitespace-pre-wrap">{text}</p>}
-      {run?.answer && <AnswerCard answer={run.answer} onSelect={onSelect} />}
+      {run?.answer && <AnswerCard answer={run.answer} objRef={thread.ref} onSelect={onSelect} />}
       {run?.status === 'streaming' && <p role="status">Waiting for the reply…</p>}
       {run?.status === 'stopped' && <p role="status">Stopped.</p>}
       {run?.status === 'error' && (
         <div role="alert" className="space-y-1 text-status-error">
           <p>{run.error}</p>
-          <Button variant="outline" size="xs" onClick={onDiagnose}>
+          <Button variant="outline" size="xs" onClick={explained === undefined ? onDiagnose : () => void thread.explain(explained)}>
             Retry
           </Button>
         </div>
@@ -47,7 +48,7 @@ export function AIThread({
           run?.status !== 'error' &&
           run?.status !== 'preview' && (
             <Button variant="outline" size="xs" onClick={onDiagnose}>
-              {run ? 'Diagnose again' : 'Diagnose this object'}
+              {run && explained === undefined ? 'Diagnose again' : 'Diagnose this object'}
             </Button>
           )
         )}
