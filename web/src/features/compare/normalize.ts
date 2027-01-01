@@ -27,7 +27,8 @@ function sortKeys(v: unknown): unknown {
 export function normalizeForDiff(yaml: string): string {
   let obj: unknown
   try {
-    obj = parse(yaml)
+    // Integers too large for a number would compare as equal.
+    obj = parse(yaml, { intAsBigInt: true })
   } catch {
     return yaml
   }

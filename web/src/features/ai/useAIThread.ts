@@ -11,6 +11,8 @@ export interface AIRun {
   answer?: AIAnswer
   error?: string
   preview?: AIPreview
+  /** Of an explain: the field path, "" for the whole document. */
+  path?: string
 }
 
 export interface AIThreadState {
@@ -71,7 +73,7 @@ export function costOf(p: AIProvider | undefined, input: number, output: number)
 
 /**
  * useAIThread is the AI thread of one object in one pane. Nothing is sent until
- * diagnose is called, and with a preview not until confirm. Unmounting stops a
+ * diagnose or explain is called, and with a preview not until confirm. Unmounting stops a
  * running reply.
  */
 export function useAIThread(ref: ObjectRef, paneId: string) {
@@ -182,15 +184,15 @@ export function useAIThread(ref: ObjectRef, paneId: string) {
     }
   }
 
-  const diagnose = async () => {
+  const begin = async (feature: 'diagnose' | 'explain', path?: string) => {
     stop()
     const mine = ++seq.current
-    update((x) => ({ ...x, run: { status: 'preparing', text: '' } }), true)
+    update((x) => ({ ...x, run: { status: 'preparing', text: '', path } }), true)
     try {
       const ai = (await t.call('GetSettings')).ai
       const name = ai?.default || ai?.providers[0]?.name
       const provider = ai?.providers.find((p) => p.name === name)
-      const req: AIRequest = { feature: 'diagnose', object: ref, provider: name }
+      const req: AIRequest = { feature, object: ref, provider: name, text: path }
       if (seq.current !== mine) return
       const mode = ai?.preview ?? 'first'
       if (name && (mode === 'always' || (mode === 'first' && !useAIThreads.getState().previewed.includes(name)))) {
@@ -218,5 +220,25 @@ export function useAIThread(ref: ObjectRef, paneId: string) {
   }
 
   // Cancelling the preview and stopping a reply are the same: drop the run.
-  return { ...thread, diagnose, confirm, cancel: stop, stop }
+  // The conflict view's "Discard mine": the fix was made from an old object.
+  const dismissFix = () =>
+    update((x) =>
+      x.run?.answer
+        ? {
+            ...x,
+            run: { ...x.run, answer: { ...x.run.answer, patchApplies: false, patchBlocked: 'You discarded this fix. Ask again for a new one.' } },
+          }
+        : x,
+    )
+
+  return {
+    ...thread,
+    dismissFix,
+    ref,
+    diagnose: () => begin('diagnose'),
+    explain: (path: string) => begin('explain', path),
+    confirm,
+    cancel: stop,
+    stop,
+  }
 }

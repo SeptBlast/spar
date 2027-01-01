@@ -19,6 +19,8 @@ interface ConflictDialogProps {
   objRef: ObjectRef
   /** The user's unsaved YAML. */
   mine: string
+  /** What of mine goes onto this server version; unset means all of it, as it is. */
+  rebase?(latest: string): string
   /** Fetch the server version with Secret values revealed (the editor shows them). */
   reveal: boolean
   /** The object was deleted on the server: neither action can apply. */
@@ -38,12 +40,14 @@ interface ConflictDialogProps {
  * again. "Discard mine" loads the server version into the editor. Once the
  * object is deleted both actions are disabled and the dialog says so.
  */
-export function ConflictDialog({ objRef, mine, reveal, deleted = false, onApplied, onDiscard, onCancel }: ConflictDialogProps) {
+export function ConflictDialog({ objRef, mine, rebase, reveal, deleted = false, onApplied, onDiscard, onCancel }: ConflictDialogProps) {
   const transport = useTransport()
   const theme = useEditorTheme()
   const [latest, setLatest] = useState<KubeObject | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  const text = latest && rebase ? rebase(latest.yaml) : mine
 
   const keepModels = useDiffModelDisposal()
 
@@ -74,7 +78,7 @@ export function ConflictDialog({ objRef, mine, reveal, deleted = false, onApplie
     setBusy(true)
     setError(null)
     try {
-      const saved = await transport.call('Apply', objRef, mine, latest.resourceVersion)
+      const saved = await transport.call('Apply', objRef, text, latest.resourceVersion)
       if (saved) onApplied(saved)
     } catch (e) {
       const err = toSparError(e)
@@ -106,7 +110,7 @@ export function ConflictDialog({ objRef, mine, reveal, deleted = false, onApplie
         <div className="min-h-0 flex-1 overflow-hidden rounded border">
           {latest ? (
             <DiffEditor
-              original={mine}
+              original={text}
               modified={latest.yaml}
               language="yaml"
               theme={theme}

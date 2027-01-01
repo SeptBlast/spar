@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { GuardedButton } from '@/features/actions/GuardedButton'
+import { ExplainAction } from '@/features/ai/ExplainAction'
 import { PROD_SECRET_TOOLTIP, useClusterGuards } from '@/features/actions/useClusterGuards'
 import { isSecretRef } from '@/features/details/useObjectSubscription'
 import { Editor, monaco } from '@/lib/monaco'
@@ -22,6 +23,8 @@ interface YamlEditorProps {
   /** The object was deleted on the server: no more saves. */
   deleted: boolean
   readOnly: boolean
+  /** Asks the AI about a field path, "" for the document; unset offers nothing. */
+  onExplain?(path: string): void
 }
 
 /** What the editor last loaded or saved: its text and base resourceVersion. */
@@ -49,7 +52,7 @@ interface Base {
  *   and so does the cluster turning read-only or production. Reveal is
  *   disabled on both (the backend refuses it on production).
  */
-export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorProps) {
+export function YamlEditor({ objRef, serverRV, deleted, readOnly, onExplain }: YamlEditorProps) {
   const transport = useTransport()
   const theme = useEditorTheme()
   const secret = isSecretRef(objRef)
@@ -317,6 +320,8 @@ export function YamlEditor({ objRef, serverRV, deleted, readOnly }: YamlEditorPr
           )}
         </div>
       )}
+
+      {editor && onExplain && <ExplainAction editor={editor} onExplain={onExplain} />}
 
       <div className="min-h-0 flex-1">
         {base && !masking ? (

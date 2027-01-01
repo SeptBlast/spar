@@ -105,6 +105,12 @@ export interface AIAnswer {
   evidence: { text: string; object: string; ref?: ObjectRef }[]
   nextSteps: string[]
   patch?: string
+  /** The patch is for exactly this object and may be offered to Apply. */
+  patchApplies?: boolean
+  /** Why the patch cannot be applied. */
+  patchBlocked?: string
+  /** Of such a patch: the version of the object the model was shown. */
+  resourceVersion?: string
 }
 
 /** core.AITool: a tool call of Ask, and on tool-result what came back. */

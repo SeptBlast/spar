@@ -28,6 +28,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	metadatafake "k8s.io/client-go/metadata/fake"
+	"k8s.io/client-go/openapi"
 	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -137,6 +138,7 @@ type stubDiscovery struct {
 	// returned by it.
 	gvCalls atomic.Int64
 	gvErr   error
+	oapi    openapi.Client
 }
 
 func (s *stubDiscovery) ServerPreferredResources() ([]*metav1.APIResourceList, error) {
@@ -168,6 +170,8 @@ func (s *stubDiscovery) add(l *metav1.APIResourceList) {
 	s.lists = append(s.lists, l)
 	s.mu.Unlock()
 }
+
+func (s *stubDiscovery) OpenAPIV3() openapi.Client { return s.oapi }
 
 // kubeWithDiscovery swaps the fake clientset's discovery for a stub.
 type kubeWithDiscovery struct {
