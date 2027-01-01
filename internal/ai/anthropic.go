@@ -56,7 +56,16 @@ func (c *claude) params(req ChatRequest) (anthropic.MessageNewParams, error) {
 			return p, errMessage(m)
 		}
 	}
-	for _, t := range req.Tools {
+	tools := req.Tools
+	if len(tools) == 0 && slices.ContainsFunc(req.Messages, func(m Message) bool { return len(m.ToolCalls) > 0 }) {
+		// The API refuses tool blocks in a request that declares no tools: the
+		// tools of Ask are declared, and none may be called.
+		for _, t := range ReadOnlyTools(nil) {
+			tools = append(tools, t.Def)
+		}
+		p.ToolChoice = anthropic.ToolChoiceUnionParam{OfNone: &anthropic.ToolChoiceNoneParam{}}
+	}
+	for _, t := range tools {
 		s, err := schema(t)
 		if err != nil {
 			return p, err

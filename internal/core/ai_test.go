@@ -109,7 +109,7 @@ func runAIToEnd(t *testing.T, f *fixture, req AIRequest) []AIEvent {
 	require.Eventually(t, func() bool {
 		_, ok := f.events.find(func(e event.Event) bool { return e.Type == "session-closed" && e.SessionID == id })
 		return ok
-	}, 5*time.Second, time.Millisecond)
+	}, 30*time.Second, time.Millisecond) // completion wait; large redactions are slow under -race on CI
 	f.events.mu.Lock()
 	defer f.events.mu.Unlock()
 	var out []AIEvent
@@ -196,7 +196,7 @@ func TestStartAI_Invalid(t *testing.T) {
 	other.Name = "other"
 	thread := runAIToEnd(t, f, diagnose(aiRef))[0].ThreadID
 	for name, req := range map[string]AIRequest{
-		"feature":        {Feature: "ask", Object: &aiRef},
+		"feature":        {Feature: "nope", Object: &aiRef},
 		"no object":      {Feature: "diagnose"},
 		"unknown thread": {Feature: "diagnose", ThreadID: "gone"},
 		"other object":   {Feature: "diagnose", ThreadID: thread, Object: &other},

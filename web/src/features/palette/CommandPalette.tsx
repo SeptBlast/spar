@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/command'
 import { useActionRequest } from '@/features/actions/actionStore'
 import { useClusterGuards, useNodeShellEnabled } from '@/features/actions/useClusterGuards'
+import { useAskDialog } from '@/features/ai/askStore'
 import { useCloudDialog } from '@/features/cloud/cloudStore'
 import { useClusterUsable } from '@/features/clusters/useClusterUsable'
 import { isPods, workloadSource } from '@/features/shells/kinds'
@@ -107,6 +108,7 @@ export function CommandPalette({
             ? () => update(paneId, { cluster, view: 'security-vulnerabilities' })
             : undefined,
         cost: cluster ? () => update(paneId, { cluster, view: 'cost' }) : undefined,
+        ask: () => useAskDialog.getState().setOpen(true),
         cloudAccounts: () => useCloudDialog.getState().setOpen(true),
         helmRelease: release
           ? {

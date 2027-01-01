@@ -64,7 +64,7 @@ usePanes.subscribe((s, before) => {
 
 let previews = 0
 
-function costOf(p: AIProvider | undefined, input: number, output: number): number | null {
+export function costOf(p: AIProvider | undefined, input: number, output: number): number | null {
   if (!p?.priceInPerMTok && !p?.priceOutPerMTok) return null
   return (input * (p.priceInPerMTok ?? 0) + output * (p.priceOutPerMTok ?? 0)) / 1e6
 }

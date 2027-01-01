@@ -168,7 +168,7 @@ flowchart TB
 | `internal/buildinfo` | `Version`, set with `-ldflags` at release ("dev" otherwise). Shown in About and the Debug panel, stamped on audit entries. | BUILT |
 | WS adapter (`internal/transport/ws`, `cmd/spar-server`) | JSON-RPC over WebSocket, HTTP for OIDC callbacks, static assets and `/pf/{id}/`. | PLANNED (Phase 5) |
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
-| Backend packages | See §4. | BUILT (Phase 1 set, helm, metrics, ai providers, context, redaction, diagnose); PLANNED (ai tools) |
+| Backend packages | See §4. | BUILT (Phase 1 set, helm, metrics, ai providers, context, redaction, diagnose, ai tools); PLANNED (explain) |
 
 ### 3.1 `core.API` as built (`internal/core/api.go`, 98 methods)
 
@@ -379,7 +379,7 @@ Notes:
 | `audit` | JSONL audit log (`~/.spar/audit.jsonl`, `0600`), rotated at 10 MiB with 5 rotated files. | `Entry`, `Logger`, `FileLogger`, `CurrentUser` |
 | `core` | Implements `API`. Bootstrap wiring, guards (`readOnly`, `production`, native confirmation), audit recording, Secret masking, no-dial `conn`, per-cluster type cache invalidated by a CRD informer (with an epoch guard) and a discovery disk cache, cross-cluster column check, resource summaries, `PodMetrics`, settings and kubeconfig editing, disconnect hook `dropCluster`. | `Bootstrap`, `New`, `Core`, `Options`, `Deps`, `Shutdown` |
 | `metrics` | Prometheus query client, through the API server's service proxy or a direct URL (15 s, 8 MiB, 50 series, instant GPU joins uncapped in series, no redirects); detection of the Prometheus Service; the fixed chart templates; Keychain store of direct URL credentials (ADR 0010). | `Client`, `NewService`, `NewURL`, `Detect`, `PromQL`, `Validate`, `SecretStore`, `NewKeychain` |
-| `ai` | Model providers: one `Provider` interface over `anthropic-sdk-go` (Claude) and `openai-go` Chat Completions (OpenAI-compatible, Ollama); streams text, tool calls and usage; no retries, no redirects, nothing from the environment; Keychain store of API keys. Nothing is sent unless `Stream` is called. It also builds and redacts the Diagnose context; tools are a later Phase 4 task. | `Provider`, `New`, `Validate`, `KeyStore`, `NewKeychain` |
+| `ai` | Model providers: one `Provider` interface over `anthropic-sdk-go` (Claude) and `openai-go` Chat Completions (OpenAI-compatible, Ollama); streams text, tool calls and usage; no retries, no redirects, nothing from the environment; Keychain store of API keys. Nothing is sent unless `Stream` is called. It also builds and redacts the Diagnose context, and holds the five read-only tools of Ask and the agent loop. | `Provider`, `New`, `Validate`, `KeyStore`, `NewKeychain` |
 | `schema` | Checks a manifest against an OpenAPI v3 document and reports problems by line: unknown fields, wrong types, missing required fields. No cluster access; core fetches the document. | `ParseDocument`, `ParseManifest`, `Validate`, `Marker` |
 | `buildinfo` | Release version set at link time. | `Version` |
 | `transport/wails` | Wails binding `App`; `CoreBootstrap`; native confirm and save dialogs; 30 s call timeout; panic recovery; JSON error contract; event emit. | `App`, `CoreBootstrap` |
@@ -1027,6 +1027,8 @@ For `Apply`, `Delete` and `OpenExec` the code checks the `readOnly` tag and vali
 
 **Diagnose (BUILT, Phase 4, A3).** `core.PreviewAI` and `core.StartAI` check the cluster's `aiPolicy`, then read evidence through the existing object, event and log paths (`ai_evidence.go`; optional reads refused by RBAC are left out). A preview is kept under a `previewId` (16 at most, 10 minutes) and sent unchanged, once, by the `StartAI` that names it; anything else is `conflict`. Without one, the evidence is gathered inside the session, so stopping it sends nothing. The reply streams as `session-data` events of an `ai` session (`ai` field: text, usage, answer, error), is cancelled with the session, and is audited per model request (`verb: ai`). Threads are held in memory only.
 
+**Ask (BUILT, Phase 4, A4).** `ai.ReadOnlyTools` is the fixed list of five reads over an `ai.Reader`, which `core` implements (`ai_tools.go`): every read checks the cluster's `aiPolicy`, the question's scope and that the cluster is connected, uses a running informer or a live read, and returns sanitised, redacted text. `ai.RunLoop` runs at most 12 calls in 6 turns, then one request without tools, and wraps every result in a `<cluster-data>` block of at most 32 KiB, less when the context window is nearly full. `core` wraps the provider so that every model request rechecks the policy of each cluster the conversation holds data of, and is audited.
+
 ### 11.1 Phase 0 security model (as built)
 
 The webview is treated as untrusted for actions that widen access or remove protection.
@@ -1226,6 +1228,7 @@ All Phase 1 tasks are merged. Still open before v1: the final whole-codebase rev
 | DCGM GPU metrics | `internal/metrics`, `internal/core` | 3 (M4) | PLANNED |
 | AI providers | `internal/ai`, `internal/core`; Settings → AI | 4 (A1) | BUILT |
 | AI context builder, redaction, Diagnose | `internal/ai`, `internal/core` | 4 (A2, A3) | BUILT |
-| AI Ask and Explain | `internal/ai` | 4 | PLANNED |
+| AI Ask | `internal/ai`, `internal/core` | 4 (A4) | BUILT |
+| AI Explain | `internal/ai` | 4 | PLANNED |
 | WS transport, OIDC, impersonation, Vault | `internal/transport/ws`, `cmd/spar-server` | 5 | PLANNED |
 | Extension API, saved views, auto-update | n/a | 6 | PLANNED |
