@@ -32,7 +32,9 @@ var (
 	// base64PEM starts with "-----BEGIN" in base64, and may be line wrapped.
 	base64PEM = regexp.MustCompile(`(?m)LS0tLS1CRUdJTi[A-Za-z0-9+/]+={0,2}(?:\n[ \t]*[A-Za-z0-9+/]+={0,2}[ \t]*$)*`)
 
-	basicAuth    = regexp.MustCompile(`(?i)(\bbasic(?:[ \t]|%20|\+)+)([A-Za-z0-9+/]{8,}={0,2})`)
+	basicAuth = regexp.MustCompile(`(?i)(\bbasic(?:[ \t]|%20|\+)+)([A-Za-z0-9+/]{8,}={0,2})`)
+	// slackWebhook finds webhook URLs anywhere in text so they can be masked;
+	// it is deliberately unanchored (it never decides whether a host is trusted).
 	slackWebhook = regexp.MustCompile(`(hooks\.slack\.com(?:\\*/)services(?:\\*/))[A-Za-z0-9/\\_+-]+`)
 	awsPair      = regexp.MustCompile(`(?:AKIA|ASIA)[0-9A-Z]{16}([ \t\n,:;/|]+)[A-Za-z0-9/+=]{40,}`)
 	bearer       = regexp.MustCompile(`(Bearer(?:[ \t]|%20|\+)+)[A-Za-z0-9._~+/=%-]+|((?i:bearer)(?:[ \t]|%20|\+)+)[A-Za-z0-9._~+/=%-]{8,}`)
