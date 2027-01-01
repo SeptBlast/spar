@@ -17,7 +17,9 @@ import { useClusterListPrefs, type ClusterSort } from '@/features/catalog/listPr
 import { DiagnosticsSettings } from '@/features/diagnostics/DiagnosticsSettings'
 import { UpdateSettings } from '@/features/updates/UpdateSettings'
 import { isCancelled, toSparError } from '@/transport/transport'
-import type { ClusterTags, Settings } from '@/transport/types'
+import type { AIPolicy, ClusterTags, Settings } from '@/transport/types'
+import { AITab } from './AITab'
+import { fromForm, toForm, withoutKey, withStored, type AIKeys } from './aiSettings'
 import { useAppSettings } from './appSettings'
 import { boundTo, keyByContext } from './clusterTags'
 import { ConfigErrorNotice } from './ConfigErrorNotice'
@@ -110,8 +112,8 @@ const priceKey = (id: string, file?: string, name?: string) => (name === undefin
 
 /**
  * SettingsDialog (⌘, and the palette, spec §6.7): General (theme and
- * intervals), Kubeconfig sources, Clusters (tags and colour), Hotbar, Prices
- * (for the Cost view) and Kubeconfig files (the KubeconfigEditor). The theme applies at once and is
+ * intervals), Kubeconfig sources, Clusters (tags, colour and AI policy), Hotbar, Prices
+ * (for the Cost view), AI (providers) and Kubeconfig files (the KubeconfigEditor). The theme applies at once and is
  * kept with the workspace; everything else is saved with SaveSettings,
  * which validates and applies it live.
  */
@@ -165,6 +167,10 @@ export function SettingsDialog({
     /** The last Save stored the settings but left secrets behind. */
     saved: boolean
   }>({ values: {}, dropped: [], saved: false })
+  // The AI settings are edited by row, and typed keys are kept by it until
+  // Save or Test stores them.
+  const [aiForm, setAIForm] = useState(toForm)
+  const [aiKeys, setAIKeys] = useState<AIKeys>({})
   // The settings as loaded, for what the backend can already say about them.
   const [stored, setStored] = useState<Settings | null>(null)
 
@@ -179,6 +185,8 @@ export function SettingsDialog({
         setStored(s)
         setMoved(false)
         setSecrets({ values: {}, dropped: [], saved: false })
+        setAIForm(toForm(s.ai))
+        setAIKeys({})
         setSourcesText(s.kubeconfigSources.join('\n'))
         setFiles(f ?? [])
       },
@@ -324,6 +332,7 @@ export function SettingsDialog({
     const next: Settings = {
       ...settings,
       costs,
+      ai: settings.ai && fromForm(aiForm),
       kubeconfigSources: sourcesText
         .split('\n')
         .map((x) => x.trim())
@@ -339,6 +348,19 @@ export function SettingsDialog({
     } catch (e) {
       // A declined confirmation keeps the edits and says nothing.
       setError(isCancelled(e) ? null : toSparError(e).message)
+      setSaving(false)
+      return
+    }
+    setAIForm((f) => withStored(f, next.ai))
+    // An AI key is bound to the saved provider, so it is stored after it.
+    try {
+      for (const { row, name } of aiForm.providers) {
+        if (!aiKeys[row]) continue
+        await t.call('SetAIKey', name, aiKeys[row])
+        setAIKeys((k) => withoutKey(k, row))
+      }
+    } catch (e) {
+      setError(`Settings saved, but the API key was not: ${toSparError(e).message}`)
       setSaving(false)
       return
     }
@@ -379,6 +401,7 @@ export function SettingsDialog({
     const fresh = await t.call('GetSettings').catch(() => undefined)
     const notices = { configError: fresh?.configError, configWarnings: fresh?.configWarnings }
     setSettings((s) => (s ? { ...s, ...notices } : s))
+    if (fresh) setAIForm((f) => withStored(f, fresh.ai))
     useAppSettings.getState().apply({ ...next, ...notices })
     clusters.setState({ hotbar: next.hotbar })
     await clusters.getState().refresh().catch(() => {})
@@ -446,6 +469,7 @@ export function SettingsDialog({
               <TabsTrigger value="metrics">Metrics</TabsTrigger>
               <TabsTrigger value="hotbar">Hotbar</TabsTrigger>
               <TabsTrigger value="prices">Prices</TabsTrigger>
+              <TabsTrigger value="ai">AI</TabsTrigger>
               <TabsTrigger value="files">Kubeconfig files</TabsTrigger>
             </TabsList>
 
@@ -643,6 +667,21 @@ export function SettingsDialog({
                           />
                           Node shell
                         </label>
+                        <select
+                          aria-label={`${c.name} AI policy`}
+                          title="What AI may send from this cluster. Unset: off on production, any otherwise."
+                          className="rounded border bg-background px-1 py-0.5"
+                          value={tags.aiPolicy ?? (tags.production ? 'off' : 'any')}
+                          onChange={(e) => {
+                            const policy = e.target.value as AIPolicy
+                            // Unset already means any there, and turns off with a Production tag.
+                            setTags(c.id, { aiPolicy: policy === 'any' && !tags.production ? undefined : policy })
+                          }}
+                        >
+                          <option value="off">AI off</option>
+                          <option value="local-only">AI local only</option>
+                          <option value="any">AI any provider</option>
+                        </select>
                         <input
                           aria-label={`${c.name} colour`}
                           className="w-28 rounded border bg-background px-1 py-0.5"
@@ -734,6 +773,23 @@ export function SettingsDialog({
                   onDefaults={setPriceDraft}
                   own={ownPrices}
                   onOwn={editOwnPrices}
+                />
+              </Section>
+            </TabsContent>
+
+            <TabsContent value="ai">
+              <Section>
+                <AITab
+                  value={aiForm}
+                  keys={aiKeys}
+                  saving={saving}
+                  onChange={(ai) => {
+                    setAIForm(ai)
+                    // Save sends the block only when there is one to edit.
+                    setSettings((s) => s && { ...s, ai: s.ai ?? { providers: [] } })
+                  }}
+                  onKeys={setAIKeys}
+                  onStored={(ai) => setAIForm((f) => withStored(f, ai))}
                 />
               </Section>
             </TabsContent>

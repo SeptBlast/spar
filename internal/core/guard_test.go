@@ -96,7 +96,7 @@ func TestSaveSettingsConfirmsClearedGuardsAndAddedSources(t *testing.T) {
 		{
 			name:   "setting a guard",
 			mutate: func(s *Settings) { s.Clusters["dev"] = config.ClusterTags{Production: true} },
-			detail: `cluster "dev": readOnly false->false, production false->true`,
+			detail: `cluster "dev": readOnly false->false, production false->true, aiPolicy "any"->"off"`,
 		},
 		{
 			name:   "clearing readOnly",

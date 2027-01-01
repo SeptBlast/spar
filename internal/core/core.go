@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/clock"
 
+	"github.com/SeptBlast/spar/internal/ai"
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/applog"
 	"github.com/SeptBlast/spar/internal/audit"
@@ -65,6 +66,8 @@ type Deps struct {
 	ConfigError string
 	// Secrets keeps metrics credentials; nil means the macOS Keychain.
 	Secrets metrics.SecretStore
+	// AIKeys keeps AI provider keys; nil means the macOS Keychain.
+	AIKeys ai.KeyStore
 }
 
 type (
@@ -165,6 +168,8 @@ type Core struct {
 	metricsReviews map[string]metricsReview
 	// secrets keeps the credentials of direct metrics URLs.
 	secrets metrics.SecretStore
+	// aiKeys keeps the API keys of AI providers.
+	aiKeys ai.KeyStore
 
 	shutdownOnce sync.Once
 	// stopping is set once Shutdown begins: nothing new is written.
@@ -229,6 +234,10 @@ func New(deps Deps) *Core {
 		cloudRuns:         map[string]context.CancelFunc{},
 		cloudFound:        map[string]cloud.Cluster{},
 		secrets:           deps.Secrets,
+		aiKeys:            deps.AIKeys,
+	}
+	if c.aiKeys == nil {
+		c.aiKeys = ai.NewKeychain()
 	}
 	if c.secrets == nil {
 		c.secrets = metrics.NewKeychain()
@@ -370,6 +379,9 @@ func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterT
 	if err := validMetricsChange(prev, tags); err != nil {
 		return err
 	}
+	if err := validAIPolicyChange(prev, tags); err != nil {
+		return err
+	}
 	// Unchanged prices, even hand-edited bad ones, must not block a guard.
 	if !tags.Costs.Equal(prev.Costs) {
 		if err := validClusterCosts(id, tags.Costs); err != nil {
@@ -402,7 +414,8 @@ func (c *Core) SetClusterTags(_ context.Context, id string, tags config.ClusterT
 
 // clearsGuard reports whether going from prev to next removes a guard.
 func clearsGuard(prev, next config.ClusterTags) bool {
-	return prev.ReadOnly && !next.ReadOnly || prev.Production && !next.Production
+	return prev.ReadOnly && !next.ReadOnly || prev.Production && !next.Production ||
+		config.AIStrictness(next.EffectiveAIPolicy()) < config.AIStrictness(prev.EffectiveAIPolicy())
 }
 
 // enablesNodeShell reports whether going from prev to next allows privileged
@@ -431,6 +444,12 @@ func tagChange(prev, next config.ClusterTags) string {
 	s := fmt.Sprintf("readOnly %t->%t, production %t->%t", prev.ReadOnly, next.ReadOnly, prev.Production, next.Production)
 	if prev.NodeShell != next.NodeShell {
 		s += fmt.Sprintf(", nodeShell %t->%t", prev.NodeShell, next.NodeShell)
+	}
+	// The policy in force: untagging production changes it too.
+	if old, cur := prev.EffectiveAIPolicy(), next.EffectiveAIPolicy(); old != cur {
+		s += fmt.Sprintf(", aiPolicy %q->%q", old, cur)
+	} else if prev.AIPolicy != next.AIPolicy {
+		s += fmt.Sprintf(", aiPolicy set %q", clip(next.AIPolicy, maxLoggedSetting))
 	}
 	if m := next.MetricsSource(); m != prev.MetricsSource() {
 		s += fmt.Sprintf(", metrics source changed (mode %q%s)", clip(cmp.Or(m.Mode, metrics.ModeAuto), maxLoggedSetting), loggedURL(m))

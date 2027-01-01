@@ -295,7 +295,7 @@ func TestSaveSettings_UnloadedContextUnderAnotherKey(t *testing.T) {
 
 	require.NoError(t, f.core.SaveSettings(ctx, s))
 
-	assert.Equal(t, `cluster "yyy": readOnly false->false, production true->false`, f.audit.all()[0].Detail)
+	assert.Equal(t, `cluster "yyy": readOnly false->false, production true->false, aiPolicy "off"->"any"`, f.audit.all()[0].Detail)
 }
 
 // The snapshot held a hand-written entry without a binding. Spar bound it to

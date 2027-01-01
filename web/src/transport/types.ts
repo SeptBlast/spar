@@ -39,8 +39,45 @@ export type ClusterState =
   | 'auth_expired'
   | 'disconnected'
 
+export type AIPolicy = 'off' | 'local-only' | 'any'
+
+/** config.AIProvider */
+export interface AIProvider {
+  name: string
+  kind: 'anthropic' | 'openaicompat'
+  baseURL?: string
+  model: string
+  local?: boolean
+  contextWindow?: number
+  priceInPerMTok?: number
+  priceOutPerMTok?: number
+  /** Read-only: a key is in the Keychain; the key itself never reaches the UI. */
+  keySaved?: boolean
+  /** Read-only: what the last Test found. */
+  toolUse?: boolean
+}
+
+/** config.AI */
+export interface AISettings {
+  providers: AIProvider[]
+  default?: string
+  preview?: 'always' | 'first' | 'never'
+  redact?: string[]
+  logContent?: boolean
+}
+
+/** core.AIProviderStatus */
+export interface AIProviderStatus {
+  name: string
+  keySaved: boolean
+  toolUse: boolean
+  problem?: string
+}
+
 /** config.ClusterTags */
 export interface ClusterTags {
+  /** Unset means off on a production cluster and any otherwise. */
+  aiPolicy?: AIPolicy
   /**
    * The kubeconfig file and context name a stored entry is for, which
    * SaveSettings goes by: cluster IDs can move. Only Settings carries them.
@@ -615,6 +652,7 @@ export interface Settings {
   debugImage?: string
   nodeShellImage?: string
   costs?: Costs
+  ai?: AISettings
   /** Read-only: why config.yaml was not loaded and defaults are in use. */
   configError?: string
   /** Read-only: what was odd about config.yaml; empty after a save. */
@@ -1088,6 +1126,10 @@ export interface ApiMethods {
   TestMetricsSource(clusterID: string, src: MetricsSource, secret: string): Promise<MetricsSourceStatus>
   /** Stores the direct URL's password or token in the Keychain; '' deletes it. conflict when the cluster is not as expected. */
   SetMetricsSecret(clusterID: string, secret: string, expect: MetricsSecretTarget): Promise<void>
+  /** Saves the provider's API key in the Keychain; '' deletes it. */
+  SetAIKey(provider: string, key: string): Promise<void>
+  /** Sends one small request to the saved provider. */
+  TestAIProvider(provider: string): Promise<AIProviderStatus>
   /** One chart from the metrics source, up to now; not_found with the source's problem when there is none. */
   QueryMetrics(q: MetricsQuery): Promise<MetricsSeries>
   /** The DCGM GPUs of a node, or with node '' of the cluster; not_found without a source. */
@@ -1216,6 +1258,8 @@ export const API_METHODS = [
   'MetricsSource',
   'TestMetricsSource',
   'SetMetricsSecret',
+  'SetAIKey',
+  'TestAIProvider',
   'QueryMetrics',
   'GPUMetrics',
   'Debug',

@@ -545,6 +545,7 @@ func (m *Manager) BindTags(file, contextName string, tags config.ClusterTags, pe
 	next := old
 	next.Production = old.Production || tags.Production
 	next.ReadOnly = old.ReadOnly || tags.ReadOnly
+	next.RestrictAI(tags)
 	if next.Color == "" {
 		next.Color = tags.Color
 	}
@@ -601,6 +602,22 @@ func (m *Manager) SetHotbar(ids []string, persist func(*config.Config) error) er
 	if persist != nil {
 		if err := persist(m.cfg); err != nil {
 			m.cfg.Hotbar = prev
+			return err
+		}
+	}
+	return nil
+}
+
+// SetAI replaces the AI settings, calling persist (when non-nil) under the
+// manager lock and rolling back if it fails.
+func (m *Manager) SetAI(ai config.AI, persist func(*config.Config) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev := m.cfg.AI
+	m.cfg.AI = ai.Clone()
+	if persist != nil {
+		if err := persist(m.cfg); err != nil {
+			m.cfg.AI = prev
 			return err
 		}
 	}
