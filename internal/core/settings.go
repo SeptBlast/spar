@@ -60,6 +60,9 @@ type Settings struct {
 	NodeShellImage string `json:"nodeShellImage"`
 	// Costs are the Cost view's prices; an empty currency saves as USD.
 	Costs config.Costs `json:"costs"`
+	// AI are the model providers; keys are set with SetAIKey, and KeySaved and
+	// ToolUse are read-only.
+	AI config.AI `json:"ai"`
 	// ConfigError is read-only: set when config.yaml could not be parsed and
 	// defaults are in use.
 	ConfigError string `json:"configError,omitempty"`
@@ -124,6 +127,7 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 		DebugImage:           imageOrDefault(cfg.DebugImage),
 		NodeShellImage:       imageOrDefault(cfg.NodeShellImage),
 		Costs:                costsOf(cfg),
+		AI:                   aiSettingsOf(cfg),
 	}, nil
 }
 
@@ -179,9 +183,11 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 	}
 	clusters := tagChanges(stored, placed)
 	for _, t := range clusters {
-		if err := validMetricsChange(t.old, t.cur); err != nil {
-			ae := apierr.As(err)
-			return apierr.New(ae.Code, "cluster %q: %s", t.id, ae.Message)
+		for _, check := range []func(prev, next config.ClusterTags) error{validMetricsChange, validAIPolicyChange} {
+			if err := check(t.old, t.cur); err != nil {
+				ae := apierr.As(err)
+				return apierr.New(ae.Code, "cluster %q: %s", t.id, ae.Message)
+			}
 		}
 	}
 	// Only changed prices are validated: hand-edited bad ones, which Load
@@ -198,8 +204,16 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 			}
 		}
 	}
+	// A caller that sends no providers sends no ai block: it changes none.
+	nextAI := prev.AI
+	if s.AI.Providers != nil {
+		if nextAI, err = changedAI(prev.AI, s.AI); err != nil {
+			return err
+		}
+	}
 	next := prev.Clone()
 	next.DiscardWarnings()
+	next.AI = nextAI
 	next.Kubeconfigs = asWritten(sources, prev.Kubeconfigs)
 	next.CloudKubeconfigs = s.CloudKubeconfigs
 	next.Clusters = placed
@@ -228,6 +242,8 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 		changes.nodeShellDialog = fmt.Sprintf("Change the image that runs privileged on nodes.\nNew image: %q\nPrevious: %s",
 			cur, clip(fmt.Sprintf("%q", old), maxDetailLen))
 	}
+	changes.ai = aiChanges(prev.AI, next.AI)
+	changes.aiConsent = aiConsent(prev.AI, next.AI)
 	detail = changes.detail()
 	if msg := changes.confirmation(); msg != "" {
 		if err := c.confirm("Apply these settings?", msg); err != nil {
@@ -238,6 +254,7 @@ func (c *Core) SaveSettings(_ context.Context, s Settings) (err error) {
 		return apierr.As(err)
 	}
 	c.configError.Store(nil)
+	c.dropStaleAIKeys(prev.AI, next.AI)
 
 	c.cache.SetGrace(time.Duration(s.InformerGraceSeconds) * time.Second)
 	if !slices.Equal(prev.Kubeconfigs, next.Kubeconfigs) || prev.CloudKubeconfigs != next.CloudKubeconfigs {
@@ -267,6 +284,8 @@ type settingsChanges struct {
 
 	debugImage, nodeShellImage string // "" when unchanged
 	nodeShellDialog            string
+	ai                         []string // provider and AI setting changes
+	aiConsent                  string   // "" when nothing of it needs approval
 }
 
 // tagPair is one context's tags before and after a save, under the cluster ID
@@ -352,6 +371,7 @@ func (d settingsChanges) detail() string {
 		parts = append(parts, fmt.Sprintf("sources removed %q", d.removed))
 	}
 	parts = append(parts, d.tags...)
+	parts = append(parts, d.ai...)
 	for _, image := range []string{d.debugImage, d.nodeShellImage} {
 		if image != "" {
 			parts = append(parts, image)
@@ -371,6 +391,9 @@ func (d settingsChanges) confirmation() string {
 	}
 	if len(d.shells) > 0 {
 		parts = append(parts, "Enable privileged node shells:\n"+strings.Join(d.shells, "\n")+"\n"+nodeShellWarning)
+	}
+	if d.aiConsent != "" {
+		parts = append(parts, d.aiConsent)
 	}
 	if d.nodeShellDialog != "" {
 		// Before the lists, which may be long.

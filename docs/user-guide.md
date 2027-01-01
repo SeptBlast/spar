@@ -427,10 +427,11 @@ Per-cluster settings, including the Production and Read-only guards, stay with t
 |---|---|
 | General | Theme (System, Light, Dark), text size, cluster list sort and hiding, informer grace, log buffer, metrics poll, logs folder, debug container and node shell images |
 | Kubeconfig sources | One absolute file or folder per line. `~/` is expanded. Empty means the defaults |
-| Clusters | Production, Read-only, Node shell and colour for each cluster |
+| Clusters | Production, Read-only, Node shell, colour and [AI policy](#ai-providers) for each cluster |
 | Metrics | The [Prometheus or Mimir source](#metrics-sources) of each cluster |
 | Hotbar | Order and unpin |
 | Prices | Currency and the CPU, memory and GPU prices of the [Cost](#cost) view, by default and per cluster |
+| AI | [AI providers](#ai-providers), the default one, the preview setting, redaction patterns and content logging |
 | Kubeconfig files | Edit a kubeconfig; rename, delete or set the namespace of a context |
 
 ### Metrics sources
@@ -449,6 +450,26 @@ A **Tenant** is sent as `X-Scope-OrgID` (Mimir, Cortex). Basic and bearer authen
 The password or token is kept in the macOS Keychain (service `dev.spar.metrics`), not in `config.yaml`. Settings only shows *Saved* or *Not set*. It belongs to the URL's scheme and host: if you change either, enter it again. **Save** stores it; if the kubeconfig contexts or the URL changed after you typed it, Save keeps Settings open and asks for it again. **Test** uses what you typed without storing it. A refusal by Prometheus is shown as such and does not disconnect the cluster.
 
 A detected source is kept until you reconnect, or change the source or its secret. If none was found, Spar looks again after 5 minutes.
+
+### AI providers
+
+AI is off until you add a provider in **Settings > AI**. Diagnose, Explain and Ask are not available yet: this is where you set providers up. Spar sends nothing to a provider until you ask it to; today that is only **Test**.
+
+| Preset | What it fills in |
+|---|---|
+| Claude | The Claude API and a Sonnet model |
+| OpenAI | `https://api.openai.com/v1`; type the model name |
+| Ollama | `http://localhost:11434/v1`, marked **Local**, no key; type the model name |
+
+**Save** (and **Test**) asks in a macOS dialog before cluster data can go somewhere new: a provider added with, or moved to, an address that is not this machine (also OpenAI's and Anthropic's own), **Local** turned on for such an address, or the preview set to **never**. The dialog shows the whole URL, but approval is per origin (scheme, host and port): on a shared gateway, changing only the path is not confirmed again. A provider on this machine is exempt, also when marked **Local**. Model, price and key edits and removals do not ask.
+
+Any other OpenAI-compatible endpoint works too. A URL must use `https://`, or `http://` only to `localhost`, `127.0.0.1` or `[::1]`. Redirects are not followed. **Local** is your own statement that requests stay on your infrastructure.
+
+The API key is kept in the macOS Keychain (service `dev.spar.ai`), not in `config.yaml`, and Settings only shows *Saved* or *Not set*. It belongs to the URL's scheme and host: if you change either, enter it again. Keys and addresses in environment variables such as `ANTHROPIC_API_KEY` or `OPENAI_BASE_URL` are not used.
+
+**Test** saves the AI settings and any typed key, then sends one small request with one tool. It reports the problem, or that the provider answers and whether it accepts tools (needed for Ask).
+
+Each cluster has an **AI policy** on the Clusters tab: *off*, *local only* (only providers marked Local) or *any provider*. Unset, it is off for clusters tagged Production and any otherwise; choosing *any* on a cluster that is not Production leaves it unset, so tagging it Production later turns AI off. Allowing more than before asks for confirmation in a macOS dialog.
 
 ### Cluster tags
 
@@ -505,7 +526,7 @@ Single-key shortcuts are ignored while you type in a field, the YAML editor or a
 
 Spar records changes and sensitive actions in `~/.spar/audit.jsonl`, one JSON object per line, mode `0600`. The file rotates at 10 MiB; `audit.jsonl.1` to `.5` are kept.
 
-Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`, `port-forward-start`, `port-forward-stop`, `port-forward-save`, `port-forward-delete-saved`, `helm-install`, `helm-upgrade`, `helm-rollback`, `helm-uninstall`, `helm-repo-add`, `helm-repo-remove`, `helm-repo-update`, `argocd-sync`, `argocd-refresh`, `flux-reconcile` (`detail` says `reset=true` or `false`), `flux-suspend` (`detail` says `suspend=true` or `false`), `cloud-scopes`, `cloud-discover`, `cloud-add`. A Helm action is recorded when it starts and again when it ends. Failed and refused attempts are recorded too.
+Recorded actions (`verb`): `connect`, `disconnect`, `set-tags`, `save-settings`, `kubeconfig-write`, `apply`, `delete`, `reveal-secret`, `open-logs`, `exec`, `debug`, `node-shell`, `node-shell-delete`, `node-shell-cleanup`, `port-forward-start`, `port-forward-stop`, `port-forward-save`, `port-forward-delete-saved`, `helm-install`, `helm-upgrade`, `helm-rollback`, `helm-uninstall`, `helm-repo-add`, `helm-repo-remove`, `helm-repo-update`, `argocd-sync`, `argocd-refresh`, `flux-reconcile` (`detail` says `reset=true` or `false`), `flux-suspend` (`detail` says `suspend=true` or `false`), `cloud-scopes`, `cloud-discover`, `cloud-add`, `set-ai-key` (the provider, never the key), `test-ai-provider`. A Helm action is recorded when it starts and again when it ends. Failed and refused attempts are recorded too.
 
 Fields: `ts` (UTC), `user` (your macOS user name), `cluster`, `verb`, `group`, `version`, `resource`, `namespace`, `name`, `container`, `command`, `detail`, `result` (`ok` or `error`), `error`, `appVersion`. Empty `container`, `command`, `detail`, `error` and `appVersion` are omitted.
 
@@ -551,6 +572,15 @@ hotbar:
 informerGraceSeconds: 60
 logBufferLines: 100000
 metricsPollSeconds: 30
+ai:
+  providers:
+    - name: Ollama
+      kind: openaicompat
+      baseURL: http://localhost:11434/v1
+      model: llama3
+      local: true
+  default: Ollama
+  preview: first
 costs:
   currency: USD
   cpuCoreHour: 0.04
@@ -578,6 +608,12 @@ costs:
 | `logBufferLines` | number | Same |
 | `metricsPollSeconds` | number | Same |
 | `clusters.<id>.metrics` | map | [Metrics source](#metrics-sources): `mode` (`auto`, `service`, `url`, `off`), `namespace`, `service`, `port`, `scheme`, `pathPrefix`, `url`, `tenant`, `auth` (`none`, `basic`, `bearer`), `username`, `caFile`. Never a password or token |
+| `ai.providers` | list | [AI providers](#ai-providers): `name`, `kind` (`anthropic`, `openaicompat`), `baseURL`, `model`, `local`, `contextWindow`, `priceInPerMTok`, `priceOutPerMTok`; `keySaved` and `toolUse` are maintained by Spar. Never an API key: one written here is ignored and removed on the next save |
+| `ai.default` | string | Provider used unless you pick another; omitted means the first |
+| `ai.preview` | string | `always`, `first` (default) or `never`: when to show what will be sent |
+| `ai.redact` | list | Your own redaction patterns (Go regular expressions) |
+| `ai.logContent` | bool | Keep the redacted requests and replies on disk |
+| `clusters.<id>.aiPolicy` | string | `off`, `local-only` or `any`; omitted means `off` for production clusters, else `any`. Any other value counts as `off` |
 | `debugImage` | string | Debug container image; omitted means `busybox` |
 | `nodeShellImage` | string | Node shell image; omitted means `busybox` |
 | `costs.currency` | string | Label of the [Cost](#cost) view's amounts; omitted means `USD` |

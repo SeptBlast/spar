@@ -1,0 +1,5 @@
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+Connection: close
+
+{"error": {"message": "invalid API key: sk-test-SECRET123", "type": "authentication_error", "code": null, "param": null}}

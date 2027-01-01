@@ -124,13 +124,91 @@ describe('Settings → Metrics', () => {
     expect(JSON.stringify(calls[0])).not.toContain('tok"')
   })
 
+  // The browser rewrites these hosts and ports and Go does not: only the typed
+  // URL normalises the same on both sides.
+  it.each(['https://[2001:0db8:0:0:0:0:0:1]', 'https://10.1', 'https://h:', 'https://h:0443'])(
+    'sends the URL %s as typed with its secret',
+    async (url) => {
+      const sent: unknown[] = []
+      const d = await openMetrics({
+        SaveSettings: async () => {},
+        SetMetricsSecret: async (_, __, expected) => {
+          sent.push(expected)
+        },
+      })
+      await userEvent.click(d.getByRole('radio', { name: 'Direct URL' }))
+      // user-event reads [ as the start of a key name.
+      await userEvent.type(d.getByRole('textbox', { name: 'URL' }), url.replaceAll('[', '[['))
+      await userEvent.selectOptions(d.getByRole('combobox', { name: 'Authentication' }), 'bearer')
+      await userEvent.type(d.getByLabelText('Token'), 'tok')
+      await userEvent.click(d.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(sent).toEqual([target('c1', url)]))
+    },
+  )
+
+  // Types a token for one URL, retypes the URL, types more and saves.
+  async function retype(first: string, second: string, refuse = false) {
+    const sent: unknown[] = []
+    const d = await openMetrics({
+      SaveSettings: async () => {},
+      SetMetricsSecret: async (_, value, expected) => {
+        if (refuse) throw new SparError('conflict', 'The URL changed: enter the password or token again')
+        sent.push([value, expected])
+      },
+    })
+    await userEvent.click(d.getByRole('radio', { name: 'Direct URL' }))
+    const url = d.getByRole('textbox', { name: 'URL' })
+    await userEvent.type(url, first)
+    await userEvent.selectOptions(d.getByRole('combobox', { name: 'Authentication' }), 'bearer')
+    await userEvent.type(d.getByLabelText('Token'), 'to')
+    await userEvent.clear(url)
+    await userEvent.type(url, second)
+    await userEvent.type(d.getByLabelText('Token'), 'k')
+    await userEvent.click(d.getByRole('button', { name: 'Save' }))
+    return { d, sent }
+  }
+
+  it.each([
+    ['the host changed', 'https://a.example', false],
+    ['the host changed from one only Go parses', 'https://host.1', false],
+    // The same origin to a browser, not to Go.
+    ['the backend refuses the spelling', 'https://b.example:0443', true],
+  ])('says the URL changed when %s after typing', async (_, first, refuse) => {
+    const { d, sent } = await retype(first, 'https://b.example', refuse)
+    expect(await d.findByRole('alert')).toHaveTextContent('The URL changed')
+    expect(sent).toEqual([])
+  })
+
+  it('binds a secret begun before the URL had an origin to the finished URL', async () => {
+    const { sent } = await retype('https://', 'https://b.example')
+    await waitFor(() => expect(sent).toEqual([['tok', target('c1', 'https://b.example')]]))
+  })
+
+  it('takes no typing in the secret field while Save runs', async () => {
+    let finish = () => {}
+    const d = await openMetrics({
+      GetSettings: async () => withSource({ mode: 'url', url: 'https://prom.example', auth: 'bearer' }),
+      SaveSettings: () =>
+        new Promise<void>((_, reject) => {
+          finish = () => reject(new SparError('invalid', 'refused'))
+        }),
+    })
+    const secret = d.getByLabelText('Token')
+    expect(secret).toBeEnabled()
+    await userEvent.click(d.getByRole('button', { name: 'Save' }))
+    expect(secret).toBeDisabled()
+    await act(async () => finish())
+    expect(secret).toBeEnabled()
+  })
+
   it('shows a saved secret and removes it', async () => {
     let saved = true
     const d = await openMetrics({
-      GetSettings: async () => withSource({ mode: 'url', url: 'https://prom.example', auth: 'basic', username: 'u' }),
+      GetSettings: async () =>
+        withSource({ mode: 'url', url: 'https://prom.example:0443/p', auth: 'basic', username: 'u' }),
       MetricsSource: async () => status({ mode: 'url', endpoint: 'prom.example', secretSet: saved }),
       SetMetricsSecret: async (_, v, expected) => {
-        expect(expected).toEqual(target('c1', 'https://prom.example'))
+        expect(expected).toEqual(target('c1', 'https://prom.example:0443/p'))
         saved = v !== ''
       },
     })
@@ -224,7 +302,8 @@ describe('Settings → Metrics when cluster IDs move', () => {
     const clusters = (): Settings['clusters'] => {
       const c: Settings['clusters'] = world.moved
         ? { staging: tags('a'), ...(both && { dev: tags('b') }) }
-        : (saved ?? { dev: tags('a'), ...(both && { 'dev@b': tags('b') }) })
+        : // A copy: like the real transport, never the object SaveSettings was given.
+        { ...(saved ?? { dev: tags('a'), ...(both && { 'dev@b': tags('b') }) }) }
       if (world.savedURL) c.dev = { ...c.dev, metrics: { ...source('a'), url: world.savedURL } }
       return Object.fromEntries(
         Object.entries(c).map(([id, t]) => {
@@ -247,14 +326,18 @@ describe('Settings → Metrics when cluster IDs move', () => {
         // A changed source list reloads the kubeconfigs, moving the IDs too.
         if (s.kubeconfigSources.join() !== sources.join()) world.moved = true
         sources = s.kubeconfigSources
-        saved = s.clusters
+        // A copy, as over the bridge: savedURL must not change what the UI sent.
+        saved = structuredClone(s.clusters)
         calls.push(['SaveSettings'])
       },
       SetMetricsSecret: async (id, secret, expected) => {
         const c = list().find((x) => x.id === id)
         const origin = new URL(clusters()[id].metrics!.url!).origin
-        if (c?.file !== expected.file || c.name !== expected.context || origin !== expected.origin) {
+        if (c?.file !== expected.file || c.name !== expected.context) {
           throw new SparError('conflict', 'The cluster changed: enter the password or token again')
+        }
+        if (origin !== new URL(expected.origin).origin) {
+          throw new SparError('conflict', 'The URL changed: enter the password or token again')
         }
         calls.push(['SetMetricsSecret', id, secret])
       },
@@ -333,18 +416,28 @@ describe('Settings → Metrics when cluster IDs move', () => {
   })
 
   it.each([
-    ['the kubeconfig was edited outside Spar', (w: { moved: boolean }) => (w.moved = true)],
+    ['the kubeconfig was edited outside Spar', moved, (w: { moved: boolean }) => (w.moved = true)],
     [
       'the saved URL has another origin',
+      urlChanged,
       (w: { savedURL: string }) => (w.savedURL = 'https://elsewhere.example'),
     ],
-  ])('does not store a secret when %s', async (_, change) => {
+  ])('does not store a secret when %s', async (_, reason, change) => {
     const { dialog, save, stored, world, closed } = await open(true)
     change(world)
     await save()
-    expect(await alerted(dialog)).toContain('Settings saved. ' + moved)
+    expect(await alerted(dialog)).toContain('Settings saved. ' + reason)
     expect(stored()).toEqual([])
     expect(closed()).toBe(false)
+  })
+
+  it('says contexts changed when the ID moved after only the path was edited', async () => {
+    const { dialog, save, stored, world } = await open(true)
+    await userEvent.type(dialog.getByRole('textbox', { name: 'URL' }), '/b')
+    world.moved = true
+    await save()
+    expect(await alerted(dialog)).toContain('Settings saved. ' + moved)
+    expect(stored()).toEqual([])
   })
 
   it('says it is the URL when only that changed after typing', async () => {

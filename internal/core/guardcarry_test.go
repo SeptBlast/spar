@@ -55,7 +55,22 @@ func TestWriteKubeconfigKeepsGuards(t *testing.T) {
 		contexts [][2]string
 		asks     []string // empty: no dialog
 		want     map[string]config.ClusterTags
+		aiPolicy string // set on dev first
 	}{
+		{
+			name:     "rename keeps AI off",
+			aiPolicy: config.AIPolicyOff,
+			contexts: [][2]string{{"dev-eu", "dev/u"}, {"prod", "prod/u"}, {"ro", "ro/u"}},
+			asks:     []string{`context "dev-eu" (AI off)`},
+			want:     map[string]config.ClusterTags{"dev-eu": {AIPolicy: config.AIPolicyOff}},
+		},
+		{
+			name:     "new alias keeps AI local-only",
+			aiPolicy: config.AIPolicyLocalOnly,
+			contexts: append([][2]string{{"alias", "dev/v"}}, base...),
+			asks:     []string{`context "alias" (AI local-only)`},
+			want:     map[string]config.ClusterTags{"alias": {AIPolicy: config.AIPolicyLocalOnly}},
+		},
 		{
 			name:     "rename keeps the guard",
 			contexts: [][2]string{{"dev", "dev/u"}, {"prod-eu", "prod/u"}, {"ro", "ro/u"}},
@@ -111,6 +126,11 @@ func TestWriteKubeconfigKeepsGuards(t *testing.T) {
 					clusters = servers
 				}
 				next := guardKubeconfig(clusters, tt.contexts)
+				dev := config.ClusterTags{AIPolicy: tt.aiPolicy}
+				if tt.aiPolicy != "" {
+					_, _, err := f.core.clusters.SetTags("dev", dev, nil)
+					require.NoError(t, err)
+				}
 				f.confirms.deny = deny
 
 				err = f.core.WriteKubeconfig(context.Background(), kc, next)
@@ -128,7 +148,7 @@ func TestWriteKubeconfigKeepsGuards(t *testing.T) {
 					if deny {
 						assert.Equal(t, apierr.Forbidden, codeOf(t, err))
 						assert.Equal(t, string(old), string(got))
-						assert.Equal(t, map[string]config.ClusterTags{"dev": none, "prod": production, "ro": readOnly}, tagsByName(f))
+						assert.Equal(t, map[string]config.ClusterTags{"dev": dev, "prod": production, "ro": readOnly}, tagsByName(f))
 						return
 					}
 					require.NoError(t, err)

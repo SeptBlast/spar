@@ -470,6 +470,18 @@ func (a *App) SetMetricsSecret(clusterID, secret string, expect core.MetricsSecr
 	})
 }
 
+// SetAIKey binds core.API.SetAIKey.
+func (a *App) SetAIKey(provider, key, origin string) error {
+	return call0(a, func(ctx context.Context, api core.API) error { return api.SetAIKey(ctx, provider, key, origin) })
+}
+
+// TestAIProvider binds core.API.TestAIProvider.
+func (a *App) TestAIProvider(provider string) (core.AIProviderStatus, error) {
+	return call1(a, func(ctx context.Context, api core.API) (core.AIProviderStatus, error) {
+		return api.TestAIProvider(ctx, provider)
+	})
+}
+
 // Debug binds core.API.Debug.
 func (a *App) Debug() (core.DebugInfo, error) {
 	return call1(a, func(ctx context.Context, api core.API) (core.DebugInfo, error) { return api.Debug(ctx) })

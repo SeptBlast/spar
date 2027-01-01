@@ -672,17 +672,34 @@ func TestSetMetricsSecret_RefusesAChangedCluster(t *testing.T) {
 			f.audit.reset()
 			err := f.core.SetMetricsSecret(ctx, "dev", secret, expect)
 			assert.Equal(t, apierr.Conflict, codeOf(t, err), "%s %q", name, secret)
-			assert.Equal(t, "The cluster changed: enter the password or token again", msgOf(t, err))
+			want := "The cluster changed: enter the password or token again"
+			if name == "origin" {
+				want = "The URL changed: enter the password or token again"
+			}
+			assert.Equal(t, want, msgOf(t, err), "%s %q", name, secret)
 			assert.Equal(t, stored, secrets.values, "%s %q", name, secret)
 			assert.Equal(t, "error", f.audit.all()[0].Result)
 		}
 	}
 	// Without a saved direct URL there is nothing the origin can match.
 	setSource(t, f, "dev", config.MetricsSource{Mode: "off"})
-	assert.Equal(t, apierr.Conflict, codeOf(t, f.core.SetMetricsSecret(ctx, "dev", "", seen)))
+	err := f.core.SetMetricsSecret(ctx, "dev", "", seen)
+	assert.Equal(t, apierr.Conflict, codeOf(t, err))
+	assert.Equal(t, "The URL changed: enter the password or token again", msgOf(t, err))
 	assert.Equal(t, stored, secrets.values)
 	// Another context's cluster is reported as changed, whatever its source.
 	other := seen
 	other.Context = "prod"
 	assert.Equal(t, apierr.Conflict, codeOf(t, f.core.SetMetricsSecret(ctx, "dev", "new", other)))
+}
+
+// The UI sends the URL as typed as the origin: a browser would rewrite these
+// hosts and ports, and metrics.Origin does not.
+func TestSetMetricsSecret_URLAsOrigin(t *testing.T) {
+	f, secrets := metricsFixture(t, newProm(t))
+	for _, url := range []string{"https://[2001:0db8:0:0:0:0:0:1]", "https://10.1", "https://h:", "https://h:0443", "https://Prom.example:443/a"} {
+		setSource(t, f, "dev", config.MetricsSource{Mode: "url", URL: url, Auth: "bearer"})
+		require.NoError(t, f.core.SetMetricsSecret(context.Background(), "dev", "s", target(f, "dev")), url)
+		assert.Equal(t, metrics.Origin(url)+"\ns", secrets.values["dev"])
+	}
 }

@@ -32,6 +32,8 @@ type ClusterTags struct {
 	// Costs, when set, prices this cluster instead of Config.Costs, entirely.
 	// Compare tags with Equal: == compares the Metrics and Costs pointers.
 	Costs *Costs `json:"costs,omitempty"`
+	// AIPolicy is off, local-only or any; see EffectiveAIPolicy.
+	AIPolicy string `json:"aiPolicy,omitempty"`
 	// File and Context bind a stored entry to one kubeconfig context: the
 	// absolute kubeconfig path and the context name in it. The cluster ID
 	// keying Config.Clusters depends on load order, so tags apply only where
@@ -182,6 +184,8 @@ type Config struct {
 	NodeShellImage string `json:"nodeShellImage,omitempty"`
 	// Costs prices the Cost view; nil when no price is set.
 	Costs *Costs `json:"costs,omitempty"`
+	// AI configures the model providers; AI is off until there is one.
+	AI AI `json:"ai,omitzero"`
 
 	// dir is where Load read the config from; see Persist.
 	dir string
@@ -199,6 +203,7 @@ func (c *Config) Clone() *Config {
 	out.Kubeconfigs = append([]string(nil), c.Kubeconfigs...)
 	out.Hotbar = append([]string(nil), c.Hotbar...)
 	out.Costs = c.Costs.Clone()
+	out.AI = c.AI.Clone()
 	if c.Clusters != nil {
 		out.Clusters = make(map[string]ClusterTags, len(c.Clusters))
 		for k, v := range c.Clusters {

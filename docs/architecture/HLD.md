@@ -126,7 +126,7 @@ flowchart TB
     wst -.->|"JSON-RPC over WebSocket"| ws
     cmd --> wa
 
-    api["core.API<br/>internal/core, 93 methods"]
+    api["core.API<br/>internal/core, 95 methods"]
     wa --> api
     ws -.-> api
 
@@ -168,9 +168,9 @@ flowchart TB
 | `internal/buildinfo` | `Version`, set with `-ldflags` at release ("dev" otherwise). Shown in About and the Debug panel, stamped on audit entries. | BUILT |
 | WS adapter (`internal/transport/ws`, `cmd/spar-server`) | JSON-RPC over WebSocket, HTTP for OIDC callbacks, static assets and `/pf/{id}/`. | PLANNED (Phase 5) |
 | `core.API` (`internal/core`) | The only contract with the UI. Wires the packages and enforces guards, audit, Secret masking and the no-implicit-contact rule. Transport-agnostic. | BUILT |
-| Backend packages | See §4. | BUILT (Phase 1 set, helm, metrics); PLANNED (ai) |
+| Backend packages | See §4. | BUILT (Phase 1 set, helm, metrics, ai providers); PLANNED (ai context, redaction, tools) |
 
-### 3.1 `core.API` as built (`internal/core/api.go`, 93 methods)
+### 3.1 `core.API` as built (`internal/core/api.go`, 95 methods)
 
 | # | Method | Signature (ctx omitted) | Contacts the cluster? | Guards / notes | Since |
 |---|---|---|---|---|---|
@@ -267,6 +267,8 @@ flowchart TB
 | 91 | `CostSummary` | `(cluster, namespaces) → CostSummary` | only if connected | Requests of non-terminal pods priced from the cluster's `clusters.<id>.costs`, which replaces the default `costs` entirely, else `costs`; `source` says which (GPUs by node product, family, then `default`), per namespace and top-level owner (the controller of a ReplicaSet or Job, so ReplicaSet→Deployment and Job→CronJob; static pods are bare pods), from running informers or one paged list per kind; reads nothing when no price is set; refused namespaces and ReplicaSet, Job or Node lists are reported in `notices`; out-of-range or case-duplicate prices are `invalid`; read-only allowed | M5 |
 | 92 | `QueryMetrics` | `(MetricsQuery) → MetricsSeries` | only if connected | One chart of a pod, container or node over 1h/6h/24h/7d from a fixed PromQL template, every series on the full step grid with null gaps (`basis` says whether a node chart is the root cgroup or the sum of its containers; `note` says why a chart is left out: node network without the root cgroup); `invalid` for an unknown range or target and panel, `not_found` with the source's problem when there is none; read-only allowed | M3 |
 | 93 | `GPUMetrics` | `(cluster, node) → GPUMetricsResult` | only if connected | The DCGM exporter's GPUs of a node, or of the cluster with no node, joined from instant queries of fixed templates (both the pre-4.9.0 and 4.9.0 field names); DCGM presence is asked once per connection (an absence for 5 min); `not_found` with the source's problem when there is none; read-only allowed | M4 |
+| 94 | `SetAIKey` | `(provider, key, origin) → error` | no | Keychain only (service `dev.spar.ai`), bound to the saved provider URL's origin, `conflict` when it is not `origin`; `""` deletes; audited as `set-ai-key` without the value; read-only allowed | A1 |
+| 95 | `TestAIProvider` | `(provider) → AIProviderStatus` | no (asks the provider) | One small request with one tool; a failure is `problem`; records `toolUse` in `config.yaml`; audited as `test-ai-provider`; read-only allowed | A1 |
 
 **Transport-only binding:** `App.SaveTextFile(defaultName, content) → (saved, error)` (`internal/transport/wails/app.go`) is not part of `core.API`. It asks for a path with the native save dialog and writes the file atomically with mode `0600` (used by log download, since the webview cannot download files). The default name is sanitized, content is capped at 256 MiB, and the call has no timeout because it waits for the user.
 
@@ -340,13 +342,15 @@ flowchart TB
 
     cloud --> cluster
 
+    core --> ai
+    ai --> config
     cluster --> config
     cluster --> event
 
     ops --> event
 
     classDef built fill:#dcfce7,stroke:#15803d,color:#14532d
-    class cmd,wails,core,stream,cache,cluster,ops,resources,audit,config,event,apierr,buildinfo,helm,cloud,metrics built
+    class cmd,wails,core,stream,cache,cluster,ops,resources,audit,config,event,apierr,buildinfo,helm,cloud,metrics,ai built
 ```
 
 Notes:
@@ -372,6 +376,7 @@ Notes:
 | `audit` | JSONL audit log (`~/.spar/audit.jsonl`, `0600`), rotated at 10 MiB with 5 rotated files. | `Entry`, `Logger`, `FileLogger`, `CurrentUser` |
 | `core` | Implements `API`. Bootstrap wiring, guards (`readOnly`, `production`, native confirmation), audit recording, Secret masking, no-dial `conn`, per-cluster type cache invalidated by a CRD informer (with an epoch guard) and a discovery disk cache, cross-cluster column check, resource summaries, `PodMetrics`, settings and kubeconfig editing, disconnect hook `dropCluster`. | `Bootstrap`, `New`, `Core`, `Options`, `Deps`, `Shutdown` |
 | `metrics` | Prometheus query client, through the API server's service proxy or a direct URL (15 s, 8 MiB, 50 series, instant GPU joins uncapped in series, no redirects); detection of the Prometheus Service; the fixed chart templates; Keychain store of direct URL credentials (ADR 0010). | `Client`, `NewService`, `NewURL`, `Detect`, `PromQL`, `Validate`, `SecretStore`, `NewKeychain` |
+| `ai` | Model providers: one `Provider` interface over `anthropic-sdk-go` (Claude) and `openai-go` Chat Completions (OpenAI-compatible, Ollama); streams text, tool calls and usage; no retries, no redirects, nothing from the environment; Keychain store of API keys. Nothing is sent unless `Stream` is called. Context building, redaction and tools are later Phase 4 tasks. | `Provider`, `New`, `Validate`, `KeyStore`, `NewKeychain` |
 | `schema` | Checks a manifest against an OpenAPI v3 document and reports problems by line: unknown fields, wrong types, missing required fields. No cluster access; core fetches the document. | `ParseDocument`, `ParseManifest`, `Validate`, `Marker` |
 | `buildinfo` | Release version set at link time. | `Version` |
 | `transport/wails` | Wails binding `App`; `CoreBootstrap`; native confirm and save dialogs; 30 s call timeout; panic recovery; JSON error contract; event emit. | `App`, `CoreBootstrap` |
@@ -1010,7 +1015,8 @@ For `Apply`, `Delete` and `OpenExec` the code checks the `readOnly` tag and vali
 | `~/.spar` `0700`, files `0600`, atomic config writes | `config` | BUILT |
 | No listening ports, bundled assets only, CSP | Wails adapter, `vite.config.ts` | BUILT (CSP vs Wails IPC on the packaged app: unverified) |
 | Panic recovery at the UI boundary | `transport/wails` | BUILT |
-| AI redaction, read-only tools, `aiPolicy` | `ai` | PLANNED (Phase 4) |
+| AI providers off until set up, keys in the Keychain, `aiPolicy` setting; loosening it, a new non-loopback endpoint (or one newly marked local) and `preview: never` need the native confirmation | `ai`, `core` | BUILT (A1) |
+| AI redaction, read-only tools, `aiPolicy` enforcement | `ai`, `core` | PLANNED (Phase 4) |
 | Impersonation + SubjectAccessReview per user | server mode | PLANNED (Phase 5) |
 
 **AI redaction and context builder (BUILT, Phase 4, A2; ADR 0011).** `internal/ai`: `SanitizeObject` (structure: Secret values, credential-named fields, `managedFields`, last-applied), `Redact` (patterns plus the user's own) and `BuildContext`, which returns `<cluster-data>` blocks in priority order within a token budget, keeping at most the newest 1 MiB of a container's log (32 MiB read) and stopping when its context is done. Nothing calls it yet.
@@ -1212,6 +1218,7 @@ All Phase 1 tasks are merged. Still open before v1: the final whole-codebase rev
 | Cloud discovery: EKS, GKE and AKS through the user's CLIs, managed kubeconfigs | `internal/cloud`, `internal/core/cloud.go`; `web/src/features/cloud` | 2 (C7) | BUILT |
 | Prometheus/Mimir sources, charts, Cost | `internal/metrics`, `internal/core`; `web/src/features/metrics`, `features/cost` | 3 (M1-M3, M5) | BUILT |
 | DCGM GPU metrics | `internal/metrics`, `internal/core` | 3 (M4) | PLANNED |
-| AI providers, context builder, redaction | `internal/ai` | 4 | PLANNED |
+| AI providers | `internal/ai`, `internal/core`; Settings → AI | 4 (A1) | BUILT |
+| AI context builder, redaction, Diagnose, Ask, Explain | `internal/ai` | 4 | PLANNED |
 | WS transport, OIDC, impersonation, Vault | `internal/transport/ws`, `cmd/spar-server` | 5 | PLANNED |
 | Extension API, saved views, auto-update | n/a | 6 | PLANNED |

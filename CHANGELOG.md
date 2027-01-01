@@ -5,7 +5,7 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 ## Unreleased
 
 ### Added
-- Groundwork for AI diagnosis (not yet reachable from the app): redaction of credentials and Secret values, and a size-limited context builder (ADR 0011).
+- AI providers (**Settings > AI**): Claude, OpenAI or any OpenAI-compatible endpoint, and Ollama, with a **Test** button. AI is off until you add one; keys are kept in the macOS Keychain, never in `config.yaml`. Each cluster has an AI policy (`off`, `local-only`, `any`), `off` by default on production clusters. A new remote endpoint, marking a remote one **Local** or turning the preview off asks for confirmation in a macOS dialog. Diagnose, Explain and Ask are not part of this yet.
 - GPU metrics from the DCGM exporter, read through the cluster's Prometheus: a **GPU Util** column on the Nodes table, a per-GPU table (utilisation, framebuffer, temperature, power, XID errors) with charts on node details, and the utilisation and framebuffer of a pod's GPUs on pod details. Works with dcgm-exporter's names before and since 4.9.0.
 - Metrics charts: CPU, memory, network and filesystem over the last 1h, 6h, 24h or 7d on pod and node details, and CPU and memory in each container section, from the cluster's Prometheus or Mimir. The last hour refreshes at the metrics poll interval; missing samples show as gaps.
 - Metrics: CPU and Memory columns on the Nodes table, usage bars in node and pod **Resources** cards, and per-container usage in pod details, from metrics-server where the cluster has it. The Resources cards' **Usage** column (requested over allocatable) is renamed **Requested %**. CPU and Memory in the Pods and Nodes tables use the cards' units (`118.53`, `1.5Gi`, not `118525m`, `1536Mi`), and a usage bar's label shows the real share above 100%.
@@ -37,6 +37,7 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 - User guide, troubleshooting and security model documentation.
 
 ### Fixed
+- Settings > Metrics: a password or token can be saved for a URL written with an uncompressed IPv6 address, a short IPv4 address or an explicit port such as `:0443` (it was reported as "Contexts changed"), and the field no longer takes typing while **Save** runs, which discarded it.
 - Settings: if cluster IDs changed while Settings was open (a context renamed, or another cluster taking an ID), **Save** could give one cluster another's settings, including the Production and Read-only guards. Settings now stay with their kubeconfig file and context name. Changing a guard from the cluster menu is refused if the cluster changed while the confirmation was open.
 - Helm: a `helm upgrade` running at the same moment as Spar records a stopped action, or uninstalls a failed install, can no longer leave two `deployed` revisions or a release without its objects. A stopped upgrade or rollback therefore leaves the replaced release as a `deployed` copy and a `failed` revision after it, so that `helm rollback` without a revision still goes back to it.
 - Compare with…: the diff editor's models are released after the editor, without a console error.

@@ -43,6 +43,8 @@ var nonMutatingAPI = []string{
 	"ValidateYAML", "Warnings", "GitOpsDrift",
 	// The Security Center only reads.
 	"SecurityPosture", "SecurityFix", "SecurityReports", "SecurityReport",
+	// AI providers: a Keychain item of this machine, and one request to the provider.
+	"SetAIKey", "TestAIProvider",
 	// Cloud discovery reads the user's cloud accounts and writes Spar's own kubeconfigs.
 	"CloudScopes", "CloudDiscover", "CloudAdd", "CloudCancel",
 }
