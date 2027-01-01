@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button'
 import { useClusterGuards } from '@/features/actions/useClusterGuards'
 import { WorkloadActionHost } from '@/features/actions/WorkloadActionHost'
 import { ClusterTree } from '@/features/catalog/ClusterTree'
+import { AskPane } from '@/features/ai/AskPane'
+import { useAskDialog } from '@/features/ai/askStore'
 import { CloudDialog } from '@/features/cloud/CloudDialog'
 import { useCloudDialog } from '@/features/cloud/cloudStore'
 import type { ClusterStore } from '@/features/clusters/clusterStore'
@@ -104,6 +106,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
   const refreshNav = useRefreshNav()
   const helmDialog = useHelm((s) => !!s.request)
   const cloudOpen = useCloudDialog((s) => s.open)
+  const askOpen = useAskDialog((s) => s.open)
 
   return (
     <div
@@ -217,6 +220,7 @@ export function AppShell({ clusters, desktop }: AppShellProps) {
         />
       )}
       <WorkloadActionHost />
+      {askOpen && <AskPane onClose={() => useAskDialog.getState().setOpen(false)} />}
       {cloudOpen && <CloudDialog onClose={() => useCloudDialog.getState().setOpen(false)} />}
       {helmDialog && (
         <Suspense fallback={null}>

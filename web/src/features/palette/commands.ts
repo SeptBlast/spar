@@ -56,6 +56,8 @@ export interface CommandContext {
     showForwards?(): void
     toggleDebug(): void
     openSettings?(): void
+    /** The Ask dialog; opening it sends nothing. */
+    ask?(): void
     zoom?(dir: 1 | -1 | 0): void
     /** Panes (Task 26). */
     split?(dir: 'h' | 'v'): void
@@ -278,6 +280,9 @@ export function buildCommands(ctx: CommandContext): Command[] {
       run: run.toggleDebug,
     },
   )
+  if (run.ask) {
+    out.push({ id: 'view:ask', title: 'Ask…', group: 'View', keywords: ['ai', 'question', 'clusters'], run: run.ask })
+  }
   if (run.cloudAccounts) {
     out.push({
       id: 'view:cloud-accounts',

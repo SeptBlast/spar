@@ -453,7 +453,7 @@ A detected source is kept until you reconnect, or change the source or its secre
 
 ### AI providers
 
-AI is off until you add a provider in **Settings > AI**. Spar sends nothing to a provider until you ask it to: **Diagnose** or **Test**. Explain and Ask are not available yet.
+AI is off until you add a provider in **Settings > AI**. Spar sends nothing to a provider until you ask it to: **Diagnose**, **Ask** or **Test**. Explain is not available yet.
 
 | Preset | What it fills in |
 |---|---|
@@ -478,6 +478,14 @@ Press **Diagnose** in an object's detail panel, or choose **Diagnose <name>** in
 With the preview setting **first** (the default) or **always**, a window shows the exact request and the provider; **Send** sends exactly that, and **Cancel** sends nothing. With **first**, previews stop once the provider has replied to a previewed request. A preview expires after 10 minutes, or when the provider or redaction patterns change. The reply streams into the **AI** tab and ends with the likely cause, the evidence (names link to the objects) and next steps, with the tokens used and, if the provider has prices, the cost. A suggested patch is shown as text; Spar applies nothing. **Stop**, closing the detail panel, selecting another object or focusing another pane ends a running request; stopped while the evidence is still being read, nothing is sent. A log that cannot be read is sent as `[logs unavailable: …]`.
 
 The cluster's AI policy is checked for every request. Diagnose works on read-only clusters. Each request is written to the [audit log](#audit-log) with the provider, model, object and token counts, never the content; with content logging on, the redacted request and the reply also go to `~/.spar/ai-content.log` (`0600`, rotated like the audit log). Providers report token usage at the end of a reply, so a stopped (`result: cancelled`) or failed (`result: error`) request may be recorded with no token counts and the detail `token usage unknown`: the usage is unknown, not zero.
+
+### Ask
+
+Choose **Ask…** in ⌘K and type a question. The checkboxes set its scope, by default the clusters shown in your panes; only connected clusters are listed and Ask never connects one. The provider must accept tools (**Test** in Settings checks this).
+
+The model can only read: list objects (without spec and annotations), get one object, read events, read up to 500 lines of a pod's log, and run PromQL on the cluster's metrics source (now, or over 1h, 6h, 24h or 7d; at most 50 series). A Secret shows only its type and key names, whatever you may reveal yourself. Results are redacted like Diagnose's and cut at 32 KiB with `[truncated]`. Each call is listed with its result, collapsed. A question gets at most 12 tool calls in 6 model turns, then one last request for the answer. Listing and getting use Spar's cache of a table you have open, else a live read; your RBAC applies, and a refused read is told to the model. Only resource types the cluster's discovery lists can be read. A live list is read 100 objects at a time, at most 1,000; events at most 2,500, shown newest first among those read, and marked `[truncated]` when there are more.
+
+The preview settings apply to the first request of a question: it shows your question and the tool definitions. **Later requests of the same question send tool results without another preview**; the list of calls shows what they were. The AI policy is checked at every tool call and model request, so a cluster turned *off* (or *local only* for a provider not marked Local) is not read, and a conversation that already holds its data is not sent again. Each model request is audited with the clusters read so far (before any read, the first in scope). **Stop** or closing the dialog cancels the request and any running read; closing also ends the conversation.
 
 ### Cluster tags
 

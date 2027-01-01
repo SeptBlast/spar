@@ -107,9 +107,19 @@ export interface AIAnswer {
   patch?: string
 }
 
+/** core.AITool: a tool call of Ask, and on tool-result what came back. */
+export interface AITool {
+  id: string
+  name: string
+  args?: string
+  result?: string
+  isError?: boolean
+}
+
 /** core.AIEvent, the `ai` field of an AI session's data. */
 export interface AIEvent {
-  kind: 'text' | 'usage' | 'answer' | 'error'
+  kind: 'text' | 'tool-call' | 'tool-result' | 'usage' | 'answer' | 'error'
+  tool?: AITool
   threadId?: string
   /** Of an answer: the reply without its JSON block. */
   text?: string

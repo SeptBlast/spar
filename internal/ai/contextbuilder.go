@@ -289,6 +289,34 @@ func readTail(ctx context.Context, r io.Reader, keep int) (tail []byte, dropped,
 	return tail, dropped, short
 }
 
+// redactTail reads the last keep bytes of a log and redacts them. dropped and
+// short are readTail's.
+func redactTail(ctx context.Context, r io.Reader, keep int, extra []*regexp.Regexp) (text string, dropped, short bool) {
+	data, dropped, short := readTail(ctx, r, keep)
+	if short {
+		// The read may stop inside a credential, which no pattern would then
+		// recognise: drop the partial last line.
+		data = data[:bytes.LastIndexByte(data, '\n')+1]
+	}
+	text = Redact(string(data), extra)
+	if dropped {
+		// The tail may start inside a credential: drop the margin with it.
+		text = text[min(redactMargin, len(text)):]
+	}
+	return text, dropped, short
+}
+
+// RedactTail is the redacted end of a log, at most n bytes of it, marked
+// [truncated] where some is left out. It reads no more than a context does.
+func RedactTail(ctx context.Context, r io.Reader, n int, extra []*regexp.Regexp) string {
+	text, dropped, short := redactTail(ctx, r, n+redactMargin, extra)
+	text = strings.ToValidUTF8(tagStart.Replace(strings.TrimRight(text, "\n")), "\uFFFD")
+	if (dropped || short) && len(text) <= n {
+		text = truncatedMark + "\n" + text
+	}
+	return capText(text, n, true)
+}
+
 func (b *builder) logs(l ContainerLogs, shares int) {
 	source := "logs " + l.Container
 	if l.Previous {
@@ -301,17 +329,7 @@ func (b *builder) logs(l ContainerLogs, shares int) {
 	}
 	// Only what the block can hold is redacted, and the margin before it.
 	keep := min(room+redactMargin, maxLogRead)
-	data, dropped, short := readTail(b.ctx, l.Log, keep)
-	if short {
-		// The read may stop inside a credential, which no pattern would then
-		// recognise: drop the partial last line.
-		data = data[:bytes.LastIndexByte(data, '\n')+1]
-	}
-	text := Redact(string(data), b.extra)
-	if dropped {
-		// The tail may start inside a credential: drop the margin with it.
-		text = text[min(redactMargin, len(text)):]
-	}
+	text, dropped, short := redactTail(b.ctx, l.Log, keep, b.extra)
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	cut := dropped || short
 	if len(lines) > maxLogLines {

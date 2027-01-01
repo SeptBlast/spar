@@ -84,12 +84,13 @@ type AIPreview struct {
 // AIEvent is the ai field of a session-data event of an AI session. The first
 // one is an empty text with the ThreadID.
 type AIEvent struct {
-	Kind         string        `json:"kind"` // text | usage | answer | error
+	Kind         string        `json:"kind"` // text | tool-call | tool-result | usage | answer | error
 	ThreadID     string        `json:"threadId,omitempty"`
 	Text         string        `json:"text,omitempty"` // of an answer: the reply without its JSON block
 	InputTokens  int           `json:"inputTokens,omitempty"`
 	OutputTokens int           `json:"outputTokens,omitempty"`
 	Answer       *AIAnswer     `json:"answer,omitempty"`
+	Tool         *AITool       `json:"tool,omitempty"`
 	Error        *apierr.Error `json:"error,omitempty"`
 }
 
@@ -110,15 +111,23 @@ type AIEvidence struct {
 }
 
 type aiThread struct {
-	object   stream.ObjectRef
-	provider string
-	system   string
-	messages []ai.Message
+	feature string
+	// scope and used are the clusters of an Ask thread: those it may read and
+	// those it holds data of.
+	scope, used []string
+	object      stream.ObjectRef
+	provider    string
+	system      string
+	messages    []ai.Message
 }
 
 // aiPrepared is a checked request and what it was made for.
 type aiPrepared struct {
 	// req is empty until built: gathering the evidence of an object is slow.
+	feature     string
+	scope, used []string // of ask
+	// listed are the clusters of an ask that its system prompt names.
+	listed   []string
 	req      ai.ChatRequest
 	built    bool
 	ref      stream.ObjectRef
@@ -137,7 +146,8 @@ type aiPrepared struct {
 // endpoint, model and redaction.
 func (p *aiPrepared) same(q *aiPrepared) bool {
 	return p.ref == q.ref && p.conn == q.conn && p.provider == q.provider && p.threadID == q.threadID &&
-		p.text == q.text && slices.Equal(p.patterns, q.patterns)
+		p.text == q.text && slices.Equal(p.patterns, q.patterns) &&
+		p.feature == q.feature && slices.Equal(p.scope, q.scope)
 }
 
 var errPreviewExpired = apierr.New(apierr.Conflict, "The preview expired: review it again")
@@ -159,6 +169,9 @@ func (c *Core) aiAllowed(clusterID string, p config.AIProvider) error {
 // planAI checks req and the AI policy against the provider it names. It
 // reads no evidence and contacts nothing.
 func (c *Core) planAI(ctx context.Context, req AIRequest) (*aiPrepared, error) {
+	if req.Feature == featureAsk {
+		return c.planAsk(req)
+	}
 	if req.Feature != featureDiagnose {
 		return nil, apierr.New(apierr.Invalid, "the AI feature %q is not supported", req.Feature)
 	}
@@ -167,7 +180,7 @@ func (c *Core) planAI(ctx context.Context, req AIRequest) (*aiPrepared, error) {
 		c.aiMu.Lock()
 		thread = c.aiThreads[req.ThreadID]
 		c.aiMu.Unlock()
-		if thread == nil {
+		if thread == nil || thread.feature != featureDiagnose {
 			return nil, apierr.New(apierr.NotFound, "this AI thread is gone; start again")
 		}
 		if req.Object != nil && *req.Object != thread.object {
@@ -196,7 +209,7 @@ func (c *Core) planAI(ctx context.Context, req AIRequest) (*aiPrepared, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &aiPrepared{ref: ref, conn: conn, provider: p, patterns: c.clusters.Config().AI.Redact, threadID: req.ThreadID, text: req.Text}
+	out := &aiPrepared{feature: featureDiagnose, ref: ref, conn: conn, provider: p, patterns: c.clusters.Config().AI.Redact, threadID: req.ThreadID, text: req.Text}
 	if out.redact, err = compileRedaction(out.patterns); err != nil {
 		return nil, err
 	}
@@ -472,6 +485,9 @@ func (c *Core) StartAI(ctx context.Context, req AIRequest) (string, error) {
 	if err != nil {
 		return "", wrap(err)
 	}
+	if p.conn == nil {
+		return id, nil // a question is not one cluster's: its tools check theirs
+	}
 	return c.keepSession(id, p.ref.Cluster, p.conn)
 }
 
@@ -505,6 +521,17 @@ func (c *Core) runAI(ctx context.Context, sessionID string, p *aiPrepared) error
 	provider, err := c.newAI(p.provider, key)
 	if err != nil {
 		return fail(err)
+	}
+	if p.feature == featureAsk {
+		// The loop checks the policy and audits before and after each request.
+		err := c.runAsk(ctx, threadID, p, provider, emit)
+		switch {
+		case ctx.Err() != nil:
+			return stopped()
+		case err != nil:
+			return fail(err)
+		}
+		return nil
 	}
 	// Last, after the Keychain, which can wait for the user: the settings or
 	// the policy may have changed, or the session been stopped.
@@ -579,6 +606,7 @@ func (c *Core) keepThread(id string, p *aiPrepared, reply string) {
 		}
 	}
 	c.aiThreads[id] = &aiThread{
+		feature: p.feature, scope: p.scope, used: p.used,
 		object: p.ref, provider: p.provider.Name, system: p.req.System,
 		messages: append(slices.Clip(p.req.Messages), ai.Message{Role: ai.RoleAssistant, Text: reply}),
 	}
@@ -614,7 +642,7 @@ func (c *Core) aiAnswerOf(ctx context.Context, ref stream.ObjectRef, a ai.Answer
 // recorded as zero and said so.
 func (c *Core) auditAI(p *aiPrepared, usage ai.Usage, reply string, err error) {
 	e := auditEntry("ai", p.ref)
-	e.Provider, e.Model, e.Feature = p.provider.Name, p.provider.Model, featureDiagnose
+	e.Provider, e.Model, e.Feature = p.provider.Name, p.provider.Model, p.feature
 	e.InputTokens, e.OutputTokens = usage.InputTokens, usage.OutputTokens
 	if errors.Is(err, context.Canceled) {
 		e.Result = "cancelled"

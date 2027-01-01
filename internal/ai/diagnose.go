@@ -37,6 +37,12 @@ func RequestBody(req ChatRequest) string {
 	s.WriteString("[system]\n" + req.System)
 	for _, m := range req.Messages {
 		fmt.Fprintf(&s, "\n\n[%s]\n%s", m.Role, m.Text)
+		for _, c := range m.ToolCalls {
+			fmt.Fprintf(&s, "\n[call %s] %s", c.Name, c.Args)
+		}
+		if m.ToolResult != nil {
+			s.WriteString(m.ToolResult.Content)
+		}
 	}
 	for _, t := range req.Tools {
 		fmt.Fprintf(&s, "\n\n[tool %s]\n%s\n%s", t.Name, t.Description, t.Schema)

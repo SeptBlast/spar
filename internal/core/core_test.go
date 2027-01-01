@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -129,6 +130,8 @@ type stubDiscovery struct {
 	*fakedisc.FakeDiscovery
 	mu    sync.Mutex
 	lists []*metav1.APIResourceList
+	// older are served, but are not the preferred version of their group.
+	older []*metav1.APIResourceList
 	calls atomic.Int64
 	// gvCalls counts ServerResourcesForGroupVersion; gvErr, when set, is
 	// returned by it.
@@ -152,7 +155,7 @@ func (s *stubDiscovery) ServerResourcesForGroupVersion(gv string) (*metav1.APIRe
 	if s.gvErr != nil {
 		return nil, s.gvErr
 	}
-	for _, l := range s.lists {
+	for _, l := range slices.Concat(s.lists, s.older) {
 		if l.GroupVersion == gv {
 			return l, nil
 		}

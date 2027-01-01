@@ -39,6 +39,8 @@ const (
 	EventUsage    = "usage"
 	EventDone     = "done"
 	EventError    = "error"
+	// EventToolResult is emitted by RunLoop, never by a provider.
+	EventToolResult = "tool-result"
 )
 
 // Message is one turn of a conversation.
@@ -78,11 +80,12 @@ type ChatRequest struct {
 
 // Event is one piece of a streamed reply. Err is an *apierr.Error.
 type Event struct {
-	Kind  string // text | tool-call | usage | done | error
-	Text  string
-	Call  *ToolCall
-	Usage *Usage
-	Err   error
+	Kind   string // text | tool-call | tool-result | usage | done | error
+	Text   string
+	Call   *ToolCall
+	Result *ToolResult
+	Usage  *Usage
+	Err    error
 }
 
 // Usage is what the provider says a request cost.

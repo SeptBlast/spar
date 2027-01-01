@@ -84,6 +84,12 @@ type env struct {
 // connects it, and creates a fresh namespace.
 func setup(t *testing.T, tags ...config.ClusterTags) *env {
 	t.Helper()
+	return setupAI(t, config.AI{}, tags...)
+}
+
+// setupAI is setup with AI settings.
+func setupAI(t *testing.T, ai config.AI, tags ...config.ClusterTags) *env {
+	t.Helper()
 	ctxName := os.Getenv("SPAR_E2E_CONTEXT")
 	if ctxName == "" {
 		ctxName = "kind-spar-e2e"
@@ -109,7 +115,7 @@ func setup(t *testing.T, tags ...config.ClusterTags) *env {
 	require.NoError(t, err)
 
 	ev := &collector{}
-	cfg := &config.Config{Clusters: map[string]config.ClusterTags{}}
+	cfg := &config.Config{Clusters: map[string]config.ClusterTags{}, AI: ai}
 	for _, tag := range tags {
 		cfg.Clusters[ctxName] = tag
 	}

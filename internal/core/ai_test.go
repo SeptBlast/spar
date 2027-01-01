@@ -196,7 +196,7 @@ func TestStartAI_Invalid(t *testing.T) {
 	other.Name = "other"
 	thread := runAIToEnd(t, f, diagnose(aiRef))[0].ThreadID
 	for name, req := range map[string]AIRequest{
-		"feature":        {Feature: "ask", Object: &aiRef},
+		"feature":        {Feature: "nope", Object: &aiRef},
 		"no object":      {Feature: "diagnose"},
 		"unknown thread": {Feature: "diagnose", ThreadID: "gone"},
 		"other object":   {Feature: "diagnose", ThreadID: thread, Object: &other},
