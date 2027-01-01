@@ -64,6 +64,10 @@ type API interface {
 	MetricsSource(ctx context.Context, clusterID string) (MetricsSourceStatus, error)
 	TestMetricsSource(ctx context.Context, clusterID string, src config.MetricsSource, secret string) (MetricsSourceStatus, error)
 	SetMetricsSecret(ctx context.Context, clusterID, secret string, expect MetricsSecretTarget) error
+	// SetAIKey saves or, with "", deletes a provider's API key; local state.
+	// TestAIProvider sends one tiny request to it.
+	SetAIKey(ctx context.Context, provider, key, origin string) error
+	TestAIProvider(ctx context.Context, provider string) (AIProviderStatus, error)
 	// QueryMetrics reads one chart; a read, allowed on read-only clusters.
 	QueryMetrics(ctx context.Context, q MetricsQuery) (MetricsSeries, error)
 

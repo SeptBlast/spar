@@ -153,12 +153,16 @@ func (c *Core) bindGuards(path string, carry map[string]config.ClusterTags) erro
 	return nil
 }
 
-func guarded(t config.ClusterTags) bool { return t.ReadOnly || t.Production }
+// An AI policy set to less than any guards what leaves the cluster.
+func guarded(t config.ClusterTags) bool {
+	return t.ReadOnly || t.Production || t.AIPolicy != "" && t.AIPolicy != config.AIPolicyAny
+}
 
 // addGuards is t with the guards of add; the colour stays t's.
 func addGuards(t, add config.ClusterTags) config.ClusterTags {
 	t.ReadOnly = t.ReadOnly || add.ReadOnly
 	t.Production = t.Production || add.Production
+	t.RestrictAI(add)
 	return t
 }
 
@@ -169,6 +173,9 @@ func guardNames(t config.ClusterTags) string {
 	}
 	if t.Production {
 		out = append(out, "production")
+	}
+	if t.AIPolicy != "" && t.AIPolicy != config.AIPolicyAny {
+		out = append(out, "AI "+t.AIPolicy)
 	}
 	return strings.Join(out, ", ")
 }

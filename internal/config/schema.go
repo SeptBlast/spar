@@ -58,6 +58,7 @@ func (c *Config) decode(b []byte) error {
 	c.Version = Version
 	c.checkKeys(raw)
 	c.CheckPrices()
+	c.checkAIPolicies()
 	return nil
 }
 
@@ -147,6 +148,10 @@ func (c *Config) checkKeys(raw rawMap) {
 		if known == "costs" {
 			block, _ := raw[k].(map[string]any)
 			c.checkNestedKeys(k, block, price)
+		}
+		if known == "ai" {
+			block, _ := raw[k].(map[string]any)
+			c.checkAIKeys(k, block)
 		}
 		if known != "clusters" {
 			continue

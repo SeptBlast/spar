@@ -1,0 +1,8 @@
+HTTP/1.1 200 OK
+Content-Type: text/event-stream
+Connection: close
+
+data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"The "},"finish_reason":null}]}
+
+data: {"error":{"message":"nope","type":"invalid_request_error","code":"context_length_exceeded"}}
+
