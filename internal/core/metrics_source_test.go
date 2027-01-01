@@ -686,3 +686,14 @@ func TestSetMetricsSecret_RefusesAChangedCluster(t *testing.T) {
 	other.Context = "prod"
 	assert.Equal(t, apierr.Conflict, codeOf(t, f.core.SetMetricsSecret(ctx, "dev", "new", other)))
 }
+
+// The UI sends the URL as typed as the origin: a browser would rewrite these
+// hosts and ports, and metrics.Origin does not.
+func TestSetMetricsSecret_URLAsOrigin(t *testing.T) {
+	f, secrets := metricsFixture(t, newProm(t))
+	for _, url := range []string{"https://[2001:0db8:0:0:0:0:0:1]", "https://10.1", "https://h:", "https://h:0443", "https://Prom.example:443/a"} {
+		setSource(t, f, "dev", config.MetricsSource{Mode: "url", URL: url, Auth: "bearer"})
+		require.NoError(t, f.core.SetMetricsSecret(context.Background(), "dev", "s", target(f, "dev")), url)
+		assert.Equal(t, metrics.Origin(url)+"\ns", secrets.values["dev"])
+	}
+}

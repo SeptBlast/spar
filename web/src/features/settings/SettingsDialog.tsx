@@ -354,7 +354,7 @@ export function SettingsDialog({
           continue
         }
         if (!needsSecret(next.clusters[id]?.metrics)) continue
-        if (expected.origin !== originOf(next.clusters[id]?.metrics?.url)) {
+        if (originOf(expected.origin) !== originOf(next.clusters[id]?.metrics?.url)) {
           lost.push({ file, context, reason: 'url' })
           continue
         }
@@ -362,7 +362,9 @@ export function SettingsDialog({
           await t.call('SetMetricsSecret', id, value, expected)
         } catch (e) {
           if (toSparError(e).code !== 'conflict') throw e
-          lost.push({ file, context, reason: 'contexts' })
+          // Go tells apart some spellings a browser does not (:0443).
+          const reason = expected.origin === next.clusters[id]?.metrics?.url ? 'contexts' : 'url'
+          lost.push({ file, context, reason })
         }
       }
     } catch (e) {
@@ -662,6 +664,7 @@ export function SettingsDialog({
                 <MetricsSettings
                   saved={keyByContext(stored?.clusters ?? {}, infos)}
                   edited={edited}
+                  saving={saving}
                   secrets={Object.fromEntries(Object.entries(secrets.values).map(([id, s]) => [id, s.value]))}
                   onChange={(id, metrics) => setTags(id, { metrics })}
                   onSecret={(id, v) => {

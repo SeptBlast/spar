@@ -59,7 +59,8 @@ export const originOf = (url: string | undefined) => {
 
 /**
  * A typed password or token, with what it was typed for: the context (file and
- * name) that held the cluster ID then, and the URL's origin.
+ * name) that held the cluster ID then, and the URL, sent as origin: the backend
+ * takes the origin, as it does of the saved URL.
  */
 export interface TypedSecret extends MetricsSecretTarget {
   value: string
@@ -78,7 +79,9 @@ export const typedSecret = (
   value,
   file: prev?.value ? prev.file : cluster.file,
   context: prev?.value ? prev.context : cluster.name,
-  origin: (prev?.value && prev.origin) || originOf(src?.url),
+  // Until the typed URL has an origin, later keystrokes bind to the newer one.
+  // A URL only Go accepts (https://host.1) has none here: the backend still checks it.
+  origin: (prev?.value && originOf(prev.origin) && prev.origin) || (src?.url ?? ''),
 })
 
 /** Why a typed secret was not stored. */

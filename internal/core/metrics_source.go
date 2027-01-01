@@ -362,8 +362,9 @@ func (c *Core) TestMetricsSource(ctx context.Context, clusterID string, src conf
 }
 
 // MetricsSecretTarget is the cluster a secret was typed for, as the user saw
-// it: the kubeconfig file, the context name in it and the origin of its direct
-// URL. A cluster ID alone may name another context by the time it arrives.
+// it: the kubeconfig file, the context name in it and its direct URL, of which
+// only the origin is compared. A cluster ID alone may name another context by
+// the time it arrives.
 type MetricsSecretTarget struct {
 	File    string `json:"file"`
 	Context string `json:"context"`
