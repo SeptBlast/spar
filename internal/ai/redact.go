@@ -83,7 +83,7 @@ var (
 	// namedValue and valueNamed are {name: DB_PASSWORD, value: …} in either
 	// order, and XML's key="DbPassword" value="…".
 	namedValue = regexp.MustCompile(`(?i)\b(?:name|key)(?:\\*["'])?[ \t]*[:=][ \t]*(?:\\*["'])?([\w.-]+)(?:\\*["'])?` +
-		`(?:[ \t]*,[ \t]*|[ \t]*\n[ \t]*|[ \t]+)(?:\\*["'])?value(?:\\*["'])?[ \t]*[:=][ \t]*`)
+		`(?:[ \t]*,[ \t]*|[ \t]*\n[ \t]*|[ \t]+)(?:\\*["'])?value(?:\\*["'])?[ \t]*([:=])[ \t]*`)
 	valueNamed = regexp.MustCompile(`(?i)\bvalue(?:\\*["'])?[ \t]*[:=][ \t]*((?:\\*")(?:\\.|[^"\\\n])*?(?:\\*")|'[^'\n]*'|[^\s,"'{}\[\]]+)` +
 		`(?:[ \t]*,[ \t]*|[ \t]*\n[ \t]*|[ \t]+)(?:\\*["'])?(?:name|key)(?:\\*["'])?[ \t]*[:=][ \t]*(?:\\*["'])?([\w.-]+)`)
 
@@ -230,11 +230,12 @@ func redactNamed(text string) string {
 		}
 		return maskRejected(t, m[1])
 	})
+	unclosedCDATA := false
 	text = rewrite(xmlElement, text, func(t string, m []int) (int, int, string, bool) {
 		if !secretName(t[m[2]:m[3]]) {
 			return 0, 0, "", false
 		}
-		return maskElement(t, m[1], m[4] >= 0)
+		return maskElement(t, m[1], m[4] >= 0, &unclosedCDATA)
 	})
 	text = sqlPassword.ReplaceAllString(text, "${1}"+redacted)
 	text = passwordArg.ReplaceAllString(text, "${1}"+redacted)
@@ -247,7 +248,9 @@ func redactNamed(text string) string {
 		if !secretName(t[m[2]:m[3]]) {
 			return 0, 0, "", false
 		}
-		return values(value{text: t, name: m[0], from: m[1], closed: true, nameLine: &nameLine, valueLine: &valueLine})
+		// After "value:" YAML may continue on the lines below.
+		colon := t[m[4]] == ':'
+		return values(value{text: t, name: m[0], from: m[1], colon: colon, closed: true, nameLine: &nameLine, valueLine: &valueLine})
 	})
 	text = replaceGroups(valueNamed, text, func(g []string) string {
 		body := strings.Trim(g[1], `\"'`)
@@ -329,20 +332,28 @@ func maskRejected(text string, from int) (start, end int, repl string, ok bool) 
 	return from, from + len(rest), redacted, rest != "" && rest != redacted
 }
 
-// maskElement masks the text of an XML element, which starts at from.
-func maskElement(text string, from int, cdata bool) (start, end int, repl string, ok bool) {
-	// limit bounds the look for the end of the element.
-	const limit = 4 << 10
-	window := text[from:min(from+limit, len(text))]
-	closer := "<"
-	if cdata {
-		closer = "]]>"
+// maskElement masks the text of an XML element, which starts at from: up to
+// its delimiter, however far, or to the end of the line when there is none. A
+// tag on a later line that closes nothing, as in "<nil>", is no delimiter.
+// rewrite skips what was masked. unclosedCDATA is set once no "]]>" is left, so
+// that it is not looked for again.
+func maskElement(text string, from int, cdata bool, unclosedCDATA *bool) (start, end int, repl string, ok bool) {
+	rest := text[from:]
+	eol := indexOrEnd(rest, "\n")
+	n := -1
+	switch {
+	case !cdata:
+		if n = strings.IndexByte(rest, '<'); n > eol && !strings.HasPrefix(rest[n:], "</") {
+			n = -1
+		}
+	case !*unclosedCDATA:
+		n = strings.Index(rest, "]]>")
+		*unclosedCDATA = n < 0
 	}
-	n := strings.Index(window, closer)
 	if n < 0 {
-		n = indexOrEnd(window, "\n")
+		n = eol
 	}
-	val := strings.TrimRight(window[:n], " \t\n")
+	val := strings.TrimRight(rest[:n], " \t\n")
 	return from, from + len(val), redacted, val != "" && val != redacted
 }
 

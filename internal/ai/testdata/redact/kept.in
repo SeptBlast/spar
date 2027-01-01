@@ -33,3 +33,7 @@ num_tokens: 128 in request
 pass: 12 fail: 3
 spec.tokens: Required value
 data.password: Required value
+usage: login <password> [options]
+Error: connection refused to db:5432
+caused by: x509: certificate has expired
+last state: <nil>

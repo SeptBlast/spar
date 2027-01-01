@@ -198,9 +198,10 @@ func sanitizeMap(v map[string]any, depth int) {
 	// A container's command and args are one command line.
 	command, _ := v["command"].([]any)
 	args, _ := v["args"].([]any)
-	line := commandLine(command) + " " + commandLine(args)
-	maskArgs(command, line)
-	maskArgs(args, line)
+	argv := slices.Concat(command, args)
+	maskArgs(argv, commandLine(argv))
+	copy(command, argv)
+	copy(args, argv[len(command):])
 	for k, child := range v {
 		switch {
 		case k == "stringData":

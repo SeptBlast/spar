@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -296,6 +297,11 @@ func (b *builder) logs(l ContainerLogs, shares int) {
 	// Only what the block can hold is redacted, and the margin before it.
 	keep := min(room+redactMargin, maxLogRead)
 	data, dropped, short := readTail(b.ctx, l.Log, keep)
+	if short {
+		// The read may stop inside a credential, which no pattern would then
+		// recognise: drop the partial last line.
+		data = data[:bytes.LastIndexByte(data, '\n')+1]
+	}
 	text := Redact(string(data), b.extra)
 	if dropped {
 		// The tail may start inside a credential: drop the margin with it.
@@ -305,6 +311,7 @@ func (b *builder) logs(l ContainerLogs, shares int) {
 	cut := dropped || short
 	if len(lines) > maxLogLines {
 		lines = lines[len(lines)-maxLogLines:]
+		cut = true
 	} else if dropped && keep < maxLogRead {
 		b.full = true // the budget, not a limit, cut the log
 	}
