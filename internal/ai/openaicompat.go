@@ -146,9 +146,7 @@ func (o *openaiCompat) reply(e emitter, params openai.ChatCompletionNewParams) {
 			if d.ID != "" {
 				call.id = d.ID
 			}
-			if d.Function.Name != "" {
-				call.name = d.Function.Name
-			}
+			call.name += d.Function.Name
 			call.args.WriteString(d.Function.Arguments)
 		}
 	}

@@ -32,7 +32,7 @@ const WORK: AISettings = {
 async function open(ai: AISettings, handlers: MemoryHandlers = {}) {
   let stored: Settings = { ...SETTINGS, ai: structuredClone(ai) }
   const saved: Settings[] = []
-  const keys: [string, string][] = []
+  const keys: string[][] = []
   await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
     ListClusters: async () => [clusterInfo('c1', { name: 'dev' }), clusterInfo('c2', { name: 'prod' })],
     GetSettings: async () => structuredClone(stored),
@@ -40,8 +40,8 @@ async function open(ai: AISettings, handlers: MemoryHandlers = {}) {
       saved.push(s)
       stored = structuredClone(s)
     },
-    SetAIKey: async (name, key) => {
-      keys.push([name, key])
+    SetAIKey: async (name, key, origin) => {
+      keys.push([name, key, origin])
       stored.ai!.providers.find((p) => p.name === name)!.keySaved = key !== ''
     },
     ...handlers,
@@ -91,7 +91,7 @@ describe('Settings AI tab', () => {
     await userEvent.type(field('Redaction patterns'), 'corp-[[0-9]+{enter}{enter}x-1')
     await click('Log AI requests and replies', 'checkbox')
     await click('Save')
-    await waitFor(() => expect(keys).toEqual([['Mine', 'sk-typed']]))
+    await waitFor(() => expect(keys).toEqual([['Mine', 'sk-typed', 'https://proxy.test']]))
     expect(saved[0].ai).toEqual({
       providers: [
         {
@@ -118,7 +118,7 @@ describe('Settings AI tab', () => {
     expect(field('Work API key')).toHaveValue('')
     await click('Remove Work key')
     await waitFor(() => expect(ui.getByTestId('Work key status')).toHaveTextContent('Not set'))
-    expect(keys).toEqual([['Work', '']])
+    expect(keys).toEqual([['Work', '', 'https://llm.test']])
   })
 
   it('Test saves first and shows the status', async () => {
@@ -131,7 +131,7 @@ describe('Settings AI tab', () => {
     await click('Test Work')
     expect(await ui.findByRole('status')).toHaveTextContent('Connected; tool use works.')
     expect(saved[0].ai?.providers[0].model).toBe('m12')
-    expect(keys).toEqual([['Work', 'sk-new']])
+    expect(keys).toEqual([['Work', 'sk-new', 'https://llm.test']])
     expect(field('Work API key')).toHaveValue('')
     tool = false
     await click('Test Work')
@@ -200,7 +200,7 @@ describe('Settings AI tab', () => {
     expect(field('OpenAI-proxy base URL')).toHaveValue('https://proxy.test/v1')
     expect(ui.getByTestId('OpenAI-proxy key status')).toHaveTextContent('Not set')
     await click('Save')
-    await waitFor(() => expect(keys).toEqual([['OpenAI', 'sk-openai']]))
+    await waitFor(() => expect(keys).toEqual([['OpenAI', 'sk-openai', 'https://api.openai.com']]))
     expect(saved[0].ai?.default).toBe('OpenAI')
     expect(saved[0].ai?.providers.map((p) => p.name)).toEqual(['OpenAI', 'OpenAI-proxy'])
     expect(saved[0].ai?.providers[0]).not.toHaveProperty('row')
@@ -263,5 +263,38 @@ describe('Settings AI tab', () => {
     await click('Test Work')
     await waitFor(() => expect(ui.getByRole('button', { name: 'Test Work' })).toBeEnabled())
     expect(ui.queryByRole('status')).toBeNull()
+  })
+})
+
+describe('Settings AI save races', () => {
+  it('disables Save while Test runs, also after a tab switch', async () => {
+    const { ui, click } = await open(WORK, { TestAIProvider: () => new Promise(() => {}) })
+    await click('Test Work')
+    expect(ui.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await click('General', 'tab')
+    await click('AI', 'tab')
+    expect(ui.getByRole('button', { name: 'Test Work' })).toBeDisabled()
+  })
+
+  it('shows what the backend has when the key of a moved URL is not stored', async () => {
+    let stored: Settings = { ...SETTINGS, ai: structuredClone(WORK) }
+    const { ui, click, field } = await open(WORK, {
+      GetSettings: async () => structuredClone(stored),
+      SaveSettings: async (s) => {
+        stored = structuredClone(s)
+        // The backend drops the key of a moved origin.
+        stored.ai!.providers[0].keySaved = false
+      },
+      SetAIKey: async () => {
+        throw new SparError('internal', 'store the key: denied')
+      },
+    })
+    await userEvent.clear(field('Work base URL'))
+    await userEvent.type(field('Work base URL'), 'https://other.test/v1')
+    await userEvent.type(field('Work API key'), 'sk')
+    await click('Save')
+    await ui.findByRole('alert')
+    await userEvent.clear(field('Work API key'))
+    expect(ui.getByTestId('Work key status')).toHaveTextContent('Not set')
   })
 })

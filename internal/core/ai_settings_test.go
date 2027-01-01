@@ -85,21 +85,21 @@ func savedAI(t *testing.T, f *fixture) config.AI {
 func TestSetAIKey_Audited(t *testing.T) {
 	ctx := context.Background()
 	f, keys := aiFixture(t, "http://localhost:11434/v1")
-	require.NoError(t, f.core.SetAIKey(ctx, "local", aiKey+"\n"))
+	require.NoError(t, f.core.SetAIKey(ctx, "local", aiKey+"\n", aiOrigin(f)))
 	assert.Equal(t, "http://localhost:11434\n"+aiKey, keys.values["local"], "bound to the origin it was typed for")
 	assert.True(t, savedAI(t, f).Providers[0].KeySaved)
 	b, err := os.ReadFile(filepath.Join(f.dir, "config.yaml"))
 	require.NoError(t, err)
 	assert.NotContains(t, string(b), "SECRET")
 
-	require.NoError(t, f.core.SetAIKey(ctx, "local", ""))
+	require.NoError(t, f.core.SetAIKey(ctx, "local", "", aiOrigin(f)))
 	assert.Empty(t, keys.values)
 	assert.False(t, savedAI(t, f).Providers[0].KeySaved)
 
 	// A key passed as the provider name must not reach the log either.
-	err = f.core.SetAIKey(ctx, aiKey, "x")
+	err = f.core.SetAIKey(ctx, aiKey, "x", aiOrigin(f))
 	assert.Equal(t, apierr.NotFound, codeOf(t, err))
-	assert.Equal(t, apierr.Invalid, codeOf(t, f.core.SetAIKey(ctx, "local", "a\x00b")))
+	assert.Equal(t, apierr.Invalid, codeOf(t, f.core.SetAIKey(ctx, "local", "a\x00b", aiOrigin(f))))
 
 	entries := f.audit.all()
 	require.Len(t, entries, 4)
@@ -115,7 +115,7 @@ func TestSetAIKey_Audited(t *testing.T) {
 func TestSetAIKey_KeychainFails(t *testing.T) {
 	f, _ := aiFixture(t, "http://localhost:1")
 	f.core.aiKeys = failingKeys{}
-	assert.Equal(t, apierr.Internal, codeOf(t, f.core.SetAIKey(context.Background(), "local", "k")))
+	assert.Equal(t, apierr.Internal, codeOf(t, f.core.SetAIKey(context.Background(), "local", "k", aiOrigin(f))))
 	assert.False(t, savedAI(t, f).Providers[0].KeySaved)
 
 	// Reading a saved key fails.
@@ -136,7 +136,7 @@ func TestTestAIProvider(t *testing.T) {
 	ctx := context.Background()
 	m := newAIModel(t)
 	f, _ := aiFixture(t, m.URL)
-	require.NoError(t, f.core.SetAIKey(ctx, "local", aiKey))
+	require.NoError(t, f.core.SetAIKey(ctx, "local", aiKey, aiOrigin(f)))
 
 	st, err := f.core.TestAIProvider(ctx, "local")
 	require.NoError(t, err)
@@ -194,7 +194,7 @@ func TestAIKeyStaysWithItsOrigin(t *testing.T) {
 	ctx := context.Background()
 	first, other := newAIModel(t), newAIModel(t)
 	f, keys := aiFixture(t, first.URL)
-	require.NoError(t, f.core.SetAIKey(ctx, "local", aiKey))
+	require.NoError(t, f.core.SetAIKey(ctx, "local", aiKey, aiOrigin(f)))
 
 	// Changed by hand in the file, past SaveSettings.
 	a := savedAI(t, f)
@@ -216,7 +216,7 @@ func TestAIKeyStaysWithItsOrigin(t *testing.T) {
 func TestSaveSettings_AI(t *testing.T) {
 	ctx := context.Background()
 	f, keys := aiFixture(t, "http://localhost:11434/v1")
-	require.NoError(t, f.core.SetAIKey(ctx, "local", aiKey))
+	require.NoError(t, f.core.SetAIKey(ctx, "local", aiKey, aiOrigin(f)))
 	s, err := f.core.GetSettings(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "first", s.AI.Preview)
@@ -488,4 +488,18 @@ func TestUntagProductionShowsTheAIPolicy(t *testing.T) {
 	asked := f.confirms.messages()
 	require.Len(t, asked, 1)
 	assert.Contains(t, asked[0], `aiPolicy "off"->"any"`)
+}
+
+// aiOrigin is the origin of the saved provider's URL, as a caller sees it.
+func aiOrigin(f *fixture) string { return f.core.clusters.Config().AI.Providers[0].BaseURL }
+
+// A Save can move a provider between a caller's SaveSettings and SetAIKey.
+func TestSetAIKey_RefusesAMovedProvider(t *testing.T) {
+	ctx := context.Background()
+	f, keys := aiFixture(t, "http://localhost:11434/v1")
+	saveAI(t, f, config.AI{Providers: []config.AIProvider{{Name: "local", Kind: "openaicompat", BaseURL: "http://localhost:9999/v1", Model: "m", Local: true}}})
+	err := f.core.SetAIKey(ctx, "local", aiKey, "http://localhost:11434")
+	require.Error(t, err)
+	assert.Equal(t, apierr.Conflict, codeOf(t, err))
+	assert.Empty(t, keys.values)
 }

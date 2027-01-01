@@ -224,7 +224,8 @@ describe('Settings → Metrics when cluster IDs move', () => {
     const clusters = (): Settings['clusters'] => {
       const c: Settings['clusters'] = world.moved
         ? { staging: tags('a'), ...(both && { dev: tags('b') }) }
-        : (saved ?? { dev: tags('a'), ...(both && { 'dev@b': tags('b') }) })
+        : // A copy: like the real transport, never the object SaveSettings was given.
+        { ...(saved ?? { dev: tags('a'), ...(both && { 'dev@b': tags('b') }) }) }
       if (world.savedURL) c.dev = { ...c.dev, metrics: { ...source('a'), url: world.savedURL } }
       return Object.fromEntries(
         Object.entries(c).map(([id, t]) => {

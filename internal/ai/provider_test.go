@@ -259,6 +259,7 @@ func TestStream_RejectsBadInput(t *testing.T) {
 			{Messages: []Message{{Role: "system", Text: "x"}}},
 			{Messages: []Message{{Role: RoleTool}}},
 			{Tools: []ToolDef{{Name: "x", Schema: json.RawMessage(`[`)}}},
+			{Tools: []ToolDef{{Name: "x", Schema: json.RawMessage(`null`)}}},
 		} {
 			_, err := p.Stream(context.Background(), req)
 			assert.Equal(t, apierr.Invalid, apierr.As(err).Code, "%s %+v", kind, req)
@@ -356,6 +357,24 @@ func TestOpenAICompat_ParallelToolCalls(t *testing.T) {
 			assert.JSONEq(t, fmt.Sprintf(`{"n":%d}`, i+1), string(got[i].Call.Args), fixture)
 		}
 	}
+}
+
+func TestOpenAICompat_FragmentedToolName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"get_"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"logs","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`)
+	}))
+	t.Cleanup(srv.Close)
+	got := stream(t, KindOpenAICompat, srv.URL)
+	require.Len(t, got, 2, "%+v", got)
+	require.NotNil(t, got[0].Call)
+	assert.Equal(t, "get_logs", got[0].Call.Name)
 }
 
 // OpenAI's newer models refuse max_tokens; other servers know only it.

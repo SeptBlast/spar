@@ -19,7 +19,7 @@ import { UpdateSettings } from '@/features/updates/UpdateSettings'
 import { isCancelled, toSparError } from '@/transport/transport'
 import type { AIPolicy, ClusterTags, Settings } from '@/transport/types'
 import { AITab } from './AITab'
-import { fromForm, toForm, withoutKey, withStored, type AIKeys } from './aiSettings'
+import { fromForm, keyOrigin, toForm, withoutKey, withStored, type AIKeys } from './aiSettings'
 import { useAppSettings } from './appSettings'
 import { boundTo, keyByContext } from './clusterTags'
 import { ConfigErrorNotice } from './ConfigErrorNotice'
@@ -171,6 +171,9 @@ export function SettingsDialog({
   // Save or Test stores them.
   const [aiForm, setAIForm] = useState(toForm)
   const [aiKeys, setAIKeys] = useState<AIKeys>({})
+  // A Test or Remove key is running. Kept here: it outlives the AI tab, and
+  // Save must not overlap it.
+  const [aiBusy, setAIBusy] = useState(false)
   // The settings as loaded, for what the backend can already say about them.
   const [stored, setStored] = useState<Settings | null>(null)
 
@@ -351,16 +354,22 @@ export function SettingsDialog({
       setSaving(false)
       return
     }
-    setAIForm((f) => withStored(f, next.ai))
     // An AI key is bound to the saved provider, so it is stored after it.
+    let keyError: unknown
     try {
-      for (const { row, name } of aiForm.providers) {
-        if (!aiKeys[row]) continue
-        await t.call('SetAIKey', name, aiKeys[row])
-        setAIKeys((k) => withoutKey(k, row))
+      for (const p of aiForm.providers) {
+        if (!aiKeys[p.row]) continue
+        await t.call('SetAIKey', p.name, aiKeys[p.row], keyOrigin(p))
+        setAIKeys((k) => withoutKey(k, p.row))
       }
     } catch (e) {
-      setError(`Settings saved, but the API key was not: ${toSparError(e).message}`)
+      keyError = e
+    }
+    // What the backend holds now: it drops the key of a moved URL.
+    const held = await t.call('GetSettings').catch(() => undefined)
+    if (held) setAIForm((f) => withStored(f, held.ai))
+    if (keyError !== undefined) {
+      setError(`Settings saved, but the API key was not: ${toSparError(keyError).message}`)
       setSaving(false)
       return
     }
@@ -401,7 +410,6 @@ export function SettingsDialog({
     const fresh = await t.call('GetSettings').catch(() => undefined)
     const notices = { configError: fresh?.configError, configWarnings: fresh?.configWarnings }
     setSettings((s) => (s ? { ...s, ...notices } : s))
-    if (fresh) setAIForm((f) => withStored(f, fresh.ai))
     useAppSettings.getState().apply({ ...next, ...notices })
     clusters.setState({ hotbar: next.hotbar })
     await clusters.getState().refresh().catch(() => {})
@@ -782,7 +790,8 @@ export function SettingsDialog({
                 <AITab
                   value={aiForm}
                   keys={aiKeys}
-                  saving={saving}
+                  busy={saving || aiBusy}
+                  onBusy={setAIBusy}
                   onChange={(ai) => {
                     setAIForm(ai)
                     // Save sends the block only when there is one to edit.
@@ -885,7 +894,7 @@ export function SettingsDialog({
           <Button variant="outline" onClick={() => close(false)}>
             Cancel
           </Button>
-          <Button disabled={!settings || saving} onClick={() => void save()}>
+          <Button disabled={!settings || saving || aiBusy} onClick={() => void save()}>
             Save
           </Button>
         </DialogFooter>

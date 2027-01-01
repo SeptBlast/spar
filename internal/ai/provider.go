@@ -404,7 +404,8 @@ func schema(t ToolDef) (map[string]any, error) {
 		return map[string]any{"type": "object", "properties": map[string]any{}}, nil
 	}
 	var out map[string]any
-	if err := json.Unmarshal(t.Schema, &out); err != nil {
+	// null unmarshals without an error, and leaves out nil.
+	if err := json.Unmarshal(t.Schema, &out); err != nil || out == nil {
 		return nil, apierr.New(apierr.Invalid, "the schema of tool %q is not a JSON object", t.Name)
 	}
 	return out, nil

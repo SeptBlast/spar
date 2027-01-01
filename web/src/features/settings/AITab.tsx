@@ -3,7 +3,7 @@ import { useTransport } from '@/app/spar'
 import { Button } from '@/components/ui/button'
 import { isCancelled, toSparError } from '@/transport/transport'
 import type { AIProvider, AIProviderStatus, AISettings } from '@/transport/types'
-import { fromForm, newRow, urlMoved, withoutKey, type AIForm, type AIKeys, type AIRow } from './aiSettings'
+import { fromForm, keyOrigin, newRow, urlMoved, withoutKey, type AIForm, type AIKeys, type AIRow } from './aiSettings'
 
 const PRESETS: AIProvider[] = [
   // The anthropic-sdk-go's current Sonnet model constant.
@@ -31,7 +31,8 @@ const numberOf = (v: string) => (v === '' ? undefined : Number(v))
 export function AITab({
   value,
   keys,
-  saving,
+  busy,
+  onBusy,
   onChange,
   onKeys,
   onStored,
@@ -39,8 +40,10 @@ export function AITab({
   value: AIForm
   /** Keys typed and not stored yet. */
   keys: AIKeys
-  /** The dialog is saving. */
-  saving: boolean
+  /** The dialog is saving, or a Test or Remove key is running. */
+  busy: boolean
+  /** A Test or Remove key started or ended. */
+  onBusy(busy: boolean): void
   onChange(ai: AIForm): void
   onKeys: Dispatch<SetStateAction<AIKeys>>
   /** The backend stored these AI settings. */
@@ -48,8 +51,6 @@ export function AITab({
 }) {
   const t = useTransport()
   const [status, setStatus] = useState<{ row: number; text: string; ok: boolean } | null>(null)
-  const [testing, setTesting] = useState(false)
-  const busy = testing || saving
   const { providers } = value
 
   const patch = (row: number, p: Partial<AIProvider>) =>
@@ -67,7 +68,7 @@ export function AITab({
   }
 
   const run = async (row: number, action: () => Promise<void>) => {
-    setTesting(true)
+    onBusy(true)
     setStatus(null)
     try {
       await action()
@@ -75,17 +76,18 @@ export function AITab({
       // A declined confirmation says nothing.
       if (!isCancelled(e)) setStatus({ row, text: toSparError(e).message, ok: false })
     }
-    setTesting(false)
+    onBusy(false)
   }
 
   const stored = async () => onStored((await t.call('GetSettings')).ai)
 
-  const test = ({ row, name }: AIRow) =>
-    run(row, async () => {
+  const test = (p: AIRow) =>
+    run(p.row, async () => {
+      const { row, name } = p
       await t.call('SaveSettings', { ...(await t.call('GetSettings')), ai: fromForm(value) })
       await stored()
       if (keys[row]) {
-        await t.call('SetAIKey', name, keys[row])
+        await t.call('SetAIKey', name, keys[row], keyOrigin(p))
         dropKey(row)
       }
       const st: AIProviderStatus = await t.call('TestAIProvider', name)
@@ -98,9 +100,10 @@ export function AITab({
       })
     })
 
-  const removeKey = ({ row, name }: AIRow) =>
-    run(row, async () => {
-      await t.call('SetAIKey', name, '')
+  const removeKey = (p: AIRow) =>
+    run(p.row, async () => {
+      // The saved key's provider, whatever is typed in the URL field now.
+      await t.call('SetAIKey', p.name, '', p.storedURL ?? keyOrigin(p))
       await stored()
     })
 

@@ -25,7 +25,7 @@ let rows = 0
 export const newRow = (p: AIProvider): AIRow => ({ ...p, row: ++rows })
 
 /** The origin a provider's key is bound to. */
-const keyOrigin = (p: AIProvider) =>
+export const keyOrigin = (p: AIProvider) =>
   originOf(p.baseURL || (p.kind === 'anthropic' ? 'https://api.anthropic.com' : undefined))
 
 export const urlMoved = (p: AIRow) => p.storedURL !== undefined && p.storedURL !== keyOrigin(p)

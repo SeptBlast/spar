@@ -1126,8 +1126,8 @@ export interface ApiMethods {
   TestMetricsSource(clusterID: string, src: MetricsSource, secret: string): Promise<MetricsSourceStatus>
   /** Stores the direct URL's password or token in the Keychain; '' deletes it. conflict when the cluster is not as expected. */
   SetMetricsSecret(clusterID: string, secret: string, expect: MetricsSecretTarget): Promise<void>
-  /** Saves the provider's API key in the Keychain; '' deletes it. */
-  SetAIKey(provider: string, key: string): Promise<void>
+  /** Saves the provider's API key in the Keychain; '' deletes it. conflict when its URL has another origin. */
+  SetAIKey(provider: string, key: string, origin: string): Promise<void>
   /** Sends one small request to the saved provider. */
   TestAIProvider(provider: string): Promise<AIProviderStatus>
   /** One chart from the metrics source, up to now; not_found with the source's problem when there is none. */

@@ -32,8 +32,10 @@ type AIProviderStatus struct {
 var errNoAIProvider = apierr.New(apierr.NotFound, "no AI provider with that name; save the settings first")
 
 // SetAIKey saves a provider's API key in the Keychain, or deletes it when key
-// is empty. It changes only local state. The audit log never has the value.
-func (c *Core) SetAIKey(_ context.Context, provider, key string) (err error) {
+// is empty, if the provider's URL still has the origin the caller saw (else
+// Conflict). It changes only local state. The audit log never has the value.
+func (c *Core) SetAIKey(_ context.Context, provider, key, origin string) (err error) {
+	// saveMu: the URL the key is bound to must not change under it.
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
 	value, invalid := cleanSecret(key)
@@ -55,6 +57,9 @@ func (c *Core) SetAIKey(_ context.Context, provider, key string) (err error) {
 		return invalid
 	}
 	p := &settings.Providers[i]
+	if metrics.Origin(ai.BaseURL(*p)) != metrics.Origin(origin) {
+		return apierr.New(apierr.Conflict, "The provider changed: enter the API key again")
+	}
 	if err := c.clusters.Config().Writable(); err != nil {
 		return err
 	}
