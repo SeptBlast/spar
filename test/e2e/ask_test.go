@@ -117,14 +117,24 @@ func TestE2EAskTools(t *testing.T) {
 		{"get_logs", `{` + at + `,"name":"talker","tail":9999}`},
 		{"query_metrics", `{"cluster":"` + e.id + `","promql":"up"}`},
 	}
-	id, err := e.core.StartAI(ctx, core.AIRequest{Feature: "ask", Clusters: []string{e.id}, Text: "what is wrong?"})
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, _, closed := e.ev.session(id)
-		return closed != nil
-	}, time.Minute, 100*time.Millisecond)
+	// Prometheus answers before its first scrape; ask again until up has a series.
+	var got []string
+	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(5 * time.Second) {
+		model.mu.Lock()
+		model.bodies = nil
+		model.mu.Unlock()
+		id, err := e.core.StartAI(ctx, core.AIRequest{Feature: "ask", Clusters: []string{e.id}, Text: "what is wrong?"})
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			_, _, closed := e.ev.session(id)
+			return closed != nil
+		}, time.Minute, 100*time.Millisecond)
+		got = model.toolResults(t)
+		if len(got) == len(model.calls) && strings.Contains(got[4], "job=") || time.Now().After(deadline) {
+			break
+		}
+	}
 
-	got := model.toolResults(t)
 	require.Len(t, got, len(model.calls))
 	for i, want := range []string{"db-password", "[truncated]", "talker", "password=[REDACTED]", "job="} {
 		assert.Contains(t, got[i], want, model.calls[i][0])
