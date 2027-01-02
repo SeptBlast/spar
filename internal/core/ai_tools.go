@@ -662,15 +662,25 @@ func (r *aiReader) Logs(ctx context.Context, ref stream.ObjectRef, container str
 	if err != nil {
 		return nil, r.fail(err)
 	}
+	ctx, cancel := context.WithTimeout(ctx, r.c.aiLogTimeout)
+	defer cancel()
+	tooSlow := apierr.New(apierr.Unreachable, "reading the logs took too long; the node may be unreachable")
 	rc, err := ops.OpenLogReader(ctx, conn.Kube, ops.LogsRequest{
 		Namespace: ref.Namespace, Pod: ref.Name, Container: container, Previous: previous, TailLines: &tail,
 	})
 	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return nil, tooSlow
+		}
 		return nil, r.fail(r.c.apiError(ref.Cluster, conn, err))
 	}
 	defer func() { _ = rc.Close() }() // only read
 	// Room for the marker, so that the tail is not cut again.
-	return []byte(ai.RedactTail(ctx, rc, maxAskResult-64, r.redact)), nil
+	out := ai.RedactTail(ctx, rc, maxAskResult-64, r.redact)
+	if ctx.Err() == context.DeadlineExceeded {
+		return nil, tooSlow
+	}
+	return []byte(out), nil
 }
 
 // QueryMetrics implements ai.Reader, within the limits of metrics.Client.

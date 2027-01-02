@@ -34,9 +34,11 @@ export function AIThread({
       {run?.status === 'error' && (
         <div role="alert" className="space-y-1 text-status-error">
           <p>{run.error}</p>
-          <Button variant="outline" size="xs" onClick={explained === undefined ? onDiagnose : () => void thread.explain(explained)}>
-            Retry
-          </Button>
+          {!run.refused && (
+            <Button variant="outline" size="xs" onClick={explained === undefined ? onDiagnose : () => void thread.explain(explained)}>
+              Retry
+            </Button>
+          )}
         </div>
       )}
       <div className="flex items-center gap-2">

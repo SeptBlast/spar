@@ -18,7 +18,7 @@ beforeEach(resetHelm)
 
 const release = { cluster: 'c1', namespace: 'team-a', name: 'web' }
 
-async function open(readOnly = false) {
+async function open(readOnly = false, types: string[] = []) {
   const user = userEvent.setup()
   const onOpenChange = vi.fn()
   await renderWithSpar(
@@ -32,11 +32,19 @@ async function open(readOnly = false) {
     />,
     {
       ListClusters: async () => [clusterInfo('c1', { tags: { production: false, readOnly } })],
-      ListResourceTypes: async () => [],
+      ListResourceTypes: async () =>
+        types.map((kind) => ({
+          gvr: { group: 'g.example.io', version: 'v1', resource: `${kind.toLowerCase()}s` },
+          kind,
+          namespaced: true,
+          verbs: ['list', 'watch'],
+          category: 'Custom Resources',
+          columns: [],
+        })),
     },
   )
   const run = async (name: string) => user.click(await screen.findByRole('option', { name: new RegExp(name) }))
-  return { run, onOpenChange }
+  return { run, onOpenChange, user }
 }
 
 const pane = () => usePanes.getState().panes[0]
@@ -97,5 +105,24 @@ describe('CommandPalette Helm entries', () => {
     await run('Upgrade release web')
     expect(useHelm.getState().request).toBeNull()
     expect(onOpenChange).not.toHaveBeenCalled()
+  })
+})
+
+describe('CommandPalette ranking', () => {
+  const kinds = ['VolumeAttributesClass', 'FlowSchemaBlock', 'Pod', 'Lease']
+
+  it.each([
+    ['Ask', /^Ask…/],
+    ['pods', /Pods?\b/],
+  ])('puts the best match of "%s" first and selects it', async (query, first) => {
+    const { user } = await open(false, kinds)
+    act(() => usePanes.getState().update(FIRST_PANE, { cluster: 'c1' }))
+    await screen.findByRole('option', { name: /VolumeAttributesClass/ })
+    await user.type(screen.getByRole('combobox'), query)
+    await waitFor(() => {
+      const [option] = screen.getAllByRole('option')
+      expect(option).toHaveTextContent(first)
+      expect(option).toHaveAttribute('aria-selected', 'true')
+    })
   })
 })

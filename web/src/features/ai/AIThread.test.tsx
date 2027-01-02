@@ -135,6 +135,33 @@ describe('AIThread reply', () => {
     await waitFor(() => expect(called(t, 'StartAI')).toHaveLength(2))
   })
 
+  it('resets the counters on a new run and offers no Retry for a policy refusal', async () => {
+    let refuse = false
+    const { t } = await renderWithSpar(
+      <Harness />,
+      handlers(
+        { preview: 'never' },
+        {
+          StartAI: async () => {
+            if (refuse) throw new SparError('forbidden', 'AI is off for this cluster')
+            return 's1'
+          },
+        },
+      ),
+    )
+    await press('Diagnose this object')
+    await screen.findByRole('button', { name: 'Stop' })
+    await send(t, 's1', { kind: 'usage', inputTokens: 1440, outputTokens: 319 })
+    await end(t, 's1')
+    expect(screen.getByText(/1440 tokens in/)).toBeInTheDocument()
+
+    refuse = true
+    await press('Diagnose again')
+    expect(await screen.findByRole('alert')).toHaveTextContent('AI is off for this cluster')
+    expect(screen.queryByText(/tokens in/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+
   it('shows a refused start, and an event sent before it returned', async () => {
     let refuse = true
     let transport: MemoryTransport
@@ -144,7 +171,7 @@ describe('AIThread reply', () => {
         { preview: 'never' },
         {
           StartAI: async () => {
-            if (refuse) throw new SparError('forbidden', 'AI is off for this cluster')
+            if (refuse) throw new SparError('unreachable', 'the cluster did not answer')
             transport.emit({ type: 'session-data', sessionId: 's9', ai: { kind: 'text', text: 'early' } })
             return 's9'
           },
@@ -153,7 +180,7 @@ describe('AIThread reply', () => {
     )
     transport = t
     await press('Diagnose this object')
-    expect(await screen.findByRole('alert')).toHaveTextContent('AI is off for this cluster')
+    expect(await screen.findByRole('alert')).toHaveTextContent('the cluster did not answer')
     refuse = false
     await press('Retry')
     expect(await screen.findByText('early')).toBeInTheDocument()
