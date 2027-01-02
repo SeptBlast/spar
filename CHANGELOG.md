@@ -4,6 +4,10 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 
 ## Unreleased
 
+## 0.1.0 (2027-01-02)
+
+First public release: a signed and notarized universal macOS app, installable with `brew install --cask septblast/tap/spar`.
+
 ### Added
 - AI **Ask** (**Ask…** in ⌘K): questions across connected clusters, by default those in the layout. The model reads them with five read-only tools (list, get, events, logs, PromQL), at most 12 calls in 6 turns per question; each call and its redacted result are shown, and **Stop** cancels. Each cluster's AI policy is checked at every tool call and model request, Secrets show only their key names, and it needs a provider that accepts tools.
 - AI **Explain**: right-click in the YAML editor to explain the field under the cursor or the whole document, grounded in the cluster's own OpenAPI and CRD schema. A fix that Diagnose suggests for the object now shows only the lines it changes, with **Apply** (the same guards, confirmation, conflict view and audit as a manual save) and a `kubectl apply -f -` equivalent.
