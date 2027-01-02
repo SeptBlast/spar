@@ -236,9 +236,12 @@ func Dir() (string, error) {
 	return dir, nil
 }
 
+// Path is the config file of dir.
+func Path(dir string) string { return filepath.Join(dir, fileName) }
+
 // Load reads config.yaml from dir. A missing file yields an empty Config.
 func Load(dir string) (*Config, error) {
-	b, err := os.ReadFile(filepath.Join(dir, fileName))
+	b, err := os.ReadFile(Path(dir))
 	if errors.Is(err, os.ErrNotExist) {
 		return &Config{Version: Version, dir: dir}, nil
 	}
@@ -320,7 +323,7 @@ func (c *Config) Save(dir string) error {
 		_ = os.Remove(name)
 		return apierr.New(apierr.Internal, "write config: %v", err)
 	}
-	if err := os.Rename(name, filepath.Join(dir, fileName)); err != nil {
+	if err := os.Rename(name, Path(dir)); err != nil {
 		_ = os.Remove(name)
 		return apierr.New(apierr.Internal, "write config: %v", err)
 	}

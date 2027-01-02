@@ -206,6 +206,7 @@ func newFakeCluster(t *testing.T, id string, objs ...runtime.Object) *fakeCluste
 			hpasGVR.ToSchema():           "HorizontalPodAutoscalerList",
 			pdbsGVR.ToSchema():           "PodDisruptionBudgetList",
 			netpolsGVR.ToSchema():        "NetworkPolicyList",
+			replicaSetsGVR.ToSchema():    "ReplicaSetList",
 		}, objs...)
 	kube := kubefake.NewClientset()
 	kube.PrependReactor("create", "selfsubjectaccessreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {

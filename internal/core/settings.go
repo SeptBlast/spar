@@ -41,6 +41,8 @@ const (
 // Settings is the user configuration edited in the Settings dialog. The
 // theme is a UI preference kept with the workspace, not here.
 type Settings struct {
+	// ConfigPath is read-only: the config.yaml that is saved to.
+	ConfigPath string `json:"configPath"`
 	// KubeconfigSources are files or folders; empty means DefaultSources.
 	KubeconfigSources []string `json:"kubeconfigSources"`
 	// DefaultSources is read-only: what an empty KubeconfigSources uses.
@@ -113,6 +115,7 @@ func (c *Core) GetSettings(_ context.Context) (Settings, error) {
 		configError = *p
 	}
 	return Settings{
+		ConfigPath:           shortHome(config.Path(c.dir)),
 		ConfigError:          configError,
 		ConfigWarnings:       cfg.Warnings(),
 		KubeconfigSources:    nonNil(cfg.Kubeconfigs),
@@ -438,6 +441,21 @@ func expandHome(s string) string {
 		return s
 	}
 	return filepath.Join(home, rest)
+}
+
+// shortHome makes path absolute and writes the user's home directory as "~".
+func shortHome(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	if rel, err := filepath.Rel(home, path); err == nil && filepath.IsLocal(rel) {
+		return filepath.Join("~", rel)
+	}
+	return path
 }
 
 // asWritten replaces each of the validated sources that prev already names

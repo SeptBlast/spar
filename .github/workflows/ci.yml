@@ -57,7 +57,7 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
-  WAILS_VERSION: v2.17.0
+  WAILS_VERSION: v2.17.4
   GOVULNCHECK_VERSION: v1.11.0
 
 jobs:

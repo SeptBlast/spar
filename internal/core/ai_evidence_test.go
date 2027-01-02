@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,11 +15,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/SeptBlast/spar/internal/ai"
 	"github.com/SeptBlast/spar/internal/apierr"
 	"github.com/SeptBlast/spar/internal/config"
+	"github.com/SeptBlast/spar/internal/resources"
 	"github.com/SeptBlast/spar/internal/stream"
 )
 
@@ -254,4 +258,97 @@ func TestAIEvidence_ListContinues(t *testing.T) {
 			}
 		})
 	}
+}
+
+// workloadPod is a pod of app "web" controlled by owner, running and ready
+// unless status says otherwise.
+func workloadPod(name, owner string, status map[string]any) *unstructured.Unstructured {
+	if status == nil {
+		status = map[string]any{
+			"conditions":        []any{map[string]any{"type": "Ready", "status": "True"}},
+			"containerStatuses": []any{map[string]any{"name": "app", "state": map[string]any{"running": map[string]any{}}}},
+		}
+	}
+	return ownedBy(object("v1", "Pod", "default", name, map[string]any{"status": status}), owner)
+}
+
+// ownedBy labels o as app "web" and makes the object named owner its controller.
+func ownedBy(o *unstructured.Unstructured, owner string) *unstructured.Unstructured {
+	controller := true
+	o.SetLabels(map[string]string{"app": "web"})
+	o.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: owner, UID: types.UID("uid-" + owner), Controller: &controller}})
+	return o
+}
+
+func crashLoop() map[string]any {
+	return map[string]any{"containerStatuses": []any{map[string]any{
+		"name": "app", "restartCount": int64(4),
+		"state": map[string]any{"waiting": map[string]any{"reason": "CrashLoopBackOff"}},
+	}}}
+}
+
+// workloadPreview is the preview of the app "web" workload of resource, in a
+// fixture holding it and objs, whose pod "web-bad" has a BackOff event.
+func workloadPreview(t *testing.T, resource, kind string, window int, objs ...runtime.Object) string {
+	t.Helper()
+	workload := object("apps/v1", kind, "default", "web", map[string]any{
+		"spec": map[string]any{"selector": map[string]any{"matchLabels": map[string]any{"app": "web"}}},
+	})
+	f := newFixture(t, append(objs, workload)...)
+	f.clusters["dev"].kube.PrependReactor("list", "events", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		list := &corev1.EventList{}
+		if a.(k8stesting.ListAction).GetListRestrictions().Fields.String() == "involvedObject.uid=uid-web-bad" {
+			list.Items = []corev1.Event{{Type: "Warning", Reason: "BackOff", Message: "Back-off restarting failed container", Count: 1}}
+		}
+		return true, list, nil
+	})
+	f.core.aiKeys = &fakeSecrets{values: map[string]string{}}
+	f.core.newAI = func(config.AIProvider, string) (ai.Provider, error) { return &scriptedAI{window: window}, nil }
+	saveAI(t, f, config.AI{Providers: []config.AIProvider{{Name: "p", Kind: "openaicompat", BaseURL: "http://localhost:1/v1", Model: "m"}}})
+	ref := stream.ObjectRef{Cluster: "dev", GVR: resources.GVR{Group: "apps", Version: "v1", Resource: resource}, Namespace: "default", Name: "web"}
+	p, err := f.core.PreviewAI(context.Background(), diagnose(ref))
+	require.NoError(t, err)
+	return p.Body
+}
+
+func TestAIEvidence_DeploymentPods(t *testing.T) {
+	body := workloadPreview(t, "deployments", "Deployment", 0,
+		ownedBy(object("apps/v1", "ReplicaSet", "default", "web-1", nil), "web"),
+		ownedBy(object("apps/v1", "ReplicaSet", "default", "stray", nil), "other"),
+		workloadPod("web-bad", "web-1", crashLoop()),
+		workloadPod("stray-pod", "stray", crashLoop()), // matches the selector only
+	)
+	assert.Contains(t, body, "status Pod default/web-bad")
+	assert.Contains(t, body, "CrashLoopBackOff")
+	assert.Contains(t, body, "Pod default/web-bad (x1): Back-off restarting failed container")
+	assert.Contains(t, body, "logs web-bad app")
+	assert.Contains(t, body, "logs web-bad app (previous)")
+	assert.NotContains(t, body, "stray-pod")
+}
+
+func TestAIEvidence_WorkloadPodsCapped(t *testing.T) {
+	var pods []runtime.Object
+	for i := range 19 {
+		pods = append(pods, workloadPod(fmt.Sprintf("web-%02d", i), "web", nil))
+	}
+	pods = append(pods, workloadPod("web-bad", "web", crashLoop()))
+	for resource, kind := range map[string]string{"statefulsets": "StatefulSet", "daemonsets": "DaemonSet", "replicasets": "ReplicaSet"} {
+		t.Run(kind, func(t *testing.T) {
+			body := workloadPreview(t, resource, kind, 0, pods...)
+			assert.Equal(t, maxWorkloadPods, strings.Count(body, "status Pod "))
+			assert.Contains(t, body, "status Pod default/web-bad")
+			assert.Contains(t, body, "logs web-bad app")
+		})
+	}
+}
+
+func TestAIEvidence_WorkloadPodsBudget(t *testing.T) {
+	bad := crashLoop()
+	bad["message"] = strings.Repeat("long pod status line ", 400)
+	const window = 2000
+	body := workloadPreview(t, "statefulsets", "StatefulSet", window, workloadPod("web-bad", "web", bad))
+	assert.Contains(t, body, "status Pod default/web-bad")
+	assert.Contains(t, body, "[truncated]")
+	assert.NotContains(t, body, "logs web-bad app", "lower blocks are dropped first")
+	assert.LessOrEqual(t, ai.EstimateTokens(body), int(window*contextShare)+100)
 }

@@ -116,3 +116,17 @@ func TestKubeconfigWriteAudited(t *testing.T) {
 	assert.Equal(t, "/etc/passwd", f.audit.all()[2].Name)
 	assert.NotContains(t, clusterNames(t, f), "dev")
 }
+
+// ConfigPath names the file in use, with the home directory as "~".
+func TestGetSettingsConfigPath(t *testing.T) {
+	f := newFixtureWith(t, false)
+	for name, tc := range map[string]struct{ home, want string }{
+		"under home":   {filepath.Dir(f.dir), "~/" + filepath.Base(f.dir) + "/config.yaml"},
+		"outside home": {t.TempDir(), filepath.Join(f.dir, "config.yaml")},
+	} {
+		t.Setenv("HOME", tc.home)
+		s, err := f.core.GetSettings(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, s.ConfigPath, name)
+	}
+}

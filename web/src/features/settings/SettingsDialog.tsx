@@ -463,7 +463,9 @@ export function SettingsDialog({
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>Saved to ~/.spar/config.yaml and applied without a restart.</DialogDescription>
+          <DialogDescription className="break-all">
+            Saved to {settings?.configPath ?? 'config.yaml'} and applied without a restart.
+          </DialogDescription>
         </DialogHeader>
         {!settings ? (
           <p className="text-xs text-muted-foreground">{error ?? 'Loading settings…'}</p>

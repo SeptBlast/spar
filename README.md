@@ -145,9 +145,9 @@ Planned keys, not read yet: per-cluster `aiPolicy` (`off | local-only | any`) an
 
 - **Go 1.27** (see `go.mod`).
 - **Node 26** and npm (the web app uses `npm ci`).
-- **Wails CLI v2.17.0:**
+- **Wails CLI v2.17.4:**
   ```sh
-  go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.0
+  go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
   ```
   The Makefile finds `wails` on `PATH`, else in `$(go env GOPATH)/bin`.
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`).

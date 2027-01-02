@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -31,6 +32,8 @@ const (
 	maxListed  = 500
 	// maxListPages bounds the pages of maxListed read of one list.
 	maxListPages = 5
+	// maxWorkloadPods bounds the pods of a workload that are read.
+	maxWorkloadPods = 3
 )
 
 var (
@@ -51,8 +54,8 @@ type gatherer struct {
 	ref  stream.ObjectRef
 	ev   ai.Evidence
 	logs []*lazyLog
-	// logTimedOut is set once a log read has run out of time.
-	logTimedOut bool
+	// logTimedOut has the nodes of which a log read has run out of time.
+	logTimedOut map[string]bool
 	// fatal is a rejected credential or the end of ctx.
 	fatal error
 }
@@ -83,7 +86,7 @@ func (g *gatherer) skipped(err error) bool {
 // opened only when read; done closes them and returns the rejected credential
 // or the end of ctx that reading met.
 func (c *Core) aiEvidence(ctx context.Context, conn *cluster.Conn, ref stream.ObjectRef) (ai.Evidence, string, func() error, error) {
-	g := &gatherer{c: c, ctx: ctx, conn: conn, ref: ref}
+	g := &gatherer{c: c, ctx: ctx, conn: conn, ref: ref, logTimedOut: map[string]bool{}}
 	done := func() error {
 		for _, l := range g.logs {
 			l.close()
@@ -98,9 +101,19 @@ func (c *Core) aiEvidence(ctx context.Context, conn *cluster.Conn, ref stream.Ob
 	g.ev.Status, g.ev.Spec = obj, obj
 	g.events(obj.GetUID(), kind, ref.Namespace, ref.Name)
 	owners := g.owners(obj)
+	pods := g.workloadPods(obj)
+	for _, p := range pods {
+		g.events(p.UID, "Pod", p.Namespace, p.Name)
+	}
 	sort.SliceStable(g.ev.Events, func(i, j int) bool { return g.ev.Events[i].LastSeen.After(g.ev.Events[j].LastSeen) })
 	if ref.GVR.Group == "" && ref.GVR.Resource == "pods" {
-		g.podLogs(obj)
+		var pod corev1.Pod
+		if runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &pod) == nil {
+			g.podLogs(&pod, "")
+		}
+	}
+	for _, p := range pods {
+		g.podLogs(p, p.Name)
 	}
 	g.related(obj, owners)
 	if g.stopped() {
@@ -179,6 +192,7 @@ func (g *gatherer) owners(obj *unstructured.Unstructured) []metav1.OwnerReferenc
 type lazyLog struct {
 	g      *gatherer
 	req    ops.LogsRequest
+	node   string
 	ctx    context.Context
 	cancel context.CancelFunc
 	rc     io.ReadCloser
@@ -192,9 +206,9 @@ func (l *lazyLog) Read(p []byte) (int, error) {
 		return l.note.Read(p)
 	}
 	if l.rc == nil {
-		// One kubelet serves all of a pod: after a timeout the others are not
-		// waited for.
-		if l.g.logTimedOut {
+		// One kubelet serves all pods of a node: after a timeout its other
+		// logs are not waited for.
+		if l.g.logTimedOut[l.node] {
 			return l.unavailable(p, "timed out")
 		}
 		l.ctx, l.cancel = context.WithTimeout(l.g.ctx, l.g.c.aiLogTimeout)
@@ -221,7 +235,7 @@ func (l *lazyLog) failed(err error) string {
 	timedOut := l.ctx.Err() == context.DeadlineExceeded && l.g.ctx.Err() == nil
 	l.g.skipped(err)
 	if timedOut {
-		l.g.logTimedOut = true
+		l.g.logTimedOut[l.node] = true
 		return "timed out"
 	}
 	return string(apierr.FromK8s(err).Code)
@@ -243,20 +257,83 @@ func (l *lazyLog) close() {
 	}
 }
 
-// podLogs adds the log of every container that has run, and the one before its
-// last restart.
-func (g *gatherer) podLogs(obj *unstructured.Unstructured) {
-	var pod corev1.Pod
-	if runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &pod) != nil {
-		return
+// workloadPods picks at most maxWorkloadPods of the pods of the workload obj,
+// unhealthy first, and adds their status. Of other objects it has none.
+func (g *gatherer) workloadPods(obj *unstructured.Unstructured) []*corev1.Pod {
+	switch g.ref.GVR.Group + "/" + g.ref.GVR.Resource {
+	case "apps/deployments", "apps/statefulsets", "apps/daemonsets", "apps/replicasets", "batch/jobs":
+	default:
+		return nil
 	}
+	sel, ok := selectorAt(obj.Object, "spec", "selector")
+	if !ok {
+		return nil
+	}
+	// The selector may also match pods that are not the workload's.
+	owners := map[types.UID]bool{obj.GetUID(): true}
+	if g.ref.GVR.Resource == "deployments" {
+		owners = map[types.UID]bool{}
+		for _, rs := range g.list(replicaSetsGVR, sel.String()) {
+			if metav1.IsControlledBy(&rs, obj) {
+				owners[rs.GetUID()] = true
+			}
+		}
+	}
+	type candidate struct {
+		obj *unstructured.Unstructured
+		pod *corev1.Pod
+	}
+	var found []candidate
+	for _, u := range g.list(podsGVR, sel.String()) {
+		owner := metav1.GetControllerOfNoCopy(&u)
+		if owner == nil || !owners[owner.UID] {
+			continue
+		}
+		var pod corev1.Pod
+		if runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &pod) == nil {
+			found = append(found, candidate{&u, &pod})
+		}
+	}
+	slices.SortFunc(found, func(a, b candidate) int {
+		ah, ar := podHealth(a.pod)
+		bh, br := podHealth(b.pod)
+		return cmp.Or(cmp.Compare(ah, bh), cmp.Compare(br, ar), strings.Compare(a.pod.Name, b.pod.Name))
+	})
+	var out []*corev1.Pod
+	for _, c := range found[:min(len(found), maxWorkloadPods)] {
+		g.ev.Pods = append(g.ev.Pods, c.obj)
+		out = append(out, c.pod)
+	}
+	return out
+}
+
+// podHealth ranks an unhealthy pod 0 and any other 1, and counts its restarts.
+func podHealth(p *corev1.Pod) (rank int, restarts int32) {
+	bad := !slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
+		return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
+	})
+	for _, s := range slices.Concat(p.Status.InitContainerStatuses, p.Status.ContainerStatuses) {
+		restarts += s.RestartCount
+		w, t := s.State.Waiting, s.State.Terminated
+		bad = bad || w != nil && w.Reason != "" || t != nil && t.ExitCode != 0
+	}
+	// A pod that ran to completion is not ready, and not at fault.
+	if p.Status.Phase != corev1.PodSucceeded && (bad || restarts > 0) {
+		return 0, restarts
+	}
+	return 1, restarts
+}
+
+// podLogs adds the log of every container of pod that has run, and the one
+// before its last restart. label names the pod where the object is not it.
+func (g *gatherer) podLogs(pod *corev1.Pod, label string) {
 	add := func(container string, previous bool) {
 		tail := aiLogTail
-		l := &lazyLog{g: g, req: ops.LogsRequest{
-			Namespace: g.ref.Namespace, Pod: g.ref.Name, Container: container, Previous: previous, TailLines: &tail,
+		l := &lazyLog{g: g, node: pod.Spec.NodeName, req: ops.LogsRequest{
+			Namespace: g.ref.Namespace, Pod: pod.Name, Container: container, Previous: previous, TailLines: &tail,
 		}}
 		g.logs = append(g.logs, l)
-		g.ev.Logs = append(g.ev.Logs, ai.ContainerLogs{Container: container, Previous: previous, Log: l})
+		g.ev.Logs = append(g.ev.Logs, ai.ContainerLogs{Pod: label, Container: container, Previous: previous, Log: l})
 	}
 	for _, s := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses) {
 		if s.State.Running == nil && s.State.Terminated == nil && s.RestartCount == 0 {
@@ -314,18 +391,18 @@ func (g *gatherer) list(gvr resources.GVR, selector string) []unstructured.Unstr
 	return out
 }
 
-// matches reports whether the label selector at path of obj matches set.
-func matches(obj map[string]any, set labels.Set, path ...string) bool {
+// selectorAt is the label selector at path of obj, if it has a valid one.
+func selectorAt(obj map[string]any, path ...string) (labels.Selector, bool) {
 	m, ok, _ := unstructured.NestedMap(obj, path...)
 	if !ok {
-		return false
+		return nil, false
 	}
 	var ls metav1.LabelSelector
 	if runtime.DefaultUnstructuredConverter.FromUnstructured(m, &ls) != nil {
-		return false
+		return nil, false
 	}
 	sel, err := metav1.LabelSelectorAsSelector(&ls)
-	return err == nil && sel.Matches(set)
+	return sel, err == nil
 }
 
 // podLabelsOf is the labels of obj's pods, which may be none: its own for a
@@ -420,12 +497,12 @@ func (g *gatherer) related(obj *unstructured.Unstructured, owners []metav1.Owner
 	}
 	// An empty selector selects every pod of the namespace.
 	for _, p := range g.list(pdbsGVR, "") {
-		if matches(p.Object, set, "spec", "selector") {
+		if sel, ok := selectorAt(p.Object, "spec", "selector"); ok && sel.Matches(set) {
 			g.add(&p)
 		}
 	}
 	for _, p := range g.list(netpolsGVR, "") {
-		if matches(p.Object, set, "spec", "podSelector") {
+		if sel, ok := selectorAt(p.Object, "spec", "podSelector"); ok && sel.Matches(set) {
 			g.add(&p)
 		}
 	}
