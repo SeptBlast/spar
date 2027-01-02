@@ -51,6 +51,8 @@ type gatherer struct {
 	ref  stream.ObjectRef
 	ev   ai.Evidence
 	logs []*lazyLog
+	// logTimedOut is set once a log read has run out of time.
+	logTimedOut bool
 	// fatal is a rejected credential or the end of ctx.
 	fatal error
 }
@@ -173,22 +175,71 @@ func (g *gatherer) owners(obj *unstructured.Unstructured) []metav1.OwnerReferenc
 }
 
 // lazyLog opens a container's log on its first Read: the context builder may
-// have no room for it.
+// have no room for it. Opening and reading it have their own deadline.
 type lazyLog struct {
-	open func() io.ReadCloser
-	rc   io.ReadCloser
+	g      *gatherer
+	req    ops.LogsRequest
+	ctx    context.Context
+	cancel context.CancelFunc
+	rc     io.ReadCloser
+	// note replaces a log of which nothing could be read.
+	note io.Reader
+	read bool
 }
 
 func (l *lazyLog) Read(p []byte) (int, error) {
-	if l.rc == nil {
-		l.rc = l.open()
+	if l.note != nil {
+		return l.note.Read(p)
 	}
-	return l.rc.Read(p)
+	if l.rc == nil {
+		// One kubelet serves all of a pod: after a timeout the others are not
+		// waited for.
+		if l.g.logTimedOut {
+			return l.unavailable(p, "timed out")
+		}
+		l.ctx, l.cancel = context.WithTimeout(l.g.ctx, l.g.c.aiLogTimeout)
+		rc, err := ops.OpenLogReader(l.ctx, l.g.conn.Kube, l.req)
+		if err != nil {
+			return l.unavailable(p, l.failed(err))
+		}
+		l.rc = rc
+	}
+	n, err := l.rc.Read(p)
+	l.read = l.read || n > 0
+	if err != nil && err != io.EOF {
+		reason := l.failed(err)
+		// What arrived stays, marked cut by the reader of this error.
+		if !l.read {
+			return l.unavailable(p, reason)
+		}
+	}
+	return n, err
+}
+
+// failed notes the failed read and returns its reason.
+func (l *lazyLog) failed(err error) string {
+	timedOut := l.ctx.Err() == context.DeadlineExceeded && l.g.ctx.Err() == nil
+	l.g.skipped(err)
+	if timedOut {
+		l.g.logTimedOut = true
+		return "timed out"
+	}
+	return string(apierr.FromK8s(err).Code)
+}
+
+// unavailable says so in the log's place: an empty log reads as a silent
+// container.
+func (l *lazyLog) unavailable(p []byte, reason string) (int, error) {
+	l.note = strings.NewReader(fmt.Sprintf("[logs unavailable: %s]\n", reason))
+	return l.note.Read(p)
 }
 
 func (l *lazyLog) close() {
 	if l.rc != nil {
 		_ = l.rc.Close() // only read
+	}
+	if l.cancel != nil {
+		l.cancel()
 	}
 }
 
@@ -201,15 +252,8 @@ func (g *gatherer) podLogs(obj *unstructured.Unstructured) {
 	}
 	add := func(container string, previous bool) {
 		tail := aiLogTail
-		l := &lazyLog{open: func() io.ReadCloser {
-			rc, err := ops.OpenLogReader(g.ctx, g.conn.Kube, ops.LogsRequest{
-				Namespace: g.ref.Namespace, Pod: g.ref.Name, Container: container, Previous: previous, TailLines: &tail,
-			})
-			if g.skipped(err) {
-				// Said, not left out: an empty log reads as a silent container.
-				return io.NopCloser(strings.NewReader(fmt.Sprintf("[logs unavailable: %s]\n", apierr.FromK8s(err).Code)))
-			}
-			return rc
+		l := &lazyLog{g: g, req: ops.LogsRequest{
+			Namespace: g.ref.Namespace, Pod: g.ref.Name, Container: container, Previous: previous, TailLines: &tail,
 		}}
 		g.logs = append(g.logs, l)
 		g.ev.Logs = append(g.ev.Logs, ai.ContainerLogs{Container: container, Previous: previous, Log: l})

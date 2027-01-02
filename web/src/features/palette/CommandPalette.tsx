@@ -10,6 +10,7 @@ import {
   CommandList,
   CommandShortcut,
 } from '@/components/ui/command'
+import { defaultFilter } from 'cmdk'
 import { useActionRequest } from '@/features/actions/actionStore'
 import { useClusterGuards, useNodeShellEnabled } from '@/features/actions/useClusterGuards'
 import { useAskDialog } from '@/features/ai/askStore'
@@ -197,6 +198,16 @@ export function CommandPalette({
     return out
   }, [commands, query])
 
+  // cmdk 1.1.1 does not reorder groups (it looks them up by an id that is not
+  // their data-value), so they are ordered here by their best item.
+  const order = useMemo(() => {
+    if (!query) return GROUPS
+    const best = (g: Group) =>
+      Math.max(0, ...(grouped.get(g) ?? []).map((c) => defaultFilter(`${c.title} ${c.id}`, query, c.keywords ?? [])))
+    const scores = new Map(GROUPS.map((g) => [g, best(g)]))
+    return GROUPS.toSorted((a, b) => scores.get(b)! - scores.get(a)!)
+  }, [grouped, query])
+
   const close = (o: boolean) => {
     if (!o) setQuery('')
     onOpenChange(o)
@@ -207,7 +218,7 @@ export function CommandPalette({
       <CommandInput placeholder="Type a command, resource or object…" value={query} onValueChange={setQuery} />
       <CommandList>
         <CommandEmpty>No matches.</CommandEmpty>
-        {GROUPS.map((g) => {
+        {order.map((g) => {
           const items = grouped.get(g)
           if (!items?.length) return null
           return (

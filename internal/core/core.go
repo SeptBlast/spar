@@ -172,6 +172,8 @@ type Core struct {
 	// replace it.
 	aiKeys ai.KeyStore
 	newAI  func(config.AIProvider, string) (ai.Provider, error)
+	// aiGatherTimeout and aiLogTimeout are the consts; tests shorten them.
+	aiGatherTimeout, aiLogTimeout time.Duration
 	// aiMu (a leaf) guards the AI threads, their ids oldest first, the requests
 	// previewed and not yet sent, the running previews by cancel token, and the tokens
 	// cancelled before their preview registered. aiLogMu serialises the content log.
@@ -253,6 +255,7 @@ func New(deps Deps) *Core {
 		aiCancels:         map[string]context.CancelFunc{},
 		aiCancelled:       map[string]time.Time{},
 	}
+	c.aiGatherTimeout, c.aiLogTimeout = aiGatherTimeout, aiLogTimeout
 	if c.aiKeys == nil {
 		c.aiKeys = ai.NewKeychain()
 	}

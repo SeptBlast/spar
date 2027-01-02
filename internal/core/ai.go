@@ -41,7 +41,10 @@ const (
 	aiPreviewTTL  = 10 * time.Minute
 	// aiGatherTimeout bounds reading the evidence of a request.
 	aiGatherTimeout = 30 * time.Second
-	maxAITokenLen   = 128
+	// aiLogTimeout bounds one log read: the API server takes about as long as
+	// aiGatherTimeout to give up on an unreachable kubelet.
+	aiLogTimeout  = 8 * time.Second
+	maxAITokenLen = 128
 	// Cancels that came before their preview are remembered, this many and
 	// this long.
 	maxAICancelled = 64
@@ -328,12 +331,17 @@ func (c *Core) recheckAI(p *aiPrepared) error {
 }
 
 // buildAI gathers the evidence about p's object and fits it to the provider.
-func (c *Core) buildAI(ctx context.Context, p *aiPrepared) error {
+func (c *Core) buildAI(ctx context.Context, p *aiPrepared) (err error) {
 	if p.built {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, aiGatherTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.aiGatherTimeout)
 	defer cancel()
+	defer func() {
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && apierr.As(err).Code != apierr.AuthExpired {
+			err = apierr.New(apierr.Unavailable, "Reading the evidence took too long; the cluster may be slow or a node unreachable")
+		}
+	}()
 	provider, err := c.newAI(p.provider, "") // only for its capabilities
 	if err != nil {
 		return err

@@ -10,6 +10,8 @@ export interface AIRun {
   text: string
   answer?: AIAnswer
   error?: string
+  /** The request was refused: sending it again cannot succeed. */
+  refused?: boolean
   preview?: AIPreview
   /** Of an explain: the field path, "" for the whole document. */
   path?: string
@@ -17,7 +19,7 @@ export interface AIRun {
 
 export interface AIThreadState {
   run: AIRun | null
-  /** Totals of every request of this thread. */
+  /** Totals of the current run. */
   inputTokens: number
   outputTokens: number
   /** In dollars; null when the provider has no prices. */
@@ -121,7 +123,12 @@ export function useAIThread(ref: ObjectRef, paneId: string) {
     [], // eslint-disable-line react-hooks/exhaustive-deps
   )
 
-  const fail = (reason: unknown) => patch({ status: 'error', error: toSparError(reason).message })
+  // A rejected call that is forbidden is the AI policy or RBAC. A provider that
+  // refuses a key answers in the session instead, and may be retried.
+  const fail = (reason: unknown) => {
+    const e = toSparError(reason)
+    patch({ status: 'error', error: e.message, refused: e.code === 'forbidden' })
+  }
 
   const start = async (req: AIRequest, provider: AIProvider | undefined) => {
     const mine = ++seq.current
@@ -187,7 +194,7 @@ export function useAIThread(ref: ObjectRef, paneId: string) {
   const begin = async (feature: 'diagnose' | 'explain', path?: string) => {
     stop()
     const mine = ++seq.current
-    update((x) => ({ ...x, run: { status: 'preparing', text: '', path } }), true)
+    update(() => ({ ...EMPTY, run: { status: 'preparing', text: '', path } }), true)
     try {
       const ai = (await t.call('GetSettings')).ai
       const name = ai?.default || ai?.providers[0]?.name

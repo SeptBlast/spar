@@ -40,6 +40,10 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 - User guide, troubleshooting and security model documentation.
 
 ### Fixed
+- AI **Diagnose** and Ask's log tool no longer stall on a node whose kubelet is unreachable: a log read gives up after 8 seconds, Diagnose sends the rest of the evidence and says the logs are unavailable, and evidence that cannot be read in time is reported in plain words instead of "context deadline exceeded".
+- ⌘K lists the best match first: typing "Ask" selects **Ask…** instead of a resource kind.
+- Dark theme: drop-down lists, such as those in **Settings**, are readable instead of white.
+- AI pane: a new request clears the previous token count, and a request refused by the cluster's AI policy or permissions no longer offers **Retry**.
 - Settings > Metrics: a password or token can be saved for a URL written with an uncompressed IPv6 address, a short IPv4 address or an explicit port such as `:0443` (it was reported as "Contexts changed"), and the field no longer takes typing while **Save** runs, which discarded it.
 - Settings: if cluster IDs changed while Settings was open (a context renamed, or another cluster taking an ID), **Save** could give one cluster another's settings, including the Production and Read-only guards. Settings now stay with their kubeconfig file and context name. Changing a guard from the cluster menu is refused if the cluster changed while the confirmation was open.
 - Helm: a `helm upgrade` running at the same moment as Spar records a stopped action, or uninstalls a failed install, can no longer leave two `deployed` revisions or a release without its objects. A stopped upgrade or rollback therefore leaves the replaced release as a `deployed` copy and a `failed` revision after it, so that `helm rollback` without a revision still goes back to it.
