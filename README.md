@@ -229,7 +229,7 @@ A tag `vX.Y.Z` on `main` runs the release stage of `.github/workflows/ci.yml` on
 2. The workflow publishes a GitHub Release with the DMG, `SHA256SUMS`, an SPDX SBOM and the third-party notices. Tags with a suffix (`v0.2.0-rc.1`) become pre-releases.
 3. For final releases it renders `packaging/homebrew/spar.rb.tmpl` and pushes `Casks/spar.rb` to `<owner>/homebrew-tap`, where `<owner>` is the account that holds this repository.
 
-One-time setup: `scripts/release/setup-secrets.sh` walks you through the Developer ID certificate, the App Store Connect API key for notarization and the tap token, and stores them as GitHub secrets. `make release-dry` (or a manual run of the CI workflow with `release_version` set) builds the same DMG unsigned. Add user-visible changes to `CHANGELOG.md`.
+One-time setup: `scripts/release/setup-secrets.sh` walks you through the Developer ID certificate and the App Store Connect API key for notarization, creates the deploy key that lets releases push to the tap, and stores them as GitHub secrets. `make release-dry` (or a manual run of the CI workflow with `release_version` set) builds the same DMG unsigned. Add user-visible changes to `CHANGELOG.md`.
 
 ### Preview app (local only)
 
