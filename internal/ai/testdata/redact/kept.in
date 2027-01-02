@@ -37,3 +37,8 @@ usage: login <password> [options]
 Error: connection refused to db:5432
 caused by: x509: certificate has expired
 last state: <nil>
+# Batching limits of GPU inference servers (vLLM, TEI, SGLang, TGI) count model tokens.
+max_batch_tokens: 262144
+--max-num-batched-tokens 8192
+MAX_BATCH_PREFILL_TOKENS=4096
+INFO  max_batch_tokens=262144 max_prefill_tokens=16384 max_waiting_tokens=20

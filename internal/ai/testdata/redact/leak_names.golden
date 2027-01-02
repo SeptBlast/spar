@@ -17,3 +17,5 @@ redis-server --requirepass [REDACTED]
 ["redis-cli","-a","[REDACTED]"]
 mysqladmin ping -uroot -p[REDACTED]
 bypass=on compass: north max_tokens: 5
+batch_token: [REDACTED]
+prefill_token=[REDACTED]
