@@ -13,6 +13,7 @@ const SETTINGS: Settings = {
   kubeconfigSources: [],
   defaultSources: [],
   cloudKubeconfigs: false,
+  configPath: '~/.spar/config.yaml',
   cloudKubeconfigDir: '/home/u/.spar/kubeconfigs',
   clusters: {},
   hotbar: [],

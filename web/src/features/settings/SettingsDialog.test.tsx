@@ -16,6 +16,7 @@ const SETTINGS: Settings = {
   kubeconfigSources: [],
   defaultSources: ['/home/u/.kube/config'],
   cloudKubeconfigs: false,
+  configPath: '~/.spar/config.yaml',
   cloudKubeconfigDir: '/home/u/.spar/kubeconfigs',
   clusters: {},
   hotbar: ['c1'],
@@ -29,6 +30,14 @@ beforeEach(() => {
 })
 
 describe('SettingsDialog', () => {
+  it('says which config file it saves to', async () => {
+    await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {
+      GetSettings: async () => ({ ...SETTINGS, configPath: '~/work/spar-home/config.yaml' }),
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    expect(await within(dialog).findByText('Saved to ~/work/spar-home/config.yaml and applied without a restart.')).toBeInTheDocument()
+  })
+
   it('SettingsDialog saves and applies theme', async () => {
     const saved: Settings[] = []
     await renderWithSpar(<SettingsDialog open onOpenChange={() => {}} />, {

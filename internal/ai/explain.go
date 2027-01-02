@@ -64,7 +64,7 @@ func ExplainBlocks(ctx context.Context, path string, field apischema.Field, unkn
 	// The path was checked by whoever looked its field up.
 	segments, _ := apischema.ParsePath(path)
 	if obj != nil && !b.full && (path == "" || len(segments) > 0 && segments[0].Name == "status") {
-		b.status(obj)
+		b.status(obj, 1)
 	}
 	if !b.full {
 		b.spec(obj)

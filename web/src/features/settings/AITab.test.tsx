@@ -13,6 +13,7 @@ const SETTINGS: Settings = {
   kubeconfigSources: [],
   defaultSources: [],
   cloudKubeconfigs: false,
+  configPath: '~/.spar/config.yaml',
   cloudKubeconfigDir: '/home/u/.spar/kubeconfigs',
   clusters: { c2: boundTags(clusterInfo('c2', { name: 'prod' }), { production: true, readOnly: false }) },
   hotbar: [],

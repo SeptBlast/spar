@@ -4,6 +4,10 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 
 ## Unreleased
 
+### Fixed
+- AI **Diagnose** on a Deployment, StatefulSet, DaemonSet, ReplicaSet or Job now sends the status, events and logs of up to 3 of its pods, unhealthy ones first, so the model sees why they fail.
+- The Settings dialog shows the `config.yaml` it saves to, also when `SPAR_HOME` points elsewhere, instead of always `~/.spar/config.yaml`.
+
 ## 0.1.0 (2027-01-02)
 
 First public release: a signed and notarized universal macOS app, installable with `brew install --cask septblast/tap/spar`.

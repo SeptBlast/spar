@@ -696,6 +696,8 @@ export interface CostSummary {
 
 /** core.Settings */
 export interface Settings {
+  /** Read-only: the config.yaml that is saved to, home written as "~". */
+  configPath: string
   /** Files or folders; empty means defaultSources. */
   kubeconfigSources: string[]
   /** Read-only: the sources an empty list uses. */

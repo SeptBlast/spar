@@ -51,6 +51,8 @@ type EventLine struct {
 // maxLogScan bytes and only if the budget has room; the caller closes it. It
 // should stream at most the last maxLogLines lines (PodLogOptions.TailLines).
 type ContainerLogs struct {
+	// Pod is set when the object diagnosed is not the pod itself.
+	Pod       string
 	Container string
 	// Previous marks the log of the instance before the last restart.
 	Previous bool
@@ -60,8 +62,10 @@ type ContainerLogs struct {
 // Evidence is what is known about the object being diagnosed.
 type Evidence struct {
 	Status *unstructured.Unstructured
-	// Events are those of the object and its owner chain, newest first: the
-	// last ones are dropped first.
+	// Pods are some of a workload's pods; their status follows the object's.
+	Pods []*unstructured.Unstructured
+	// Events are those of the object, its owner chain and Pods, newest first:
+	// the last ones are dropped first.
 	Events  []EventLine
 	Logs    []ContainerLogs
 	Spec    *unstructured.Unstructured
@@ -103,7 +107,14 @@ func BuildContext(ctx context.Context, ev Evidence, budgetTokens int, extra []*r
 	b := &builder{ctx: ctx, left: budgetTokens, extra: extra}
 	logs := slices.DeleteFunc(slices.Clone(ev.Logs), func(l ContainerLogs) bool { return l.Log == nil })
 	levels := []func(){
-		func() { b.status(ev.Status) },
+		func() {
+			b.status(ev.Status, 1)
+			for i, p := range ev.Pods {
+				if ctx.Err() == nil {
+					b.status(p, len(ev.Pods)-i)
+				}
+			}
+		},
 		func() { b.events(ev.Events) },
 		func() {
 			for i, l := range logs {
@@ -323,6 +334,9 @@ func RedactTail(ctx context.Context, r io.Reader, n int, extra []*regexp.Regexp)
 
 func (b *builder) logs(l ContainerLogs, shares int) {
 	source := "logs " + l.Container
+	if l.Pod != "" {
+		source = "logs " + l.Pod + " " + l.Container
+	}
 	if l.Previous {
 		source += " (previous)"
 	}
@@ -360,12 +374,12 @@ func objectSource(section string, u *unstructured.Unstructured) string {
 	return section + " " + u.GetKind() + " " + name
 }
 
-func (b *builder) status(obj *unstructured.Unstructured) {
+func (b *builder) status(obj *unstructured.Unstructured, shares int) {
 	if obj == nil || obj.Object["status"] == nil {
 		return
 	}
 	clean := SanitizeObject(obj)
-	b.object(objectSource("status", clean), map[string]any{"status": clean.Object["status"]}, 1)
+	b.object(objectSource("status", clean), map[string]any{"status": clean.Object["status"]}, shares)
 }
 
 func (b *builder) spec(obj *unstructured.Unstructured) {
