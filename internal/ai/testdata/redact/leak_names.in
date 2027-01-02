@@ -17,3 +17,5 @@ redis-server --requirepass zzLEAK17
 ["redis-cli","-a","zzLEAK18"]
 mysqladmin ping -uroot -pzzLEAK19
 bypass=on compass: north max_tokens: 5
+batch_token: zzLEAK20
+prefill_token=zzLEAK21

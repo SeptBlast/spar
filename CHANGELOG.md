@@ -7,6 +7,7 @@ All notable user-visible changes. Versions follow [Semantic Versioning](https://
 ### Fixed
 - AI **Diagnose** on a Deployment, StatefulSet, DaemonSet, ReplicaSet or Job now sends the status, events and logs of up to 3 of its pods, unhealthy ones first, so the model sees why they fail.
 - The Settings dialog shows the `config.yaml` it saves to, also when `SPAR_HOME` points elsewhere, instead of always `~/.spar/config.yaml`.
+- AI redaction no longer masks the batching limits of GPU inference servers (`max_batch_tokens`, `max_num_batched_tokens`, `max_prefill_tokens`, `max_batch_prefill_tokens`, `max_waiting_tokens`) as if they were credentials, so Diagnose can see the values behind a CUDA out-of-memory error.
 
 ## 0.1.0 (2027-01-02)
 

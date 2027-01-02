@@ -37,6 +37,10 @@ var (
 		"exception", "error",
 		"maxtokens", "maxnewtokens", "maxinputtokens", "maxoutputtokens", "maxcompletiontokens", "prompttokens",
 		"completiontokens", "inputtokens", "outputtokens", "totaltokens", "tokencount", "tokenlimit", "tokensused",
+		// Batching limits of GPU inference servers: vLLM's max_num_batched_tokens,
+		// TEI's max_batch_tokens, SGLang's max_prefill_tokens, TGI's
+		// max_batch_prefill_tokens and max_waiting_tokens.
+		"batchtokens", "batchedtokens", "prefilltokens", "waitingtokens",
 	}
 	nameSeparator = strings.NewReplacer("-", "", "_", "", ".", "", "[", "", "]", "")
 	documentBreak = regexp.MustCompile(`(?m)^---[^\n]*$`)
