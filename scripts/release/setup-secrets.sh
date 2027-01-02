@@ -187,7 +187,8 @@ finish() {
 # Sets the GitHub Actions secrets the release stage of .github/workflows/ci.yml needs to sign,
 # notarize and publish Spar. Run from anywhere inside the spar checkout:
 #   scripts/release/setup-secrets.sh
-# Nothing is written to disk; values go straight to `gh secret set`.
+# Values go straight to `gh secret set`; only the tap deploy key is generated in
+# a temporary directory, which is removed once the key is stored.
 
 TOTAL_STAGES=4
 
@@ -251,15 +252,30 @@ set_secret APPLE_API_ISSUER_ID "$APPLE_API_ISSUER_ID"
 note "Keep the .p8 somewhere safe (a password manager); it cannot be downloaded again."
 pause
 
-stage "Homebrew tap token"
-say "The release job pushes Casks/spar.rb to $OWNER/homebrew-tap with a fine-grained token."
-open_url "https://github.com/settings/personal-access-tokens/new"
-step "Token name: 'spar homebrew-tap'. Expiration: up to 1 year (put a reminder to rotate)."
-step "Resource owner: $OWNER. Repository access: Only select repositories → homebrew-tap."
-step "Repository permissions → Contents: Read and write. Generate token and copy it."
-ask_secret TAP_TOKEN "Paste the token (github_pat_…):"
-set_secret HOMEBREW_TAP_TOKEN "$TAP_TOKEN"
-pause
+stage "Homebrew tap deploy key"
+say "The release job pushes Casks/spar.rb to $OWNER/homebrew-tap over SSH with a deploy key:"
+say "write access to that one repository, no expiry. This stage creates it for you."
+TAP="$OWNER/homebrew-tap"
+KEY_TITLE="spar release ($REPO)"
+if gh api "repos/$TAP/keys" --jq ".[].title" 2>/dev/null | grep -qxF "$KEY_TITLE"; then
+  note "$TAP already has a deploy key titled '$KEY_TITLE'."
+  confirm "Replace it with a new key?" || { note "kept the existing key and secret"; pause; TAP=""; }
+  if [[ -n "$TAP" ]]; then
+    for id in $(gh api "repos/$TAP/keys" --jq ".[] | select(.title == \"$KEY_TITLE\") | .id"); do
+      gh api -X DELETE "repos/$TAP/keys/$id" >/dev/null
+    done
+  fi
+fi
+if [[ -n "$TAP" ]]; then
+  keydir="$(mktemp -d)"
+  trap 'rm -rf "$keydir"' EXIT
+  ssh-keygen -q -t ed25519 -N '' -C "$KEY_TITLE" -f "$keydir/key"
+  gh api -X POST "repos/$TAP/keys" -f title="$KEY_TITLE" -f key="$(cat "$keydir/key.pub")" -F read_only=false >/dev/null
+  set_secret HOMEBREW_TAP_DEPLOY_KEY "$(cat "$keydir/key")"
+  rm -rf "$keydir"
+  trap - EXIT
+  pause
+fi
 
 stage "Check"
 say "Secrets now set on $REPO:"
